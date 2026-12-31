@@ -42,6 +42,7 @@ pub(crate) enum Detail {
     },
 }
 
+#[derive(Clone)]
 pub(crate) struct Details {
     list: Vec<Option<Detail>>,
     /// Je Fläche ihre glatten Kanten mit dem Nachbarn.
@@ -153,7 +154,7 @@ impl Details {
             if a == b {
                 continue;
             }
-            let e = Id::from_index(i);
+            let e = solid.edges.nth(i);
             let list = if smooth_between(solid, e, a, b, tol) {
                 &mut smooth
             } else {
@@ -172,12 +173,12 @@ impl Details {
             .map(|i| {
                 supports(&list[i])
                     .iter()
-                    .any(|g| supports(&list[g.index()]).contains(&Id::from_index(i)))
+                    .any(|g| supports(&list[g.index()]).contains(&solid.faces.nth(i)))
             })
             .collect();
-        for (d, m) in list.iter_mut().zip(mutual) {
-            if m {
-                *d = None;
+        for (i, m) in mutual.into_iter().enumerate() {
+            if m || encloses(solid, solid.faces.nth(i), &list[i]) {
+                list[i] = None;
             }
         }
         let balls: Vec<_> = solid
@@ -221,6 +222,23 @@ impl Details {
             }
         }
         self
+    }
+
+    /// Nur Fasen aus einem Fasenschritt: Eine schräge Linie im Profil ergibt dieselbe Form, ist
+    /// aber eine gewöhnliche Fläche. Unterscheiden lässt sich das nur an der Flächenmarke.
+    pub(super) fn without_drawn_chamfers(&self, solid: &Solid) -> Details {
+        let mut own = self.clone();
+        for (id, f) in solid.faces.iter() {
+            let step = f.tag.as_ref().is_some_and(|t| {
+                // Die Schale nennt mehrere Herkunftsflächen: „innen/5/Fase 1|5/Wand 2“.
+                t.role.split(['/', '|']).any(|r| r.starts_with("Fase "))
+            });
+            let d = &mut own.list[id.index()];
+            if !step && matches!(d, Some(Detail::Chamfer { .. })) {
+                *d = None;
+            }
+        }
+        own
     }
 
     pub(crate) fn get(&self, face: Id<Face>) -> Option<&Detail> {
@@ -495,6 +513,28 @@ fn round(
         center,
         across,
         sides: [side(a), side(b)],
+    })
+}
+
+/// Umschließt der Bogen eine seiner runden Stützflächen von außen (gebogenes Langloch)? So rollt er an
+/// keiner Kante ab und gehört zur glatten Kette.
+fn encloses(solid: &Solid, id: Id<Face>, round: &Option<Detail>) -> bool {
+    let (
+        Surface::Cylinder { radius, .. },
+        Some(Detail::Round {
+            supports, center, ..
+        }),
+    ) = (&solid.faces[id].surface, round)
+    else {
+        return false;
+    };
+    supports.iter().any(|f| match &solid.faces[*f].surface {
+        // Berührt er sie von innen her, ist die Mitte weiter von ihrer Wand weg als ihr Radius.
+        s @ Surface::Cylinder { radius: r, .. } => {
+            let away = s.implicit(*center);
+            radius > r && (away - radius).abs() > (away + 2.0 * r - radius).abs()
+        }
+        _ => false,
     })
 }
 

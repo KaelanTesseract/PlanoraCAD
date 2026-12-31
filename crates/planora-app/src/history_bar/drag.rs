@@ -445,6 +445,14 @@ fn paint(ui: &egui::Ui, state: &AppState, strip: &Strip, run: &DragRun, pos: Opt
         )
         .show(|ui| {
             let ink = if refused { p.error } else { p.text_secondary };
+            // egui merkt sich die Breite des vorigen Texts („Hier einfügen“) und bräche einen
+            // längeren Grund darin Wort für Wort um: Platz für den ganzen Text, höchstens die
+            // übliche Breite eines Tooltips.
+            let max = ui.spacing().tooltip_width;
+            let font = egui::TextStyle::Body.resolve(ui.style());
+            let need = ui.painter().layout(text.clone(), font, ink, max).size().x;
+            ui.set_max_width(max);
+            ui.set_min_width(need.ceil().min(max));
             ui.label(egui::RichText::new(text).color(ink));
         });
         ctx.set_cursor_icon(if refused {

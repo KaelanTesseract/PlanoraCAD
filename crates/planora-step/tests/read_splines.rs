@@ -461,9 +461,12 @@ fn closed_curve_with_small_gap() {
             "#1419=CARTESIAN_POINT('',(14.,14.00002,8.));\nENDSEC;\nEND-ISO",
         );
     assert!(text.contains("#1419=") && text.contains("#1411,#1419)"));
-    // Genaue Datei (1e-6): Die Ecke liegt nicht auf beiden Enden – nicht „Länge null“.
+    // Nennt die Datei 1e-6, schließt das Lesen bis 1e-3. Weiter offen (3,3e-3): Die Ecke liegt
+    // nicht auf beiden Enden – nicht „Länge null“.
+    body(&text, "Flansch");
+    let wide = text.replace("14.00002", "14.02");
     assert_eq!(
-        skip_of(&text, "Flansch"),
+        skip_of(&wide, "Flansch"),
         "Die Ecke bei (18,00; 0,00; 8,00) liegt nicht auf ihrer Kante."
     );
     // Grobe Datei (1e-3): Die Kurve wird innerhalb der Genauigkeit geschlossen.

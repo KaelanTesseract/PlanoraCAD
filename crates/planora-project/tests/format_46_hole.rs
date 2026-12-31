@@ -87,6 +87,7 @@ fn simple(s: FeatureId, ids: &[PointId]) -> HoleFeature {
         extent: HoleExtent::Distance(25.0),
         flip: false,
         participants: Participants::Auto,
+        kept: Vec::new(),
     }
 }
 
@@ -163,7 +164,7 @@ fn round_trip(s: &Snapshot, h: HoleFeature) {
 
 #[test]
 fn old_file_bytes_unchanged() {
-    assert_eq!(FORMAT_VERSION, 53);
+    assert_eq!(FORMAT_VERSION, 54);
     for (name, text, exact) in old_files() {
         let text = text.trim_end_matches('\n');
         let snap = decode_version(text, &name).unwrap_or_else(|e| panic!("{name}: {e}"));

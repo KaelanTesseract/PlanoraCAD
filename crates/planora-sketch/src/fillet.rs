@@ -47,7 +47,8 @@ pub struct CurvePick {
 pub enum EndMove {
     /// Das Ende wandert auf den Berührpunkt (Linie, Bogen, Ellipsenbogen).
     Replace(PointId),
-    /// Die Kurve bleibt, wie sie ist (Kreis, Ellipse, Spline, Ende mit `Fixed`).
+    /// Die Kurve bleibt, wie sie ist (Kreis, Ellipse, Spline, beide Enden mit
+    /// `Fixed`).
     Whole,
     /// Spline mit Kontrollpunkten: Das Ende `end` fällt samt dem Stück bis zum Parameter `at` weg,
     /// gekürzt wie beim Stutzen; der Berührpunkt wird das neue Ende.
@@ -362,7 +363,7 @@ struct Side {
     g: Geom,
     /// Anfang und Ende offener Kurven (Linie, Bogen, Ellipsenbogen, Spline mit Kontrollpunkten).
     ends: Option<[PointId; 2]>,
-    /// `Fixed` an Anfang und Ende.
+    /// Anfang und Ende, die `Fixed` an der Kurve hält (sie lässt sich dort nicht kürzen).
     fixed: [bool; 2],
     /// Linie, Kreis oder Bogen (analytisch gerechnet).
     exact: bool,
@@ -442,13 +443,15 @@ impl Sketch {
         };
         // Der feste Spline bleibt, wie er ist, auch ohne `Fixed` an seinen Enden (Spec E).
         let pinned = matches!(self.curve(pick.curve)?.kind, CurveKind::FixedSpline { .. });
-        let is_fixed = |p: PointId| {
-            pinned
-                || self
-                    .constraints()
-                    .any(|(_, d)| d.enabled && !d.driven && d.kind.fixed_point() == Some(p))
+        // `Fixed` hält nur den Punkt, nicht die Kurve: Sie wird gekürzt wie in Fusion (gemessen
+        // 2026-12-30, [`Sketch::release_moved_ends`]). Sind beide Enden fest (Projektion), bleibt
+        // sie ganz.
+        let held = |p: PointId| {
+            self.constraints()
+                .any(|(_, d)| d.enabled && !d.driven && d.kind.fixed_point() == Some(p))
         };
-        let fixed = ends.map_or([false; 2], |e| [is_fixed(e[0]), is_fixed(e[1])]);
+        let blocks = |near: PointId, far: PointId| pinned || (held(near) && held(far));
+        let fixed = ends.map_or([false; 2], |[a, b]| [blocks(a, b), blocks(b, a)]);
         let exact = matches!(
             g,
             Geom::Line { .. } | Geom::Circle { .. } | Geom::Arc { .. }
@@ -908,6 +911,23 @@ impl Sketch {
         Ok(())
     }
 
+    /// Die alten Enden `moved` der gekürzten Kurven sind nicht länger fest: `Fixed` entfällt, wie
+    /// in Fusion auch ohne Ersatz an den neuen Enden (gemessen 2026-12-30). Nur die Bindung an den
+    /// Ursprung bleibt (`Fixed` bei 0|0, von selbst gesetzt, wenn ein Rechteck dort beginnt): Sie
+    /// hält die Skizze am Ursprung, der Punkt bleibt als Konstruktionspunkt.
+    fn release_moved_ends(&mut self, moved: &[PointId]) -> Result<(), SketchError> {
+        let fixes: Vec<ConstraintId> = self
+            .constraints()
+            .filter(|(_, d)| d.kind.fixed_point().is_some_and(|p| moved.contains(&p)))
+            .filter(|(_, d)| !d.kind.holds_at_origin())
+            .map(|(id, _)| id)
+            .collect();
+        for id in fixes {
+            self.remove_constraint(id)?;
+        }
+        Ok(())
+    }
+
     /// Hängt noch eine lebende Kurve oder nicht interne Abhängigkeit an `p`?
     fn point_in_use(&self, p: PointId) -> bool {
         self.curves().any(|(_, d)| d.kind.points().contains(&p))
@@ -1018,6 +1038,7 @@ impl Sketch {
                 }
             }
             s.settle_constraints(&touched, &[]);
+            s.release_moved_ends(&moved)?;
 
             let mut helper = None;
             for i in 0..2 {
@@ -1084,7 +1105,7 @@ impl Sketch {
                 }
                 None => Some(s.add_constraint(ConstraintKind::Radius(arc, plan.radius))?),
             };
-            s.mend_pattern_paths(paths, &[arc]);
+            s.mend_pattern_corners(paths, arc);
             Ok(FilletIds {
                 arc,
                 center,
@@ -1131,6 +1152,7 @@ impl Sketch {
                 s.rehang_end(curves[i], plan.moves[i], touch[i])?;
             }
             s.settle_constraints(&curves, &[]);
+            s.release_moved_ends(&plan.moves)?;
 
             let corner = match plan.corner {
                 Some(p) => p,
@@ -1171,7 +1193,7 @@ impl Sketch {
                     })?);
                 }
             }
-            s.mend_pattern_paths(paths, &[line]);
+            s.mend_pattern_corners(paths, line);
             Ok(ChamferIds {
                 line,
                 touch,

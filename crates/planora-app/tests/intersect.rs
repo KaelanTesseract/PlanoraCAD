@@ -172,7 +172,7 @@ fn intersect_follows_radius_change() {
 }
 
 #[test]
-fn intersect_freeform_reports_and_creates_nothing() {
+fn intersect_freeform_cuts_or_reports_and_creates_nothing() {
     let mut s = AppState::new();
     // Profil aus drei Linien und einem Spline (wie tests/project.rs), 4 hoch extrudiert.
     let mut sk = Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
@@ -227,6 +227,14 @@ fn intersect_freeform_reports_and_creates_nothing() {
     s.observe_sketch(false);
     let body = s.bodies.len() - 1;
     let steps = undo_len(&s);
+    // Scheitert der Schnittrechner an der Freiformfläche, entsteht nichts.
+    let hook = planora_kernel::boolean::SsiSabotage {
+        center: DVec3::new(5.0, 7.0, 2.0),
+        radius: 1.0,
+        cut: true,
+        on_retry: true,
+    };
+    planora_kernel::boolean::set_ssi_sabotage_for_tests(Some(hook));
     let err = s
         .intersect_into_sketch(ProjectTarget::Body(body))
         .unwrap_err();
@@ -255,6 +263,10 @@ fn intersect_freeform_reports_and_creates_nothing() {
         tr!("sketch-silhouette-freeform")
     );
     assert!(draft(&s).sketch.curves().next().is_none());
+    // Sonst kommen drei Linien und eine Kurve.
+    planora_kernel::boolean::set_ssi_sabotage_for_tests(None);
+    s.intersect_into_sketch(ProjectTarget::Body(body)).unwrap();
+    assert_eq!(draft(&s).copies.len(), 4);
 }
 
 #[test]

@@ -14,12 +14,15 @@ Stand: 2026-10-10 (Teilprojekt 5 siehe eigener Abschnitt weiter unten). Teilproj
 
 ## Aus der Liste „Vor Teilprojekt 3“ noch offen
 Erledigt mit Teilprojekt 3: beliebig berandete gekrümmte Flächen (beschnittene Flächen samt Vernetzung); exakte Prädikate (`orient2d`) gibt es bisher nur für die Windungszahl (Punkt-in-Fläche). Weiterhin offen:
-- Exakte Prädikate auch im ebenen Graphen: Die Sortierung der Kanten an einer Ecke in `boolean/split.rs` nutzt `atan2` mit festen Gleichstands-Schwellen (1e-9), nicht `orient2d`.
-- Arena-getaggte IDs (IDs verschiedener Körper sind heute austauschbar).
-- Validator: Kantenendpunkte gegen Eckpositionen prüfen (`curve.point(t0/t1)`).
+- ~~Exakte Prädikate auch im ebenen Graphen: Die Sortierung der Kanten an einer Ecke in `boolean/split.rs` nutzt `atan2` mit festen Schwellen.~~ Erledigt (2026-12-29, Paket 6d): `boolean/around.rs` ordnet nach dem exakten Vorzeichen (`orient2d`). Fast gleiche Richtungen trennt die Lage ein Stück entlang der Kurve, gemessen am bekannten Fehler (Abstand zum Knoten, Näherung von Freiformkurven), danach Krümmung und Winkel. Die Ordnung ist immer widerspruchsfrei; der alte paarweise Vergleich konnte im Kreis laufen. Ehrlich dazu: An Ecken fand sich kein Körper, der dadurch erst geht (ganze Kernel-Reihe und 1500 Zufallspaare, jede Entscheidung gleich). Gewonnen hat dieselbe Ordnung für Flächen rund um eine Kante (`topology::edge_wedges`): Zwei Körper, deren Wände sich an einer gemeinsamen Kante tangential berühren, lassen sich jetzt vereinigen (Zufallspaare: 1314 statt 1243 von 1500). Nicht in Fusion gemessen. Offen: Die übrigen 186 enden weiter mit einer Meldung. Ein Teil davon sind Linien, die 2 bis 4 µm nebeneinander liegen; der Rest ist nicht einzeln untersucht.
+- ~~Arena-getaggte IDs (IDs verschiedener Körper sind heute austauschbar).~~ Erledigt (2026-12-29, Paket 6e): Jede Kennung trägt den Stempel ihres Körpers (`ids.rs`). Eine fremde gilt als „nicht gefunden“; wer mit ihr rechnet, bricht nur den einen Schritt ab (`foreign.rs`, Meldung `feature-err-foreign-id`), statt ein anderes Element zu treffen. Umgebaute Körper rechnen ausdrücklich um (`Arena::counterpart`), eine Kopie teilt die Elemente, die es beim Kopieren schon gab. Dateien, Reihenfolgen und Vergleiche sehen den Stempel nicht. Einzelheiten: [Entwurf, Abschnitt 8](specs/2026-12-28-restpunkte-kernel-design.md). Grenzen:
+  - Kennungen ohne Stempel (`Id::from_index`: Skizzen, Dateien, Platzhalter) prüft das Programm weiter nur auf ihren Bereich.
+  - Eine Kennung braucht 8 statt 4 Byte.
+  - Wiedergesucht wird zuerst nach dem Namen der Fläche. Fällt eine Kante aus einer Rundung weg, rücken deren Namen nach („Rundung 2“ wird „Rundung 1“); war „Rundung 1“ gewählt und ist sie weg, wandert die Auswahl auf die nächste. „Messen“ macht das seit TP 10 so.
+- ~~Validator: Kantenendpunkte gegen Eckpositionen prüfen (`curve.point(t0/t1)`).~~ Erledigt (2026-12-29, Paket 6c): `EdgeEnd`, erlaubt sind 2e-3 mm, weil der STEP-Leser Lücken bis 1e-3 mm verschweißt. Eigene Körper liegen höchstens 7e-6 mm daneben (25 360 Prüfungen).
 - Schwellen aus `Tolerance` ableiten (es gibt noch feste Werte wie 1e-12 und 1e-9 im Kernel).
-- **Benannte Toleranzen:** Feste Epsilon-Werte ohne Bezug zu `Tolerance` stehen noch in `boolean/split.rs`, `boolean/roots.rs`, `boolean/uv.rs` (Polerkennung 1e-7, Polsprung 1e-9), `boolean/imprint.rs`, `boolean/seg.rs`, `boolean/surfsurf.rs`, `geometry.rs` (`pole_vs`/Projektion) und `planora-mesh/src/trimmed.rs` (Beschnitt-Erkennung 1e-6 relativ, Verschweißen 1e-12, Unterlauf). Ziel: benannte Konstanten bzw. Ableitung aus `Tolerance`.
-- **Validator:** prüft je Schale Euler-Charakteristik und Zugehörigkeit der Flächen, aber noch nicht Spec §7 „je Fläche nicht überlappende, korrekt orientierte Schleifen“ (äußere Schleife und Löcher im Parameterraum). Geplant als Folgearbeit.
+- **Benannte Toleranzen:** Feste Epsilon-Werte ohne Bezug zu `Tolerance` stehen noch in `boolean/split.rs`, `boolean/roots.rs`, `boolean/uv.rs` (Polerkennung 1e-7, Polsprung 1e-9), `boolean/imprint.rs`, `boolean/seg.rs`, `boolean/surfsurf.rs`, `geometry.rs` (`pole_vs`/Projektion) und `planora-mesh/src/trimmed.rs` (Beschnitt-Erkennung 1e-6 relativ, Verschweißen 1e-12, Unterlauf). Ziel: benannte Konstanten bzw. Ableitung aus `Tolerance`. Stand Paket 6c: `split.rs`, `roots.rs` und die Polerkennung in `uv.rs` haben Namen, die Werte sind unverändert. Es sind Bruchteile von Kurven oder Winkel, keine Längen; aus `Tolerance` ableiten ließe sich nur, was in mm zählt. In `imprint.rs`, `seg.rs`, `surfsurf.rs`, `geometry.rs` und `trimmed.rs` bleiben einzelne Werte gegen Rundung und Teilen durch null.
+- ~~**Validator:** prüft je Schale Euler-Charakteristik und Zugehörigkeit der Flächen, aber noch nicht Spec §7 „je Fläche nicht überlappende, korrekt orientierte Schleifen“ (äußere Schleife und Löcher im Parameterraum). Geplant als Folgearbeit.~~ Erledigt für ebene Flächen (2026-12-29, Paket 6c): `LoopLayout` meldet Ränder, die verkehrt herum laufen, Löcher außerhalb der Fläche und Löcher in Löchern. Offen: gekrümmte Flächen und Ränder, die sich nur kreuzen.
 
 ## Nach Teilprojekt 3 (Boolesche Operationen)
 Stand: 2026-10-09. Bewusst offen gelassen; Fehlerfälle liefern einen benannten Fehler, nie ein falsches Ergebnis.
@@ -27,7 +30,7 @@ Stand: 2026-10-09. Bewusst offen gelassen; Fehlerfälle liefern einen benannten 
 **Was nicht geht (benannter Fehler statt Ergebnis)**
 - Nur Stufe A: Schnitte von Ebene, Zylinder, Kegel, Kugel und Torus, soweit sie ebene Kurven oder Kreise ergeben. Andere Paare (Raumkurven, z. B. zwei Zylinder mit gekreuzten Achsen, schräge Kegel- oder Torus-Ebenenschnitte) liefern „Der Schnitt von … mit … wird noch nicht unterstützt“. (Stand TP 6 Etappe 1, 2026-12-18: Diese Paare rechnet der Kernel seit C15 über Freiformkurven. Zwei Zylinder mit gekreuzten oder sich schneidenden Achsen rechnet er seit TP 6 exakt: Querbohrung, außermittige und schräge Bohrung, T-Stück und Kreuzstück aus gleich dicken Rohren. Seit Etappe 2 (2026-12-19) rechnet er auch Zylinder, Kegel und Kugel untereinander exakt: Senkung schräg zur Welle, Kugel auf der Welle, Kegel durch Kegel, Kugel im Kegel, Monge-Fall und Kegelspitze auf dem Mantel. Siehe Abschnitt „TP 6 – Kernel-Raumkurven“.)
 - (Erledigt in TP 5a, nicht-mannigfaltige Kanten, 2026-12-15:) Berührung nur an einer Kante, ohne gemeinsame Fläche (zwei Quader, Kante an Kante): Vereinigen ergibt jetzt wie in Fusion einen gültigen Körper mit einer Klemmkante (die Kante gehört zu vier Flächen), Abziehen liefert A unverändert, Schneiden „Das Ergebnis ist leer“. Den Berührungsfehler gibt es nur noch für gekrümmte Flächen, die sich tangential berühren: „Die Körper berühren sich an gekrümmten Flächen nur tangential oder liegen zu knapp beieinander; diese Lage lässt sich nicht sicher auswerten“. Echte Fehler (Lücke, falsch gedrehte oder doppelte Fläche, ungerade Kantenbenutzung) bleiben „Das Ergebnis ist ungültig“.
-- Tangentialkontakt mit Polen auf Kanten: Eine Kugel (r = 5), geschnitten mit einem gleich großen Quader genau durch ihre Mitte, berührt die Schnittfläche an deren Randkanten, und die Pole liegen auf Quaderkanten. Das ergibt heute den Berührungsfehler (Test `half_sphere_by_a_box` erlaubt auch ein korrektes Ergebnis); mit einem etwas größeren Quader klappt derselbe Schnitt (`half_sphere_by_a_larger_box`). Bei CAD-typischen „genau passenden“ Maßen kann das häufiger vorkommen. Nicht jede Tangentiallage scheitert: ein Zylinder, der eine Quaderseite außen berührt, liefert beim Vereinigen und Abziehen ein gültiges Ergebnis.
+- ~~Tangentialkontakt mit Polen auf Kanten: Eine Kugel (r = 5), geschnitten mit einem gleich großen Quader genau durch ihre Mitte, berührt die Schnittfläche an deren Randkanten, und die Pole liegen auf Quaderkanten. Das ergibt heute den Berührungsfehler (Test `half_sphere_by_a_box` erlaubt auch ein korrektes Ergebnis); mit einem etwas größeren Quader klappt derselbe Schnitt (`half_sphere_by_a_larger_box`). Bei CAD-typischen „genau passenden“ Maßen kann das häufiger vorkommen. Nicht jede Tangentiallage scheitert: ein Zylinder, der eine Quaderseite außen berührt, liefert beim Vereinigen und Abziehen ein gültiges Ergebnis.~~ Erledigt (geprüft am 29.12.2026, T-C14): Alle drei Verknüpfungen gelingen, 261,799 mm³ für die halbe Kugel.
 - Sehr dünne Bereiche: Findet die Einordnung auf ihrem 24×24-Raster keinen Innenpunkt eines Flächenstücks, endet die Operation mit „Die Lage eines Flächenstücks … ließ sich nicht sicher bestimmen“.
 - (Erledigt in TP 5a, nicht-mannigfaltige Kanten:) Ecke oder Kante genau auf einer Fläche des anderen Körpers (z. B. ein um 45° gedrehter Quader, dessen Kante bzw. Ecke genau auf einer Quaderseite aufliegt): ergibt jetzt wie in Fusion einen Körper; die Fläche bleibt ganz und trägt einen Schlitz (Kante) bzw. eine Eckenschleife (Ecke).
 
@@ -62,7 +65,7 @@ Stand: 2026-10-10 (nach der Abschlusswelle). Bewusst offen gelassen; Fehlerfäll
 **Funktionsumfang (Grenzen)**
 - Ellipsen und Splines werden nicht zu Körpern („Dieses Profil enthält … und kann noch nicht zu einem Körper werden“); der Kernel kennt elliptische Zylinder und NURBS-Flächen noch nicht.
 - Profile müssen einfache geschlossene Ketten aus Linien und Bögen oder Kreise sein: keine T-Verzweigungen, keine Kreuzungen, kein Zerschneiden von Kurven an Schnittpunkten. Schleifen ohne Fläche oder ohne Schluss gelten als entartet.
-- (Erledigt in TP 5b, Drehen:) ~~Drehen nur für Profile ohne Löcher, mit genau einer Linie auf der Drehachse und ganz auf einer Seite der Achse; immer 360°.~~ Drehen geht jetzt mit Teilwinkel, Löchern und Profilen ohne Kante auf der Achse, siehe „TP 5b – Drehen“. Extrudieren nur in Richtung der Skizzennormalen (kein Gegen- oder Symmetrisch-Extrudieren). Das Feature „Extrudieren“ hat seit der Plug-in-Schnittstelle 1.1 das Feld „Verjüngungswinkel“ (Grad, wie Fusion: positiv = Querschnitt wächst); die übrigen Fusion-Felder (Richtung, Operation, Ausdehnung) fehlen weiter.
+- (Erledigt in TP 5b, Drehen:) ~~Drehen nur für Profile ohne Löcher, mit genau einer Linie auf der Drehachse und ganz auf einer Seite der Achse; immer 360°.~~ Drehen geht jetzt mit Teilwinkel, Löchern und Profilen ohne Kante auf der Achse, siehe „TP 5b – Drehen“. Extrudieren nur in Richtung der Skizzennormalen (kein Gegen- oder Symmetrisch-Extrudieren). Das Feature „Extrudieren“ hat seit der Plug-in-Schnittstelle 1.1 das Feld „Verjüngungswinkel“ (Grad, wie Fusion: positiv = Querschnitt wächst); die übrigen Fusion-Felder (Richtung, Operation, Ausdehnung) fehlen weiter. **Erledigt mit TP 5a:** Richtung, Operation, Ausdehnung und Start stehen im Dialog (`extrude_options.rs`); auch die Aussage „nur in Richtung der Skizzennormalen“ gilt nicht mehr.
 - Skizzen nur auf den Grundebenen und auf ebenen Körperflächen; die Ebene einer Skizze lässt sich nachträglich nicht verschieben. (Der Halbsatz zur Skizzenebene ist ersetzt durch Skizzen 6: Die Ebene einer Skizze lässt sich mit „Skizzenebene neu festlegen“ ändern, und Skizzen gibt es auch auf Konstruktionsebenen.)
 - Körperkanten werden nur einmalig kopiert (Geraden; Kreise und Bögen in parallelen Ebenen; ganze Kreise und Ellipsen auch schräg, dann als Ellipse). Schräge Bögen und Ellipsenbögen werden abgelehnt. (Seit Teilprojekt 5 folgen die Kopien der Kante, solange sie ihre Art behält.) (Ersetzt durch Skizzen 6: Kantenkopien sind verknüpfte Projektionen, die dem Körper folgen und bei verlorenem Bezug stehen bleiben; schräge Bögen werden zu Ellipsenbögen. Siehe Abschnitt „Teilprojekt Skizzen 6“.)
 - (Erledigt in Teilprojekt 5:) Körper aus Skizzen rechnen sich bei Änderung der Skizze neu; siehe Abschnitt „Nach Teilprojekt 5“.
@@ -104,7 +107,7 @@ Stand: 2026-10-10 (nach der Abschlusswelle). Bewusst offen gelassen; Fehlerfäll
 - Hinweise erscheinen in der Statuszeile und im Fußfeld der Skizze (bis Etappe B: im Skizzenfenster) ebenfalls rot (keine Unterscheidung Hinweis/Fehler).
 - Esc schließt das Zahlenfeld für Maße nicht (es schließt bei neuer Auswahl oder mit Eingabe).
 - Roboto enthält `∥` und `⟂` nicht; angezeigt werden `||` und „Lot“. Beschriftungen an derselben Stelle können sich bei dichten Skizzen überlappen.
-- Ein Klick auf den Navigationswürfel im Skizzen-Modus kippt die Kamera (auch Ziehen am Würfel ist im Skizzen-Modus nicht gesperrt); danach ist die Sicht nicht mehr senkrecht, bis die Skizze neu geöffnet wird. Mit großer Skizze erscheint die z-Achse des Gitters in der Draufsicht als schräge Linie.
+- ~~Ein Klick auf den Navigationswürfel im Skizzen-Modus kippt die Kamera (auch Ziehen am Würfel ist im Skizzen-Modus nicht gesperrt); danach ist die Sicht nicht mehr senkrecht, bis die Skizze neu geöffnet wird. Mit großer Skizze erscheint die z-Achse des Gitters in der Draufsicht als schräge Linie.~~ Erledigt (geprüft 2026-12-28): Wie in Fusion lässt sich die Ansicht auch in der Skizze drehen; „Blick auf“ stellt sie wieder senkrecht, ohne die Skizze neu zu öffnen (seit Skizzen 2, `sketch_look_at::look_at_turns_the_view_square_onto_xy_and_xz`). Die schräge Achse zum Betrachter entfällt seit dem Handtest vom 2026-11-02.
 - Die Kurvenfarben der Skizze sind fest im Code hinterlegt (nicht Teil des Designs/Themes).
 - Ein neuer, nicht konvergierender Teil neben einem schon fehlerhaften Teil wird beim Prüfen einer Änderung nur erkannt, wenn er dabei neue verletzte Abhängigkeiten nennt (der Vergleich nutzt den letzten Lösungsbericht der Sitzung); in einer fehlerhaften Skizze werden keine automatischen Waagerecht-/Senkrecht-Abhängigkeiten angelegt, und die Ziehen-Warnung erscheint immer.
 - `status()` löst eine Kopie der Skizze, wenn noch kein Lösungsbericht vorliegt.
@@ -223,7 +226,7 @@ Stand: 2026-10-12. Ellipsen und Splines aus Skizzen werden zu Körpern mit Freif
 
 **Fälle, die das Programm meldet statt rechnet**
 Die Meldung steht am Feature (dort mit dem Vorsatz „Der Kernel hat die Operation abgelehnt:“) und enthält den Hinweis „Bei Körpern mit Freiformflächen: <Ursache>; bitte Lage oder Maße eines Körpers leicht ändern“, wenn die Ursache aus einem Freiform-Weg des Programms stammt oder eine mehrdeutige Berührung ist; andere Fehler (etwa Ebene gegen Kegel) behalten ihren gewohnten Text. Schlägt die Volumenprobe fehl, beginnt die Meldung mit „Bei Körpern mit Freiformflächen: Das Ergebnis ist unplausibel …“. Das Dokument bleibt unverändert, abhängige Schritte werden übersprungen.
-- *Berührung statt Schnitt:* Flächen, die sich nur berühren oder tangential eintauchen, werden immer abgelehnt. Zwei gleich dicke Zylinder auf derselben Achse, die sich um 0,0001 bis 0,001 mm überlappen, gelten als Berührung.
+- *Berührung statt Schnitt:* Flächen, die sich nur berühren oder tangential eintauchen, werden immer abgelehnt. ~~Zwei gleich dicke Zylinder auf derselben Achse, die sich um 0,0001 bis 0,001 mm überlappen, gelten als Berührung.~~ Überholt (2026-12-29, nachgemessen in Paket 6c), siehe „Sehr kleine Überlappung“.
 - *Gleich große Querzylinder:* Zwei gleich dicke Freiform-Walzen, deren Achsen sich kreuzen, haben zwei Schnittkurven, die sich an einer Stelle treffen, an der sich die Flächen tangential berühren. Das wird benannt abgelehnt (Test `equal_radius_crossing_reports_a_named_error_and_keeps_the_inputs`). Verschieden dicke Walzen gehen. Gemeint sind nur Walzen mit Freiformfläche (etwa aus einem Spline extrudiert). Echte Zylinder gleicher Dicke, also T-Stück und Kreuzstück aus Rohren, rechnet das Programm seit TP 6 genau (siehe Abschnitt „TP 6 – Kernel-Raumkurven“).
 - *Teilweise aufeinanderliegende Freiformflächen* (etwa zwei Flächen in derselben Ebene, die sich halb überdecken): „teilweise zusammen“, abgelehnt. Liegen zwei Körper ganz deckungsgleich aufeinander (Freiformzylinder und sein einfacher Zwilling), gibt es ein Ergebnis.
 - *Selbstdurchdringung:* Ein Profil, dessen Spline sich selbst oder die übrige Schleife schneidet, wird abgelehnt (`ProfileSelfIntersects`). Flächen, die sich selbst durchdringen, entstehen aus Skizzen nicht; der Schnittrechner rechnet sie nicht.
@@ -256,7 +259,7 @@ Freiformkurven und -flächen werden nur mit geprüften Werten angelegt, auch bei
 - Eine Boolesche Operation mit Freiformfläche braucht im Release-Build meist etwa 0,5 bis 1 s (im Debug-Build 2 bis 7 s), vor allem für die Suche nach Kantentreffern und Fußpunkten. Bei zwei Freiformkörpern brauchen Fälle, die am Ende abgelehnt werden, bis zur Arbeitsgrenze des Schnittrechners 3 bis 5 s (Release).
 - *Körper aus Splines mit vielen Punkten sind langsam:* Ein gedrehter Spline mit 39 Punkten (die Skizze erlaubt 64), mit einem Zylinder verschnitten, brauchte im Release-Build 11 bis 14 s, in der Abschlussprüfung auch 68 bis 100 s. Die Abschlussnachbesserung macht die Abstandsprüfungen beim Teilen der Flächen billiger (sichere Hüllquader der Freiformkurven statt Suche); der 11–14-s-Fall braucht jetzt knapp 4 s. Bei eigenen Messungen brauchten andere Lagen 1 bis 7 s (die langsamste war schon vorher so langsam). Im Review brauchten 24 zufällige Lagen eines gedrehten Splines mit 39 Punkten gegen einen Zylinder 0,02 bis 16,4 s (Release); gültige Ergebnisse brauchten dabei bis 11,8 Millionen Auswertungen (etwa 13 s) bei einer Grenze von 15 Millionen. Manche lösbare Lage kann deshalb mit „zu aufwendig“ enden. Die 68–100-s-Fälle der Abschlussprüfung lagen nicht vor.
 - *Arbeitsgrenze:* Jede Boolesche Operation mit Freiformflächen hat eine Obergrenze an Auswertungen von Freiformkurven und -flächen (`evaluation_limit`; gezählt, nicht gestoppt, daher bei jedem Lauf gleich): 15 Millionen bis 14 Freiformflächen, darüber 1,03 Millionen je Fläche. Danach endet sie mit der Meldung „Die Berechnung ist zu aufwendig …; bitte weniger Spline-Punkte oder eine einfachere Form verwenden“. Bei 15 Millionen entspricht das bis etwa 16 s im Release-Build (geprüft wird an festen Stellen; die letzte Stufe läuft über die Grenze hinaus). In den eigenen Tests brauchte die aufwendigste Operation gut 6 Millionen (gemessen, bevor der Aufbau der Zwischenspeicher aus der Zählung genommen wurde); im Review brauchten gültige Ergebnisse bis 11,8 Millionen. Der Abstand zur Grenze ist also klein. Nicht gezählt werden Bézier-Flicken (Strahlschnitt) und der Aufbau dauerhafter Zwischenspeicher. Hochgerechnet (nicht gemessen) dauert es bis zur Grenze bei 82 Freiformflächen (modelliertes Gewinde mit 20 Gängen) etwa 8 bis 10 s mit 8 Threads (seriell etwa 23 s), bei 402 Flächen (100 Gänge) etwa 40 bis 50 s (seriell knapp 2 min). Kombinieren und Extrusion geben kein Abbruchflag weiter; das Fenster steht so lange.
-- *Fenster friert ein:* Die App rechnet im Fenster-Thread. Bis die Rechnung oder die Arbeitsgrenze fertig ist, reagiert das Fenster nicht, auch beim Öffnen eines Dokuments mit solchen Schritten. Abhilfe wäre eine Rechnung im Hintergrund (eigene Aufgabe).
+- ~~*Fenster friert ein:* Die App rechnet im Fenster-Thread. Bis die Rechnung oder die Arbeitsgrenze fertig ist, reagiert das Fenster nicht, auch beim Öffnen eines Dokuments mit solchen Schritten. Abhilfe wäre eine Rechnung im Hintergrund (eigene Aufgabe).~~ Erledigt (2026-12-29, T-B7): OK, Zeitleiste, Rückgängig und Öffnen rechnen im Hintergrund und lassen sich abbrechen (`background.rs`, `opening.rs`).
 - Die Suche nach dem nächsten Punkt ist für Punkte etwas abseits der Fläche (0,3 mm) bei kleinen Beulenflächen bis etwa dreimal langsamer als in einer früheren Fassung; nahe an der Fläche ist sie gleich schnell.
 - Körper mit Freiformflächen werden feiner vernetzt (etwa 1,8-mal so viele Dreiecke), damit Volumen und Schwerpunkt genau genug sind.
 - Mehrere Testreihen laufen wegen ihrer Dauer nur mit `cargo test --release -- --ignored`: `seeded_shallow_rim_crossings_40` (etwa 15 s), `random_pairs_are_never_wrong_and_rarely_refused` (etwa 3 bis 6 min), `a_very_large_plate_with_a_small_nurbs_hole_is_cut_again`, `a_box_cutting_a_nurbs_sphere_near_its_pole_gives_results_in_all_placements` (etwa 30 s), `hostile_tilts_do_not_panic` (etwa 30 s), `thin_features_give_valid_results_or_named_errors` (etwa 3 min), `a_spline_with_39_points_ends_within_the_real_limit` (etwa 35 s). Dazu der Netz-Dauertest `tilted_boxes_on_a_nurbs_cylinder_mesh_closed` (etwa 13 min).
@@ -792,7 +795,7 @@ Stand: 2026-10-16. Zeichnung und Skizze haben den neuen Aufbau mit schwebenden F
 - C2 Home = Isometrisch und „Alles einpassen“.
 - C3 Klick: Fläche = Ansicht auf diese Fläche; Kante = Blick entlang der Kantennormalen; Ecke = Blick auf die Ecke im Isometrie-Winkel.
 - C4 Beschriftungsausrichtung: Seitenflächen „oben“ = +Z, Oben-Fläche „oben“ = +Y, Unten-Fläche „oben“ = −Y, „rechts“ = oben × Normale (nie gespiegelt).
-- C5 Skizzenmodus: Leiste links ersetzt das linke Feld, Feld rechts ersetzt Eigenschaften/Versionen, Fußfeld ersetzt das Befehlsfeld.
+- C5 Skizzenmodus: Leiste links ersetzt das linke Feld, Feld rechts ersetzt Eigenschaften/Versionen, Fußfeld ersetzt das Befehlsfeld. (Seit 2026-12-29 bleibt der Browser links stehen, die Leiste steht rechts daneben.)
 - C6 Zeichnungsmodus: Werkzeugfeld (`TOOL_H` 76) unter dem oberen Feld, Ansichtsfeld ersetzt Eigenschaften/Versionen, Hinweisfeld ersetzt das Befehlsfeld.
 - C7 `drawing_view::show_with` und `sketch_panel::show` zeichnen ihre Felder selbst; ohne Shell im `ctx` rechnen sie das Layout aus `ctx.content_rect()`.
 - C8 Das Befehlsfeld gibt es nur im Modell; in Skizze und Zeichnung erreichen Befehle den Nutzer über das Menü.
@@ -1219,6 +1222,8 @@ Die Festlegungen stehen im Plan. Was beim Bauen anders wurde:
 - Dateigrößen der Proben: 4 KB (A4 quer ohne Rahmen) bis 23 KB (A0 quer, 12 Zeilen, Rahmen); `alle-blaetter.pdf` mit 6 Seiten 101 KB. Ein Test rechnet 200 Blätter und schreibt eine echte PDF mit 200 Seiten.
 
 ### Handliste für den Nutzer (Prüfung von Hand, Stand 2026-10-19)
+**Stand 2026-12-28:** Die Oberfläche und die Dateien prüfen automatische Tests (`export_pdf`, 44 Tests). Von Hand bleibt nur das Ansehen und Drucken, siehe „Noch von Hand zu prüfen“ Punkt 13.
+
 Proben liegen in `D:\Testumgebung\zeichnung-proben\pdf` (Namen siehe oben). Bitte jeweils in Edge, Chrome und einem weiteren Betrachter (zum Beispiel SumatraPDF oder Adobe Acrobat) öffnen.
 
 **A. Proben ansehen**
@@ -1278,7 +1283,7 @@ Die Festlegungen stehen im Plan (Kopf) und kurz in der Spec §11. Was beim Bauen
 - Maße an Schnittflächen hängen an der Körperreihenfolge (siehe Aufgabe 10). Positionsnummern in Schnittansichten werden nicht „verloren“, wenn das Teil aus dem Schnitt fällt (Spec-Lücke).
 - Kreise und Ellipsen über 65 536 Stücke, Freiformkanten über 2049 Punkte: gröbere Vielecke ohne Meldung, praktisch unerreichbar.
 - **Kernel nahe der Bohrungsnaht (behoben in Aufgabe 12a):** Früher scheiterte der Schnitt, wenn die Ebene genau durch die Achse einer Bohrung ging oder knapp daneben lag (bis etwa 0,065 × Radius, zum Beispiel Radius 10 bis 0,65 mm, Radius 40 bis 2,6 mm). Nach der Korrektur im Kernel gelingen alle gemessenen Fälle mit der richtigen Fläche (Quader mit Bohrung Radius 4, 10, 12 längs z, Radius 10 längs x und y, großer Quader mit Radius 40, Platte mit zwei Bohrungen; Abstände 0 bis ±1 mm). Nicht eigens geprüft: eine Ebene, die eine Bohrung fast nur streift und deren Naht genau dort liegt; die Meldung „… lässt sich der Schnitt nicht berechnen.“ bleibt die Absicherung, nie ein falsches Bild. Ebenen 5e-5 bis 1e-3 mm neben der Achse werden seit der Nachbesserung um 0,001 mm verschoben (Hinweis im Ansichtsfeld).
-- **Bohrungen mit gerundeter Kante:** Der Kernel kann einen Torus (die Rundung) noch nicht mit einer Ebene schneiden, die durch ihn geht. Ein Längsschnitt durch eine Bohrung mit gerundeter Kante gibt daher „… lässt sich der Schnitt nicht berechnen.“ (nachgemessen: Quader 100 × 60 × 40, Bohrung r 10, obere Kante mit r 2 gerundet; Ebenen y = 30, 30,5, 33, 41 scheitern, Querschnitte z = 39 und 20 und x = 50 gehen). Querbohrungen (Zylinder in Zylinder) kann der Kernel gar nicht erst bauen, sie kommen im Schnitt also nicht vor.
+- ~~**Bohrungen mit gerundeter Kante:** Der Kernel kann einen Torus (die Rundung) noch nicht mit einer Ebene schneiden, die durch ihn geht. Ein Längsschnitt durch eine Bohrung mit gerundeter Kante gibt daher „… lässt sich der Schnitt nicht berechnen.“ (nachgemessen: Quader 100 × 60 × 40, Bohrung r 10, obere Kante mit r 2 gerundet; Ebenen y = 30, 30,5, 33, 41 scheitern, Querschnitte z = 39 und 20 und x = 50 gehen). Querbohrungen (Zylinder in Zylinder) kann der Kernel gar nicht erst bauen, sie kommen im Schnitt also nicht vor.~~ Erledigt (nachgemessen 2026-12-28): Der Längsschnitt gelingt, der Fall ist als Test festgehalten (`stage28_section_cut::a_bore_with_a_rounded_rim_is_cut_lengthwise`, Ebenen y = 30, 30,5, 33 und 41). Querbohrungen gehen seit TP 6.
 - **Streifschnitt an großen runden Körpern:** Liegt die Ebene nur etwa 0,001 mm innerhalb des Rands eines großen Zylinders (r 100), kann die Ansicht melden, dass sie nicht sicher sagen kann, was verdeckt ist. Bei 0,01 mm geht es. Nie verschwindet der Körper still.
 - Poppler meldet auf diesem Rechner „No display font for …“, solange keine Ersatzschriften eingerichtet sind; das liegt an der Einrichtung, nicht an der Datei.
 - Die Handprüfung (Handliste unten) ist noch offen: Inkscape, Fusion (DXF) und zwei PDF-Betrachter haben die Proben noch nicht gesehen; der Test im echten Fenster (Controller, Aufgabe 12) steht aus.
@@ -1289,6 +1294,8 @@ Die Festlegungen stehen im Plan (Kopf) und kurz in der Spec §11. Was beim Bauen
 - Proben: 36 Dateien, 4 bis etwa 60 KB je Datei; alle PDFs mit Poppler (`pdfinfo`, `pdftotext`, `pdftoppm`) geprüft und sechs Seiten angesehen (Schraffur um Löcher frei, Schnittlinie, Pfeile, Buchstaben, Titel).
 
 ### Handliste für den Nutzer (Prüfung von Hand, Stand 2026-10-19)
+**Stand 2026-12-28:** Die Oberfläche und die Dateien prüfen automatische Tests (`stage28` bis `stage34`, `hand_samples_section`). Von Hand bleibt nur das Ansehen und Drucken, siehe „Noch von Hand zu prüfen“ Punkt 13.
+
 Proben liegen in `D:\Testumgebung\zeichnung-proben\schnitt` (Namen: `Schnitt_<Probe>_<ohneRahmen|Rahmen>.<svg|dxf|pdf>`; Proben `RohrQuer_A4quer`, `RohrLaengs_A4quer`, `Quader_A3quer`, `PlatteBolzen_A4quer`, `Stufe_A4quer`, `DreiSchnitte_A0quer`). Neu erzeugen: `cargo test --release -p planora-drawing --test hand_samples_section -- --ignored`.
 
 **A. Proben ansehen** (SVG in Inkscape, DXF in Fusion, PDF in zwei Betrachtern, zum Beispiel Edge und SumatraPDF)
@@ -1327,7 +1334,7 @@ Stand: 2026-10-20 (Zweig `feature/rueckgaengig`, Basis `master` @ `6685f3e`). Je
 - **Auswahl nach Rückgängig:** Der gewählte Körper bleibt gewählt und folgt dem Körper durch Verschieben, Verrunden und Boolesche Operationen (vorwärts und rückwärts); gibt es ihn nicht mehr, wird er abgewählt. Flächen- und Kantenwahl und Hervorhebung werden beim vollen Zurückladen geleert; bei Schritten nur an der Zeichnung bleiben sie. Kamera und Hell/Dunkel bleiben immer.
 - **Fenster:** Nach jedem gelungenen Rückgängig/Wiederholen schließen alle offenen Fenster und Rückfragen des Tabs (sie halten Kennungen des alten Standes). Ein Export, der gerade schreibt, wird nicht geschlossen (dann ist Rückgängig gesperrt).
 - **Tastenschutz:** Strg+Z und Strg+Y wirken nicht, wenn getippt wird (dort gilt das Rückgängig des Feldes), bei offenem Fenster, bei offener Rückfrage, im Fenster „Über“, bei offenen Rückfragen der Felder Projekte und Versionen, bei gedrückter Maustaste und während ein Export schreibt. Gesperrt heißt: die Taste bleibt unverbraucht, es gibt keine Meldung. Menü und Knöpfe gehen auch bei offenem Fenster und schließen es; ungespeicherte Eingaben darin gehen verloren. In alten Versionen (nur lesbar), bei offener Rückfrage und während ein Export schreibt, sind sie gesperrt, mit Grund im Hinweis.
-- **Hinweis in der Statuszeile:** `AppState::info` (neu, getrennt von `message`) zeigt „Rückgängig: <Aktion>“ bzw. „Wiederholen: <Aktion>“ in der normalen Textfarbe (nicht in der Fehlerfarbe). Er bleibt stehen, bis ein neuer Schritt entsteht oder eine Meldung kommt; in der Skizze steht er hinter „Skizzen-Modus: <Name> ·“. Eine Meldung hat Vorrang.
+- **Hinweis in der Statuszeile:** `AppState::info` (neu, getrennt von `message`) zeigt „Rückgängig: <Aktion>“ bzw. „Wiederholen: <Aktion>“ in der normalen Textfarbe (nicht in der Fehlerfarbe). Er bleibt stehen, bis ein neuer Schritt entsteht oder eine Meldung kommt; in der Skizze steht er hinter „Skizzen-Modus: <Name> ·“. Eine Meldung hat Vorrang. Seit 2026-12-29 blendet sie sich nach zehn Sekunden aus (lange Texte später, unter dem Zeiger gar nicht).
 - **Namen** der Schritte (`planora-app/src/undo_labels.rs`) werden aus dem Unterschied von vorher und nachher abgeleitet, nicht an den Aufrufstellen gesetzt; die Reihenfolge der Regeln steht im Quelltext. Ohne passende Regel heißt der Schritt „Ändern“. Netz-Körper: „Netz importieren“, bei Lageänderung „Verschieben“.
 - **Dateien:** neu `history.rs`, `undo_labels.rs` (beide `planora-app`); `Document::restore`, `Snapshot::same_content/same_model`, `RestoreKind`, `PartialEq` für Skizzen (`planora-feature`); `AppState::restore_document`; `DocTab` mit Verlauf. Kernel, Netz, STEP, Austausch, Projekt, Skizze, Zeichnung, Render, Mathe, Abhängigkeiten, `deny.toml` und das Dateiformat sind unverändert.
 
@@ -1370,43 +1377,45 @@ Die Festlegungen stehen im Kopf des Plans und kurz in der Spec §10.
 - **Gates (Stand der Abschlussprüfung):** `cargo fmt --all --check` und `cargo clippy --workspace --all-targets -- -D warnings` sauber; `cargo test --workspace -j 2 --no-fail-fast` (Debug): 303 Testläufe, 2932 Tests bestanden, 0 fehlgeschlagen, 40 ausgeschaltet; `cargo deny check`: advisories, bans, licenses und sources ok (nur Hinweise auf doppelte Versionen). Keine neue Abhängigkeit. Geschützte Pfade (`planora-kernel`, `planora-mesh/src`, `planora-step`, `planora-exchange`) bitgleich zu `6685f3e`; `Cargo.toml`, `Cargo.lock`, `deny.toml` ohne Unterschied.
 
 ### Handliste für den Nutzer (Prüfung von Hand im echten Fenster, Stand 2026-10-20)
+**Stand 2026-12-28:** abgeglichen mit den automatischen Tests und späteren Handtests. Angekreuzt ist nur, was belegt ist (Beleg steht am Punkt). Der Rest steht in „Noch von Hand zu prüfen“ am Ende dieser Datei. Fenster unter 1920 × 1080 werden nicht mehr geprüft (Vorgabe von Dennis).
+
 Release-Build, Fenster zuerst 1400 × 900. Jeweils prüfen: Der Hinweis unten nennt die Aktion, der Punkt am Tab stimmt, nichts ragt heraus. Abhaken:
 
 **A. Körper und Tasten**
-- [ ] 1. Einen Quader anlegen. Strg+Z: Der Quader verschwindet, unten steht „Rückgängig: Quader anlegen“ in normaler Schrift (nicht rot). Strg+Y: er kommt zurück („Wiederholen: Quader anlegen“). Strg+Umschalt+Z tut dasselbe wie Strg+Y. Die Kamera bleibt, wo sie war.
-- [ ] 2. Noch einmal Strg+Z, dann das **Menü Bearbeiten** öffnen: oben „Wiederholen: Quader anlegen“ ist aktiv, „Rückgängig“ ist grau mit dem Hinweis „Es gibt nichts rückgängig zu machen.“ Den Eintrag „Wiederholen“ anklicken. Dann dasselbe mit den **zwei Knöpfen** im oberen Feld neben den Menüs (Hinweis mit Aktionsname und Kürzel).
-- [ ] 3. Quader wählen, im Feld „Position“ X mit der Maus ziehen (oder eine Zahl tippen und Enter): Ein einziges Strg+Z stellt die alte Lage her (nicht in Stücken), Strg+Y die neue. Der Körper bleibt gewählt, das Feld bleibt sichtbar.
-- [ ] 4. Zwei Körper und eine Skizze oder Rundung darauf, dann den ersten Körper mit „Löschen mit Folgen“ löschen: ein Strg+Z bringt alles zurück (gleiche Namen, Körper sichtbar, Zeitleistenmarke wie vorher); Strg+Y löscht wieder alles auf einmal.
-- [ ] 5. Zwei Körper vereinigen: Strg+Z bringt beide Ausgangskörper zurück, Strg+Y das Ergebnis. Eine Kante verrunden: Strg+Z nimmt die Rundung zurück. Ein Feature umbenennen und eins unterdrücken/einblenden: je ein Schritt mit richtigem Namen.
-- [ ] 6. Nach Rückgängig einen neuen Quader anlegen: Er heißt wieder wie der zurückgenommene („Quader 3“, nicht „Quader 4“), „Wiederholen“ ist danach grau.
+- [x] 1. Einen Quader anlegen. Strg+Z: Der Quader verschwindet, unten steht „Rückgängig: Quader anlegen“ in normaler Schrift (nicht rot). Strg+Y: er kommt zurück („Wiederholen: Quader anlegen“). Strg+Umschalt+Z tut dasselbe wie Strg+Y. Die Kamera bleibt, wo sie war. *(2026-12-28: durch Tests belegt, `undo_keys::keys_undo_and_redo`, `undo_state::camera_and_theme_stay`)*
+- [x] 2. Noch einmal Strg+Z, dann das **Menü Bearbeiten** öffnen: oben „Wiederholen: Quader anlegen“ ist aktiv, „Rückgängig“ ist grau mit dem Hinweis „Es gibt nichts rückgängig zu machen.“ Den Eintrag „Wiederholen“ anklicken. Dann dasselbe mit den **zwei Knöpfen** im oberen Feld neben den Menüs (Hinweis mit Aktionsname und Kürzel). *(2026-12-28: durch Tests belegt, `undo_menu::menu_shows_action_names`, `undo_menu::disabled_entries_explain`, `undo_buttons::tooltips_name_the_action`)*
+- [x] 3. Quader wählen, im Feld „Position“ X mit der Maus ziehen (oder eine Zahl tippen und Enter): Ein einziges Strg+Z stellt die alte Lage her (nicht in Stücken), Strg+Y die neue. Der Körper bleibt gewählt, das Feld bleibt sichtbar. *(2026-12-28: durch Tests belegt, `undo_flow::drag_in_real_frames`, `undo_flow::typing_a_number_is_one_step`, `undo_flow::moved_body_stays_selected_through_undo_and_redo`)*
+- [x] 4. Zwei Körper und eine Skizze oder Rundung darauf, dann den ersten Körper mit „Löschen mit Folgen“ löschen: ein Strg+Z bringt alles zurück (gleiche Namen, Körper sichtbar, Zeitleistenmarke wie vorher); Strg+Y löscht wieder alles auf einmal. *(2026-12-28: durch Tests belegt, `undo_state::delete_with_dependents_comes_back`, `undo_flow::delete_with_dependents_is_one_step`)*
+- [x] 5. Zwei Körper vereinigen: Strg+Z bringt beide Ausgangskörper zurück, Strg+Y das Ergebnis. Eine Kante verrunden: Strg+Z nimmt die Rundung zurück. Ein Feature umbenennen und eins unterdrücken/einblenden: je ein Schritt mit richtigem Namen. *(2026-12-28: durch Tests belegt, `undo_flow::selection_follows_blend_and_boolean`, `undo_flow::each_action_is_one_step`, `undo_labels::feature_rules_are_ordered`)*
+- [x] 6. Nach Rückgängig einen neuen Quader anlegen: Er heißt wieder wie der zurückgenommene („Quader 3“, nicht „Quader 4“), „Wiederholen“ ist danach grau. *(2026-12-28: durch Tests belegt, `undo_state::names_continue_from_restored_state`, `history::new_action_clears_redo`)*
 
 **B. Skizze**
-- [ ] 7. Skizze auf einer Ebene öffnen, mit dem Linienwerkzeug einen Linienzug aus drei Linien zeichnen. Strg+Z: die letzte Linie verschwindet, das Dokument und der Baum bleiben. Bei offenem ersten Klick (nur ein Punkt gesetzt): das erste Strg+Z nimmt nur den Punkt zurück, das zweite die Linie davor.
-- [ ] 8. Einen Skizzenpunkt mit der Maus ziehen: ein Strg+Z stellt ihn wieder her. Ein Maß setzen und den Wert ändern: Strg+Z (der Schritt heißt „Skizze ändern“, das ist so gewollt).
-- [ ] 9. „Skizze beenden“: Strg+Z nimmt die ganze Skizze auf einmal zurück (nicht Linie für Linie). Die Zeile „Skizzen-Modus: …“ bleibt unten sichtbar, auch nach Rückgängig.
+- [x] 7. Skizze auf einer Ebene öffnen, mit dem Linienwerkzeug einen Linienzug aus drei Linien zeichnen. Strg+Z: die letzte Linie verschwindet, das Dokument und der Baum bleiben. Bei offenem ersten Klick (nur ein Punkt gesetzt): das erste Strg+Z nimmt nur den Punkt zurück, das zweite die Linie davor. *(2026-12-28: durch Tests belegt, `undo_sketch::undo_with_open_first_click_cancels_it_first`, `undo_sketch::undo_in_sketch_touches_only_the_sketch`)*
+- [x] 8. Einen Skizzenpunkt mit der Maus ziehen: ein Strg+Z stellt ihn wieder her. Ein Maß setzen und den Wert ändern: Strg+Z (der Schritt heißt „Skizze ändern“, das ist so gewollt). *(2026-12-28: durch Tests belegt, `undo_sketch::point_drag_is_one_step`, `undo_labels::sketch_labels`)*
+- [x] 9. „Skizze beenden“: Strg+Z nimmt die ganze Skizze auf einmal zurück (nicht Linie für Linie). Die Zeile „Skizzen-Modus: …“ bleibt unten sichtbar, auch nach Rückgängig. *(2026-12-28: durch Tests belegt, `undo_sketch::end_sketch_is_one_document_step`, `undo_keys::info_keeps_the_sketch_line`)*
 
 **C. Zeichnung**
-- [ ] 10. Zeichnung anlegen (mit Vorderansicht): Strg+Z nimmt die Zeichnung zurück (der Bereich wechselt auf das Modell), Strg+Y holt sie zurück, das Blatt zeigt sofort den richtigen Stand.
-- [ ] 11. Eine Ansicht verschieben (ziehen), ein Maß anlegen, eine Positionsnummer setzen, einen Schnitt anlegen, Blattangaben ändern: jeweils Strg+Z und Strg+Y. Das Blatt stimmt sofort, keine alte Ansicht, kein Flackern. Das Ziehen einer Ansicht ist ein Schritt.
+- [ ] 10. Zeichnung anlegen (mit Vorderansicht): Strg+Z nimmt die Zeichnung zurück (der Bereich wechselt auf das Modell), Strg+Y holt sie zurück, das Blatt zeigt sofort den richtigen Stand. **Offen, siehe „Noch von Hand zu prüfen“ Punkt 1.**
+- [ ] 11. Eine Ansicht verschieben (ziehen), ein Maß anlegen, eine Positionsnummer setzen, einen Schnitt anlegen, Blattangaben ändern: jeweils Strg+Z und Strg+Y. Das Blatt stimmt sofort, keine alte Ansicht, kein Flackern. Das Ziehen einer Ansicht ist ein Schritt. **Offen, siehe „Noch von Hand zu prüfen“ Punkt 1.**
 
 **D. Speichern und Punkt**
-- [ ] 12. Speichern: kein Punkt am Tab. Eine Änderung: Punkt. Strg+Z: kein Punkt (gleicher Stand wie gespeichert). Strg+Y: Punkt. Zweimal Strg+Z (hinter den gespeicherten Stand): Punkt. Rückgängig geht nach dem Speichern noch.
-- [ ] 13. Eine Änderung machen, die Autosicherung abwarten, dann zurück bis zum gespeicherten Stand und den Tab schließen: keine Rückfrage, und beim nächsten Öffnen wird keine Wiederherstellung angeboten.
-- [ ] 14. Zwei Tabs mit verschiedenen Dokumenten: Strg+Z wirkt nur im aktiven Tab, jeder Tab hat seinen eigenen Verlauf (das Menü zeigt andere Namen).
+- [x] 12. Speichern: kein Punkt am Tab. Eine Änderung: Punkt. Strg+Z: kein Punkt (gleicher Stand wie gespeichert). Strg+Y: Punkt. Zweimal Strg+Z (hinter den gespeicherten Stand): Punkt. Rückgängig geht nach dem Speichern noch. *(2026-12-28: durch Tests belegt, `undo_flow::dirty_dot_follows_history`, `undo_flow::dirty_dot_in_tab_strip`)*
+- [x] 13. Eine Änderung machen, die Autosicherung abwarten, dann zurück bis zum gespeicherten Stand und den Tab schließen: keine Rückfrage, und beim nächsten Öffnen wird keine Wiederherstellung angeboten. *(2026-12-28: durch Tests belegt, `undo_flow::stale_autosave_is_dropped_when_clean_again`)*
+- [x] 14. Zwei Tabs mit verschiedenen Dokumenten: Strg+Z wirkt nur im aktiven Tab, jeder Tab hat seinen eigenen Verlauf (das Menü zeigt andere Namen). *(2026-12-28: durch Tests belegt, `undo_flow::tabs_have_own_history`)*
 
 **E. Sperren und Fenster**
-- [ ] 15. Ein Zahlenfeld (zum Beispiel „Position“) anklicken, etwas tippen und Strg+Z: Das Feld nimmt seine Eingabe zurück, das Dokument bleibt unverändert. Nach Escape oder einem Klick daneben wirkt Strg+Z auf das Dokument.
-- [ ] 16. Das Fenster „Quader erzeugen“ (oder „Ändern“, „Umbenennen“) offen lassen und Strg+Z drücken: nichts geschieht, das Fenster bleibt. Dann im Menü Bearbeiten „Rückgängig“ wählen: Das Fenster schließt, die Eingabe darin ist weg. Dasselbe mit dem Knopf. Bei der Rückfrage „Löschen mit Folgen“ sind Menü und Knöpfe gesperrt (Hinweis mit Grund).
-- [ ] 17. Mit gedrückter Maustaste (Position ziehen) Strg+Z drücken: wirkt nicht; nach dem Loslassen geht es.
-- [ ] 18. Eine alte Version aus der Versionsliste öffnen (nur lesbar): Menü und Knöpfe sind grau mit Hinweis, die Tasten tun nichts. Beim Export in ein Fenster, solange die Datei geschrieben wird, ist Rückgängig gesperrt.
+- [x] 15. Ein Zahlenfeld (zum Beispiel „Position“) anklicken, etwas tippen und Strg+Z: Das Feld nimmt seine Eingabe zurück, das Dokument bleibt unverändert. Nach Escape oder einem Klick daneben wirkt Strg+Z auf das Dokument. *(2026-12-28: durch Tests belegt, `undo_keys::typing_keeps_ctrl_z_for_the_field`)*
+- [x] 16. Das Fenster „Quader erzeugen“ (oder „Ändern“, „Umbenennen“) offen lassen und Strg+Z drücken: nichts geschieht, das Fenster bleibt. Dann im Menü Bearbeiten „Rückgängig“ wählen: Das Fenster schließt, die Eingabe darin ist weg. Dasselbe mit dem Knopf. Bei der Rückfrage „Löschen mit Folgen“ sind Menü und Knöpfe gesperrt (Hinweis mit Grund). *(2026-12-28: durch Tests belegt, `undo_keys::dialog_blocks_keys`, `undo_menu::menu_with_open_dialog_closes_it`, `undo_buttons::button_with_open_dialog_closes_it`, `undo_buttons::locked_in_old_versions_and_prompts`)*
+- [x] 17. Mit gedrückter Maustaste (Position ziehen) Strg+Z drücken: wirkt nicht; nach dem Loslassen geht es. *(2026-12-28: durch Tests belegt, `undo_keys::held_mouse_button_blocks_keys`)*
+- [x] 18. Eine alte Version aus der Versionsliste öffnen (nur lesbar): Menü und Knöpfe sind grau mit Hinweis, die Tasten tun nichts. Beim Export in ein Fenster, solange die Datei geschrieben wird, ist Rückgängig gesperrt. *(2026-12-28: durch Tests belegt, `undo_buttons::locked_in_old_versions_and_prompts`, `undo_buttons::locked_while_exporting`)*
 
 **F. Aussehen und Fenstergrößen**
-- [ ] 19. Hell und Dunkel: Knopfsymbole gut lesbar, gesperrt gedämpft, beim Darüberfahren heller; der Hinweis unten in normaler Textfarbe, nicht rot.
-- [ ] 20. Fenster 1100 × 700: Die zwei Knöpfe sitzen zwischen Menü und Tab-Leiste, das obere Feld steht zwischen den Seitenspalten und überlappt nichts; das „+“ ist immer sichtbar, auch mit vielen Tabs; die Tab-Leiste rollt, Strg+W schließt den aktiven Tab.
-- [ ] 21. Fenster 800 × 600: Knöpfe, Menü, Tab-Leiste und „+“ sichtbar, nichts abgeschnitten (das Feld steht dort über den Spalten wie bisher).
-- [ ] 22. Fenster ab 1150 Pixel Breite: Name und Schließkreuz des aktiven Tabs ganz zu sehen, auch mit Punkt.
-- [ ] 23. Ein sehr großes Modell (Netz-Körper) und Strg+Z: Das Zurückladen dauert deutlich unter einer Sekunde. Falls nicht, bitte melden (dann kommt eine Fortschrittsanzeige).
-- [ ] 24. Der Hinweis „Rückgängig: …“ unten bleibt stehen, bis der nächste Schritt kommt (nicht nur einen Augenblick), auch nach Mausbewegungen.
+- [ ] 19. Hell und Dunkel: Knopfsymbole gut lesbar, gesperrt gedämpft, beim Darüberfahren heller; der Hinweis unten in normaler Textfarbe, nicht rot. **Offen, siehe „Noch von Hand zu prüfen“ Punkt 2.**
+- [x] 20. Fenster 1100 × 700: Die zwei Knöpfe sitzen zwischen Menü und Tab-Leiste, das obere Feld steht zwischen den Seitenspalten und überlappt nichts; das „+“ ist immer sichtbar, auch mit vielen Tabs; die Tab-Leiste rollt, Strg+W schließt den aktiven Tab. *(2026-12-28: entfällt, geprüft wird nur noch 1920 × 1080; die Anordnung prüft zusätzlich `undo_buttons::fits_at_1139_1100_and_800_also_with_many_tabs`)*
+- [x] 21. Fenster 800 × 600: Knöpfe, Menü, Tab-Leiste und „+“ sichtbar, nichts abgeschnitten (das Feld steht dort über den Spalten wie bisher). *(2026-12-28: entfällt, geprüft wird nur noch 1920 × 1080; die Anordnung prüft zusätzlich `undo_buttons::fits_at_1139_1100_and_800_also_with_many_tabs`)*
+- [x] 22. Fenster ab 1150 Pixel Breite: Name und Schließkreuz des aktiven Tabs ganz zu sehen, auch mit Punkt. *(2026-12-28: durch Tests belegt, `undo_buttons::active_tab_fully_visible_from_1189`)*
+- [ ] 23. Ein sehr großes Modell (Netz-Körper) und Strg+Z: Das Zurückladen dauert deutlich unter einer Sekunde. Falls nicht, bitte melden (dann kommt eine Fortschrittsanzeige). **Offen, siehe „Noch von Hand zu prüfen“ Punkt 1.**
+- [x] 24. Der Hinweis „Rückgängig: …“ unten bleibt stehen, bis der nächste Schritt kommt (nicht nur einen Augenblick), auch nach Mausbewegungen. *(2026-12-28: durch Tests belegt, `undo_keys::info_ends_with_next_step_or_message`)*
 
 ## Teilprojekt: Parameter und Gleichungen
 
@@ -1461,55 +1470,57 @@ Weitere Abweichungen im Überblick (Einzelheiten im Plan): Kreis- und Selbstbezu
 - **Gates (Stand der Abschlussprüfung):** siehe `task-12-report.md`; `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace -j 2 --no-fail-fast` und `cargo deny check` sauber. Keine neue Abhängigkeit.
 
 ### Handliste für den Nutzer (Prüfung von Hand im echten Fenster, Stand 2026-10-21)
+**Stand 2026-12-28:** abgeglichen mit den automatischen Tests und späteren Handtests. Angekreuzt ist nur, was belegt ist (Beleg steht am Punkt). Der Rest steht in „Noch von Hand zu prüfen“ am Ende dieser Datei. Fenster unter 1920 × 1080 werden nicht mehr geprüft (Vorgabe von Dennis).
+
 Release-Build, Fenster zuerst 1400 × 900. Jeweils prüfen: Texte lesbar, nichts ragt heraus, Meldung nennt den Grund. Abhaken:
 
 **A. Fenster „Parameter“**
-- [ ] 1. Menü „Bearbeiten → Parameter …“ öffnen. Es erscheint das Fenster „Parameter“ mit den Spalten Name, Formel, Wert, Art, Kommentar. Mit „Zeile hinzufügen“ entsteht „Parameter1“, Formel „10“, Wert „10,00 mm“, Art „Länge“.
-- [ ] 2. Name auf „Breite“ ändern, Formel auf „40“, Enter: Wert „40,00 mm“. Eine zweite Zeile „Tiefe“ mit Formel „Breite / 2“: Wert „20,00 mm“. Unten im Menü „Bearbeiten“ steht „Rückgängig: Parameter ändern“ bzw. „anlegen“.
-- [ ] 3. Breite auf „60“ ändern: Tiefe zeigt „30,00 mm“. Strg+Z (Tastatur nicht im Feld): Breite wieder 40, das Fenster bleibt offen und zeigt den alten Stand; Strg+Umschalt+Z holt die 60 zurück.
-- [ ] 4. Eine Zeile umbenennen („Breite“ zu „B“): Die Formel von „Tiefe“ lautet jetzt „B / 2“. Rückgängig bringt beides zurück.
-- [ ] 5. Kommentar eintippen, Art auf „Winkel“ stellen: „Wert“ zeigt „°“. Zurück auf „Länge“. Namen mit Umlaut („Höhe“) und mit Leerzeichen („Zu breit“) tippen: Umlaut geht, Leerzeichen wird mit Meldung abgelehnt.
+- [x] 1. Menü „Bearbeiten → Parameter …“ öffnen. Es erscheint das Fenster „Parameter“ mit den Spalten Name, Formel, Wert, Art, Kommentar. Mit „Zeile hinzufügen“ entsteht „Parameter1“, Formel „10“, Wert „10,00 mm“, Art „Länge“. *(2026-12-28: durch Tests belegt, `parameter_ui::menu_opens_window`, `parameter_ui::add_row_scrolls_into_view_and_focuses_name`, `parameter_ui::row_numbers_commit_like_they_show`)*
+- [x] 2. Name auf „Breite“ ändern, Formel auf „40“, Enter: Wert „40,00 mm“. Eine zweite Zeile „Tiefe“ mit Formel „Breite / 2“: Wert „20,00 mm“. Unten im Menü „Bearbeiten“ steht „Rückgängig: Parameter ändern“ bzw. „anlegen“. *(2026-12-28: durch Tests belegt, `parameter_state::parameter_actions_are_one_step_each`, `undo_labels::parameter_labels`)*
+- [x] 3. Breite auf „60“ ändern: Tiefe zeigt „30,00 mm“. Strg+Z (Tastatur nicht im Feld): Breite wieder 40, das Fenster bleibt offen und zeigt den alten Stand; Strg+Umschalt+Z holt die 60 zurück. *(2026-12-28: durch Tests belegt, `parameter_ui::undo_keeps_window_open`, `parameter_ui::reload_after_redo_and_replaced_state`)*
+- [x] 4. Eine Zeile umbenennen („Breite“ zu „B“): Die Formel von „Tiefe“ lautet jetzt „B / 2“. Rückgängig bringt beides zurück. *(2026-12-28: durch Tests belegt, `parameter_ui::rename_row`, `parameters::rename_rewrites_parameter_formulas`)*
+- [x] 5. Kommentar eintippen, Art auf „Winkel“ stellen: „Wert“ zeigt „°“. Zurück auf „Länge“. Namen mit Umlaut („Höhe“) und mit Leerzeichen („Zu breit“) tippen: Umlaut geht, Leerzeichen wird mit Meldung abgelehnt. *(2026-12-28: durch Tests belegt, `parameter_ui::unit_choice_applies_at_once`, `parameter_ui::unit_applies_at_once_and_comment_with_row`, `expr::names`)*
 
 **B. Ungültige Eingaben**
-- [ ] 6. Formel „Breit“ eintippen: rote Meldung „Den Namen „Breit“ gibt es nicht.“, Dokument unverändert. Formel „Breite + w“ mit einem Winkelparameter „w“: Meldung zu Länge und Winkel. Formel „1/0“: Meldung. `min(1,5)`: Meldung „min braucht mindestens zwei Werte“. Name „sin“: abgelehnt.
-- [ ] 7. Kreis: „a = b + 1“ und danach „b = a“ eintippen: Meldung nennt „a“ und „b“, nichts ändert sich.
-- [ ] 8. Eine Formel mit 201 Zeichen wird abgelehnt. Bei voller Tabelle (500 Zeilen) gilt: Meldung „Höchstens 500 Parameter.“ (die rote Meldung steht dann unter dem Knopf).
+- [x] 6. Formel „Breit“ eintippen: rote Meldung „Den Namen „Breit“ gibt es nicht.“, Dokument unverändert. Formel „Breite + w“ mit einem Winkelparameter „w“: Meldung zu Länge und Winkel. Formel „1/0“: Meldung. `min(1,5)`: Meldung „min braucht mindestens zwei Werte“. Name „sin“: abgelehnt. *(2026-12-28: durch Tests belegt, `expr::errors_and_limits`, `expr::names`, `parameter_ui::error_stays_in_row`)*
+- [x] 7. Kreis: „a = b + 1“ und danach „b = a“ eintippen: Meldung nennt „a“ und „b“, nichts ändert sich. *(2026-12-28: durch Tests belegt, `expr::table`, `parameters::rejected_edits_change_nothing`)*
+- [x] 8. Eine Formel mit 201 Zeichen wird abgelehnt. Bei voller Tabelle (500 Zeilen) gilt: Meldung „Höchstens 500 Parameter.“ (die rote Meldung steht dann unter dem Knopf). *(2026-12-28: durch Tests belegt, `parameters::rejected_edits_change_nothing`, `parameters::build_rejects_invalid_table`)*
 
 **C. Körper mit Formeln**
-- [ ] 9. Quader erzeugen: Breite „Breite“, Tiefe „Tiefe“, Höhe „Breite / 4“. Die Anzeige „= 10,00 mm“ rechnet beim Tippen mit; „Erzeugen“ ist gesperrt, solange eine Formel ungültig ist. Nach „Erzeugen“ steht der Quader mit 40 × 20 × 10.
-- [ ] 10. Zylinder (Radius `Breite / 4`), Kugel (Radius `Tiefe / 2`), Kegel (Höhe `sqrt(Breite^2 + Tiefe^2)`) erzeugen: Maße stimmen.
-- [ ] 11. Breite auf 80 ändern: Alle Körper wachsen mit; ein einziges Strg+Z stellt alle vier wieder her.
-- [ ] 12. Ändern-Dialog eines Quaders mit drei Formeln: „fx“ und „= …“ stehen bei den Feldern, nichts wird abgeschnitten. In einem Feld eine Zahl tippen („7“): nur diese Formel entfällt, die anderen bleiben. „fx“ anklicken: die Formel wird zur Zahl.
-- [ ] 13. Verschieben: Δx `Breite / 2`, Δy `0`, Δz `Tiefe`. Der Körper wandert; Breite ändern, er folgt. Dann das Feld „Position“ des Körpers ziehen: Es entsteht ein neues Verschieben, die Formeln des ersten bleiben.
-- [ ] 14. Extrusion: Skizze (Rechteck) beenden, extrudieren mit Höhe `Breite / 4`. Parameter ändern: Höhe folgt.
-- [ ] 15. Rundung: Radius `Wand` an einer Kante. Fase mit Winkel: Abstand `Wand`, Winkel `w` (Winkelparameter). Parameter ändern, Körper folgt. Wand sehr groß: Eintrag im Baum zeigt den Fehler, Rückgängig stellt zurück.
-- [ ] 16. Netz-Körper (eine Beispieldatei einlesen): im Eigenschaftenfeld stehen Zeilen „Position x“, „Position y“, „Position z“, „Maßstab“ mit Formelfeldern; Formel `Breite / 10` bei „Maßstab“ eintippen, Enter: Körper skaliert. Parameter ändern: die Zeile zeigt die Formel weiter, das Modell folgt. Die Drehung lässt sich weiter ziehen. 3D-Griff entlang einer Achse mit Formel ziehen: die Formel dieser Achse entfällt.
+- [x] 9. Quader erzeugen: Breite „Breite“, Tiefe „Tiefe“, Höhe „Breite / 4“. Die Anzeige „= 10,00 mm“ rechnet beim Tippen mit; „Erzeugen“ ist gesperrt, solange eine Formel ungültig ist. Nach „Erzeugen“ steht der Quader mit 40 × 20 × 10. *(2026-12-28: durch Tests belegt, `formula_dialogs::create_box_with_formula`, `formula_dialogs::the_edit_window_shows_fx_value_and_locks_apply_on_error`)*
+- [x] 10. Zylinder (Radius `Breite / 4`), Kugel (Radius `Tiefe / 2`), Kegel (Höhe `sqrt(Breite^2 + Tiefe^2)`) erzeugen: Maße stimmen. *(2026-12-28: durch Tests belegt, `parameter_state::create_with_formulas`, `formulas::cylinder_cone_sphere_follow`)*
+- [x] 11. Breite auf 80 ändern: Alle Körper wachsen mit; ein einziges Strg+Z stellt alle vier wieder her. *(2026-12-28: durch Tests belegt, `parameter_state::parameter_actions_are_one_step_each`, `parameter_state::undo_restores_table_and_fields`)*
+- [x] 12. Ändern-Dialog eines Quaders mit drei Formeln: „fx“ und „= …“ stehen bei den Feldern, nichts wird abgeschnitten. In einem Feld eine Zahl tippen („7“): nur diese Formel entfällt, die anderen bleiben. „fx“ anklicken: die Formel wird zur Zahl. *(2026-12-28: durch Tests belegt, `formula_dialogs::edit_dialog_shows_and_clears_formula`, `formula_dialogs::edit_values_are_shown_in_full`)*
+- [x] 13. Verschieben: Δx `Breite / 2`, Δy `0`, Δz `Tiefe`. Der Körper wandert; Breite ändern, er folgt. Dann das Feld „Position“ des Körpers ziehen: Es entsteht ein neues Verschieben, die Formeln des ersten bleiben. *(2026-12-28: durch Tests belegt, `formula_dialogs::move_and_extrude`, `parameter_state::drag_never_extends_move_with_formulas`)*
+- [x] 14. Extrusion: Skizze (Rechteck) beenden, extrudieren mit Höhe `Breite / 4`. Parameter ändern: Höhe folgt. *(2026-12-28: durch Tests belegt, `formula_dialogs::move_and_extrude`, `formulas_ops::extrude_height_formula`)*
+- [x] 15. Rundung: Radius `Wand` an einer Kante. Fase mit Winkel: Abstand `Wand`, Winkel `w` (Winkelparameter). Parameter ändern, Körper folgt. Wand sehr groß: Eintrag im Baum zeigt den Fehler, Rückgängig stellt zurück. *(2026-12-28: durch Tests belegt, `parameter_state::extrude_and_blend_with_formulas`, `formulas_blend::parameter_breaks_blend_then_back`)*
+- [x] 16. Netz-Körper (eine Beispieldatei einlesen): im Eigenschaftenfeld stehen Zeilen „Position x“, „Position y“, „Position z“, „Maßstab“ mit Formelfeldern; Formel `Breite / 10` bei „Maßstab“ eintippen, Enter: Körper skaliert. Parameter ändern: die Zeile zeigt die Formel weiter, das Modell folgt. Die Drehung lässt sich weiter ziehen. 3D-Griff entlang einer Achse mit Formel ziehen: die Formel dieser Achse entfällt. *(2026-12-28: durch Tests belegt, `formula_dialogs::mesh_body_fields`, `parameter_state::mesh_transform_keeps_other_formulas_and_restores_on_error`)*
 
 **D. Skizze**
-- [ ] 17. Skizze: Rechteck mit Maß „Breite“ (Maßfeld zeigt „fx“, daneben „= 40,00 mm“). In der Maßliste steht unter dem Maß eine Zeile „fx Breite“. „OK“ ist bei ungültiger Formel gesperrt, die Meldung steht über „OK“.
-- [ ] 18. Winkelmaß mit Formel `w` (in Grad) und Radius mit Formel `Breite / 4`: Werte stimmen, der Zeichenbereich zeigt Zahlen, nicht Formeln.
-- [ ] 19. Dreieck mit Seiten a, b, c als Parameter; c auf 100 ändern (c > a + b): Die Skizze zeigt den Fehler „widersprechen sich Abhängigkeiten“, nichts Falsches wird gezeichnet, Rückgängig stellt zurück. Rechteck 30 auf 400: die Skizze folgt.
-- [ ] 20. Anzeigendes Maß: Haken „anzeigend“ setzen; eine Formel hineintippen gibt „Ein anzeigendes Maß bestimmt nichts und kann keine Formel haben.“
-- [ ] 21. Skizze offen lassen und das Fenster „Parameter“ öffnen: Es ist ausgegraut mit „Beenden Sie zuerst die Skizze.“
+- [x] 17. Skizze: Rechteck mit Maß „Breite“ (Maßfeld zeigt „fx“, daneben „= 40,00 mm“). In der Maßliste steht unter dem Maß eine Zeile „fx Breite“. „OK“ ist bei ungültiger Formel gesperrt, die Meldung steht über „OK“. *(2026-12-28: durch Tests belegt, `formula_sketch_ui::sketch_new_dimension_formula`, `formula_sketch_ui::unknown_names_show_an_error_and_lock_ok`)*
+- [x] 18. Winkelmaß mit Formel `w` (in Grad) und Radius mit Formel `Breite / 4`: Werte stimmen, der Zeichenbereich zeigt Zahlen, nicht Formeln. *(2026-12-28: durch Tests belegt, `formula_sketch_ui::angle_display_is_rounded_or_the_formula`, `formula_sketch_ui::canvas_shows_value_not_formula`)*
+- [x] 19. Dreieck mit Seiten a, b, c als Parameter; c auf 100 ändern (c > a + b): Die Skizze zeigt den Fehler „widersprechen sich Abhängigkeiten“, nichts Falsches wird gezeichnet, Rückgängig stellt zurück. Rechteck 30 auf 400: die Skizze folgt. *(2026-12-28: durch Tests belegt, `formula_sketch_ui::unsolved_formula_sketch_shows_its_error_in_the_editor`, `formulas_sketch::never_silently_wrong`)*
+- [x] 20. Anzeigendes Maß: Haken „anzeigend“ setzen; eine Formel hineintippen gibt „Ein anzeigendes Maß bestimmt nichts und kann keine Formel haben.“ *(2026-12-28: durch Tests belegt, `formula_sketch_ui::driven_drops_formula`)*
+- [x] 21. Skizze offen lassen und das Fenster „Parameter“ öffnen: Es ist ausgegraut mit „Beenden Sie zuerst die Skizze.“ *(2026-12-28: durch Tests belegt, `parameter_ui::locked_while_sketch_open`)*
 
 **E. Löschen und Ersetzen**
-- [ ] 22. „Breite“ löschen, obwohl benutzt: „Breite wird in Quader 1, Skizze 1, Parameter Tiefe benutzt.“ „Durch den Wert ersetzen“: alle Körper bleiben gleich, die Formeln sind zu Zahlen geworden, Rückgängig bringt Parameter und Formeln zurück (ein einziger Schritt).
-- [ ] 23. „Durch den Wert ersetzen“ mit einem Eintrag im Fehler (zum Beispiel Skizze mit widersprüchlichen Formeln): wird abgelehnt mit „… hat gerade einen Fehler. Beheben Sie zuerst den Fehler.“.
-- [ ] 24. Ein Fenster „… bearbeiten“ offen lassen und im Fenster „Parameter“ etwas ändern: das Bearbeiten-Fenster schließt, unten steht „Der Dialog wurde geschlossen, weil sich Parameter geändert haben.“ Das Erzeugen-Fenster dagegen bleibt offen.
+- [x] 22. „Breite“ löschen, obwohl benutzt: „Breite wird in Quader 1, Skizze 1, Parameter Tiefe benutzt.“ „Durch den Wert ersetzen“: alle Körper bleiben gleich, die Formeln sind zu Zahlen geworden, Rückgängig bringt Parameter und Formeln zurück (ein einziger Schritt). *(2026-12-28: durch Tests belegt, `parameter_ui::delete_used_offers_replace`, `formulas_sketch::users_rename_replace_sketch`)*
+- [x] 23. „Durch den Wert ersetzen“ mit einem Eintrag im Fehler (zum Beispiel Skizze mit widersprüchlichen Formeln): wird abgelehnt mit „… hat gerade einen Fehler. Beheben Sie zuerst den Fehler.“. *(2026-12-28: durch Tests belegt, `parameter_ui::delete_unused_and_refused_replace`, `formulas_sketch::replace_refused_while_body_feature_fails`)*
+- [x] 24. Ein Fenster „… bearbeiten“ offen lassen und im Fenster „Parameter“ etwas ändern: das Bearbeiten-Fenster schließt, unten steht „Der Dialog wurde geschlossen, weil sich Parameter geändert haben.“ Das Erzeugen-Fenster dagegen bleibt offen. *(2026-12-28: durch Tests belegt, `parameter_ui::parameter_change_closes_edit_dialog_and_ends_the_step`)*
 
 **F. Rückgängig und Datei**
-- [ ] 25. Mehrere Parameteränderungen hintereinander mit Strg+Z zurücknehmen und mit Strg+Y wieder holen: Namen der Schritte stimmen („Parameter ändern“, „anlegen“, „löschen“, „Formel ändern“), der Punkt „ungespeichert“ folgt dem Verlauf.
-- [ ] 26. Speichern, Tab schließen, Datei öffnen: Parameter, Formeln und Körper sind gleich (Format 9). Ein Dokument ohne Parameter speichern: Dateigröße und Inhalt wie vorher.
-- [ ] 27. Eine Datei mit einer von Hand zerstörten Formel (Textfeld in der Datei ändern, zum Beispiel einen Namen falsch schreiben): sie lädt, der Eintrag im Baum zeigt den Fehler, das Feld hat den gespeicherten Wert. Eine Datei mit doppelten Parameternamen: wird mit deutscher Meldung abgelehnt.
+- [x] 25. Mehrere Parameteränderungen hintereinander mit Strg+Z zurücknehmen und mit Strg+Y wieder holen: Namen der Schritte stimmen („Parameter ändern“, „anlegen“, „löschen“, „Formel ändern“), der Punkt „ungespeichert“ folgt dem Verlauf. *(2026-12-28: durch Tests belegt, `parameter_state::parameter_actions_are_one_step_each`, `undo_labels::parameter_labels`, `undo_flow::dirty_dot_follows_history`)*
+- [x] 26. Speichern, Tab schließen, Datei öffnen: Parameter, Formeln und Körper sind gleich (Format 9). Ein Dokument ohne Parameter speichern: Dateigröße und Inhalt wie vorher. *(2026-12-28: durch Tests belegt, `parameter_format::roundtrip`, `parameter_format::old_files_unchanged`)*
+- [x] 27. Eine Datei mit einer von Hand zerstörten Formel (Textfeld in der Datei ändern, zum Beispiel einen Namen falsch schreiben): sie lädt, der Eintrag im Baum zeigt den Fehler, das Feld hat den gespeicherten Wert. Eine Datei mit doppelten Parameternamen: wird mit deutscher Meldung abgelehnt. *(2026-12-28: durch Tests belegt, `formulas::load_with_broken_formula`, `parameter_format::rejected_and_lenient`)*
 
 **G. Tasten, Fenstergrößen, Aussehen**
-- [ ] 28. Tipp-Test mit echten Tasten: In ein Formelfeld („Breite / 4“) Zeichen für Zeichen tippen: das Feld behält die Tastatur beim Wechsel von Zahl zu Formel und zurück, nichts geht verloren. Im Fenster „Parameter“ mit Tab durch die Zellen laufen (Tab springt am „fx“ vorbei vom Namen in die Formel; Enter oder Leertaste danach ändern die Formel nicht); „Zeile hinzufügen“ setzt die Tastatur in den neuen Namen.
-- [ ] 29. Strg+Z beim Tippen im Fenster „Parameter“ wirkt auf das Feld, nicht auf das Dokument; nach Escape oder Klick daneben wirkt es auf das Dokument.
-- [ ] 30. Mit gedrückter Maustaste (Position ziehen) bei offenem Fenster „Parameter“ den Wert ändern: Ziehen und Parameteränderung sind zwei Schritte.
-- [ ] 31. Viele Zeilen (über 60) anlegen: das Fenster rollt flott, Tab führt in die Nachbarzeile, ein Eintrag aus dem Bild gerollt wird übernommen.
-- [ ] 32. Fenster 1100 × 700 und 800 × 600: Das Fenster „Parameter“, die Formelfelder und die Fußzeile sind im Bild, nichts wird abgeschnitten; die Knöpfe sind erreichbar.
-- [ ] 33. Hell und Dunkel: „fx“, rote Meldungen, Wertanzeige und das Symbol im Menü sind lesbar; Farben stimmen mit dem übrigen Programm.
-- [ ] 34. Zwei Tabs mit verschiedenen Dokumenten: Parameter und Formeln eines Tabs erscheinen nicht im anderen, und ein getippter Formeltext in einem offenen Erzeugen-Fenster erscheint nicht im anderen Tab.
+- [x] 28. Tipp-Test mit echten Tasten: In ein Formelfeld („Breite / 4“) Zeichen für Zeichen tippen: das Feld behält die Tastatur beim Wechsel von Zahl zu Formel und zurück, nichts geht verloren. Im Fenster „Parameter“ mit Tab durch die Zellen laufen (Tab springt am „fx“ vorbei vom Namen in die Formel; Enter oder Leertaste danach ändern die Formel nicht); „Zeile hinzufügen“ setzt die Tastatur in den neuen Namen. *(2026-12-28: durch Tests belegt, `formula_dialogs::real_typing_in_the_create_window`, `parameter_ui::typing_formula_in_row_keeps_focus`, `parameter_ui::tab_in_row_skips_fx`)*
+- [x] 29. Strg+Z beim Tippen im Fenster „Parameter“ wirkt auf das Feld, nicht auf das Dokument; nach Escape oder Klick daneben wirkt es auf das Dokument. *(2026-12-28: durch Tests belegt, `parameter_ui::undo_keeps_window_open`)*
+- [x] 30. Mit gedrückter Maustaste (Position ziehen) bei offenem Fenster „Parameter“ den Wert ändern: Ziehen und Parameteränderung sind zwei Schritte. *(2026-12-28: durch Tests belegt, `parameter_ui::parameter_change_closes_edit_dialog_and_ends_the_step`)*
+- [x] 31. Viele Zeilen (über 60) anlegen: das Fenster rollt flott, Tab führt in die Nachbarzeile, ein Eintrag aus dem Bild gerollt wird übernommen. *(2026-12-28: durch Tests belegt, `parameter_ui::tab_reaches_all_of_100_rows_and_scroll_follows`, `parameter_ui::draft_scrolled_out_is_committed`, `parameter_ui::table_draws_only_visible_rows`)*
+- [x] 32. Fenster 1100 × 700 und 800 × 600: Das Fenster „Parameter“, die Formelfelder und die Fußzeile sind im Bild, nichts wird abgeschnitten; die Knöpfe sind erreichbar. *(2026-12-28: entfällt, geprüft wird nur noch 1920 × 1080; die Anordnung prüft zusätzlich `parameter_ui::fits_small_and_both_themes`)*
+- [ ] 33. Hell und Dunkel: „fx“, rote Meldungen, Wertanzeige und das Symbol im Menü sind lesbar; Farben stimmen mit dem übrigen Programm. **Offen, siehe „Noch von Hand zu prüfen“ Punkt 2.**
+- [x] 34. Zwei Tabs mit verschiedenen Dokumenten: Parameter und Formeln eines Tabs erscheinen nicht im anderen, und ein getippter Formeltext in einem offenen Erzeugen-Fenster erscheint nicht im anderen Tab. *(2026-12-28: durch Tests belegt, `formula_dialogs::create_texts_belong_to_their_tab`)*
 
 ## Teilprojekt: STEP-Import
 
@@ -1592,11 +1603,11 @@ Alles unten ist bekannt, in den Reviews beurteilt und bewusst angenommen oder al
 - Grobe Ringe vernetzen langsam (im Debug-Build bis 3 s bei Sehne 0,001).
 
 **Fenster und Dokument**
-- **„Bearbeiten …“** ist für STEP-Körper (wie für Netz-Körper) sichtbar und ohne Wirkung. Ein eigener Aufräum-Auftrag könnte den Eintrag ausgrauen.
+- ~~**„Bearbeiten …“** ist für STEP-Körper (wie für Netz-Körper) sichtbar und ohne Wirkung. Ein eigener Aufräum-Auftrag könnte den Eintrag ausgrauen.~~ Erledigt (2026-12-28): Der Eintrag ist bei STEP-Körpern grau, mit Hinweis (`browser::step_body_edit_block`; `tree_ui::edit_entry_of_a_step_body_is_disabled`).
 - **Einheit je Körper:** `planora-step` kennt noch kein eigenes Einheiten-Feld je Körper. Die App findet die Einheit jeder Zeile mit einer zweiten Suche in der Datei (Anzahl und Namen müssen passen) und schreibt sonst „gemischt“. Bei gemischten Dateien stellt eine Wahl **alle** Kontexte um; der Hinweis im Fenster sagt es.
 - Die Größen in der Liste sind auf 0,1 mm gerundet und bei gekrümmten Flächen ungefähr (Netz mit Sehne 0,05 mm; die Hülle ist bis zu 0,05 mm zu klein). Der Text einer Fehlermeldung des Betriebssystems beim Lesen der Datei steht unverändert da. Lange Listen rollen als Ganzes.
 - Warnungen zu einzelnen Körpern (Lage am Ursprung) stehen nur **vor** dem Import in der Liste; danach zeigt das Eigenschaftenfeld nur die grobe Genauigkeit.
-- **Keine Größengrenze vor dem Lesen der Projektdatei** (gilt auch für Netze, Format 3): Versionsdateien und Autosicherung werden ganz gelesen, bevor die 200-MiB-Summe zählt. Vorschlag: eigene Aufgabe, die Dateigröße vor `read_to_string` zu begrenzen (etwa 2 × Summengrenze plus Rahmen).
+- ~~**Keine Größengrenze vor dem Lesen der Projektdatei** (gilt auch für Netze, Format 3): Versionsdateien und Autosicherung werden ganz gelesen, bevor die 200-MiB-Summe zählt. Vorschlag: eigene Aufgabe, die Dateigröße vor `read_to_string` zu begrenzen (etwa 2 × Summengrenze plus Rahmen).~~ Erledigt (2026-12-28): `docstore::read_text` prüft die Größe vor dem Lesen: `dokument.json` bis 256 MB, Versionen und Autosicherung bis 4 GB (mehr als alle erlaubten Netze, Bilder und STEP-Texte zusammen).
 - Die Grenzprobe für die Summe benutzt einen nur für Tests gedachten Haken (`#[doc(hidden)]`) im Produktionscode.
 
 **Tests (bewusst angenommene Lücken)**
@@ -1612,42 +1623,44 @@ Alles unten ist bekannt, in den Reviews beurteilt und bewusst angenommen oder al
 - Keine neue externe Abhängigkeit; zwei interne Kanten (siehe oben).
 
 ### Handliste für den Nutzer (Prüfung von Hand im echten Fenster)
+**Stand 2026-12-28:** abgeglichen mit den automatischen Tests und späteren Handtests. Angekreuzt ist nur, was belegt ist (Beleg steht am Punkt). Der Rest steht in „Noch von Hand zu prüfen“ am Ende dieser Datei. Fenster unter 1920 × 1080 werden nicht mehr geprüft (Vorgabe von Dennis).
+
 Release-Build, Fenster zuerst 1400 × 900. Dateien: Kopien der Proben aus `crates/planora-step/tests/data/` in einen Ordner außerhalb des Repositorys (`box_ap214.step` ist ein Quader „Würfel“, `bore_halves.step` und `bore_seam.step` sind ein „Ring“ mit Bohrung, `inch_assembly.step` ist eine Baugruppe in Zoll mit „Gestell“, „Block“ und „Stift“). Dazu ein Export eigener Körper (Treppe mit vielen Flächen) und eine selbst abgeänderte Kopie von `box_ap214.step`, in der `LENGTH_MEASURE(1.E-07)` durch `LENGTH_MEASURE(1.E-03)` ersetzt ist (grobe Genauigkeit). Jeweils prüfen: Texte lesbar, nichts ragt heraus, Meldung nennt den Grund. Abhaken:
 
 **A. Einlesen und Fenster**
-- [ ] 1. „Datei → STEP importieren …“ (direkt unter „Netz importieren …“, Symbol vorhanden) öffnet das Fenster „STEP importieren“ mit „Datei wählen (STEP)“. Dateiauswahl, `box_ap214.step` wählen: Fortschrittsbalken „Die Datei wird gelesen …“, dann „Die Körper werden geprüft …“, dann die Liste mit einem Körper „Würfel“ (Spalten Name, Flächen = 6, Größe, Einheit, Status „wird übernommen“), Häkchen gesetzt.
-- [ ] 2. „Importieren“: Meldung „1 Körper importiert …“ (in neutraler Farbe, nicht rot), Kamera zeigt den Quader, er ist gewählt, der Baum zeigt „Würfel“ mit Symbol, das Eigenschaftenfeld zeigt Flächen, Kanten und die Genauigkeit der Datei.
-- [ ] 3. Ring mit Bohrung (`bore_halves.step`, dann `bore_seam.step`): Liste, Importieren; Bohrung und Wand stimmen (Querschnitt prüfen, siehe Punkt 9).
-- [ ] 4. Baugruppe `inch_assembly.step`: Die Liste zeigt „Block“, „Block (2)“, „Stift“ (das Gestell selbst hat keinen Körper), Einheit „Zoll“; die Größen sind das 25,4-fache der Zahlen in der Datei.
-- [ ] 5. Einheit auf „Millimeter“ stellen und zurück auf „Zoll“: Die Größen ändern sich, die Häkchen bleiben. Nach „Millimeter“ sind alle Größen 25,4-mal kleiner.
-- [ ] 6. Importieren der Baugruppe: Meldung „3 Körper importiert“; die Körper liegen so wie in der Datei zueinander (nicht alle am Ursprung). Strg+Z nimmt alle drei zurück (ein Schritt, Name „STEP importieren“), Strg+Y bringt sie wieder.
+- [x] 1. „Datei → STEP importieren …“ (direkt unter „Netz importieren …“, Symbol vorhanden) öffnet das Fenster „STEP importieren“ mit „Datei wählen (STEP)“. Dateiauswahl, `box_ap214.step` wählen: Fortschrittsbalken „Die Datei wird gelesen …“, dann „Die Körper werden geprüft …“, dann die Liste mit einem Körper „Würfel“ (Spalten Name, Flächen = 6, Größe, Einheit, Status „wird übernommen“), Häkchen gesetzt. *(2026-12-28: durch Tests belegt, `step_import_ui::menu_entry`, `step_import_ui::list_shows_every_body`)*
+- [x] 2. „Importieren“: Meldung „1 Körper importiert …“ (in neutraler Farbe, nicht rot), Kamera zeigt den Quader, er ist gewählt, der Baum zeigt „Würfel“ mit Symbol, das Eigenschaftenfeld zeigt Flächen, Kanten und die Genauigkeit der Datei. *(2026-12-28: durch Tests belegt, `step_state::names_selection_camera`, `step_state::kind_icon_and_dialog`, `step_state::body_panel_names_the_face_count_of_the_file`)*
+- [ ] 3. Ring mit Bohrung (`bore_halves.step`, dann `bore_seam.step`): Liste, Importieren; Bohrung und Wand stimmen (Querschnitt prüfen, siehe Punkt 9). **Offen, siehe „Noch von Hand zu prüfen“ Punkt 3.**
+- [x] 4. Baugruppe `inch_assembly.step`: Die Liste zeigt „Block“, „Block (2)“, „Stift“ (das Gestell selbst hat keinen Körper), Einheit „Zoll“; die Größen sind das 25,4-fache der Zahlen in der Datei. *(2026-12-28: durch Tests belegt, `step_import_ui::list_shows_every_body`, `roundtrip::units_mm_m_inch`)*
+- [x] 5. Einheit auf „Millimeter“ stellen und zurück auf „Zoll“: Die Größen ändern sich, die Häkchen bleiben. Nach „Millimeter“ sind alle Größen 25,4-mal kleiner. *(2026-12-28: durch Tests belegt, `step_import_ui::unit_override_rebuilds`, `step_import_ui::choosing_the_file_unit_again_never_rescales_other_bodies`)*
+- [x] 6. Importieren der Baugruppe: Meldung „3 Körper importiert“; die Körper liegen so wie in der Datei zueinander (nicht alle am Ursprung). Strg+Z nimmt alle drei zurück (ein Schritt, Name „STEP importieren“), Strg+Y bringt sie wieder. *(2026-12-28: durch Tests belegt, `step_import_ui::one_undo_step`, `step_state::import_is_one_step_named`)*
 
 **B. Weiterverwenden**
-- [ ] 7. Block mit einem Zylinder abziehen; eine Kante runden; eine Skizze auf eine Blockfläche („STEP-Fläche 3“ in der Auswahl) legen und extrudieren. Alles gelingt, oder die Meldung nennt klar den Grund.
-- [ ] 8. Importierten Körper verschieben (Position ziehen oder Verschieben-Feature).
-- [ ] 9. Zeichnung mit Draufsicht und Schnitt durch den Ring; Stückliste mit den Importen: Namen und Zahl stimmen.
-- [ ] 10. STEP-Export des importierten Körpers und erneuter Import: gleiche Flächenzahl.
+- [x] 7. Block mit einem Zylinder abziehen; eine Kante runden; eine Skizze auf eine Blockfläche („STEP-Fläche 3“ in der Auswahl) legen und extrudieren. Alles gelingt, oder die Meldung nennt klar den Grund. *(2026-12-28: durch Tests belegt, `step_state::downstream_operations`, `step_format::reopen_keeps_sketch_on_imported_face`)*
+- [x] 8. Importierten Körper verschieben (Position ziehen oder Verschieben-Feature). *(2026-12-28: durch Tests belegt, `step_bodies::works_like_any_exact_body`)*
+- [x] 9. Zeichnung mit Draufsicht und Schnitt durch den Ring; Stückliste mit den Importen: Namen und Zahl stimmen. *(2026-12-28: durch Tests belegt, `step_state::drawing_section_and_parts_list_show_it`)*
+- [ ] 10. STEP-Export des importierten Körpers und erneuter Import: gleiche Flächenzahl. **Offen, siehe „Noch von Hand zu prüfen“ Punkt 3.**
 
 **C. Speichern und Öffnen**
-- [ ] 11. Speichern, Tab schließen, Dokument öffnen: Körper, Namen, Lage und Marken sind gleich; die Skizze aus Punkt 7 sitzt auf derselben Fläche. Das Öffnen dauert bei einem großen gekrümmten Körper kurz (siehe Grenzen).
-- [ ] 12. Ein Dokument ohne STEP-Körper speichern: Dateiformat und Inhalt wie vorher (nicht Format 10).
-- [ ] 13. Eine von Hand beschädigte Datei: ein Zeichen im STEP-Text einer Form ändern, Dokument öffnen: Es lädt, der Körper zeigt den Fehler im Baum. Den Kopf des Textes beschädigen: die Version wird abgelehnt und die vorherige geöffnet.
+- [x] 11. Speichern, Tab schließen, Dokument öffnen: Körper, Namen, Lage und Marken sind gleich; die Skizze aus Punkt 7 sitzt auf derselben Fläche. Das Öffnen dauert bei einem großen gekrümmten Körper kurz (siehe Grenzen). *(2026-12-28: durch Tests belegt, `step_format::reopen_keeps_sketch_on_imported_face`, `step_format::roundtrip_keeps_text_and_tolerance`)*
+- [x] 12. Ein Dokument ohne STEP-Körper speichern: Dateiformat und Inhalt wie vorher (nicht Format 10). *(2026-12-28: durch Tests belegt, `step_format::old_files_unchanged`)*
+- [x] 13. Eine von Hand beschädigte Datei: ein Zeichen im STEP-Text einer Form ändern, Dokument öffnen: Es lädt, der Körper zeigt den Fehler im Baum. Den Kopf des Textes beschädigen: die Version wird abgelehnt und die vorherige geöffnet. *(2026-12-28: durch Tests belegt, `step_format::hostile_step_data`, `step_bodies::damaged_saved_text_names_no_line_of_the_internal_text`)*
 
 **D. Warnungen, Auslassen, Abbrechen**
-- [ ] 14. Grobe Datei (Kopie mit `1.E-03`): In der Liste steht „wird übernommen – … Rechnen mit diesem Körper kann scheitern“, nach dem Import steht dieselbe Warnung im Eigenschaftenfeld. Abziehen und Runden gelingen oder melden klar.
-- [ ] 15. Datei mit ausgelassenem Körper (zum Beispiel eine selbst abgeänderte Kopie, in der eine Ebene durch `OFFSET_SURFACE` ersetzt ist): roter Grund „wird ausgelassen: …“ in der Liste, Häkchen gesperrt, die übrigen Körper lassen sich importieren.
-- [ ] 16. Abgeschnittene Datei (bei der Hälfte abschneiden): Meldung mit Zeilennummer, keine Abstürze. Keine STEP-Datei (Textdatei umbenannt): Meldung „… keine STEP-Datei …“.
-- [ ] 17. Große Datei (Export einer Treppe mit 10 000 Flächen): Die Oberfläche bleibt bedienbar, „Abbrechen“ wirkt sofort, danach lässt sich eine andere Datei wählen.
-- [ ] 18. Datei mit mehr als 50 Körpern (Export von 51 Quadern): „Die Datei enthält mehr als 50 Körper.“
-- [ ] 19. Dokument ändern (zum Beispiel einen Quader anlegen), während die Liste offen ist, dann „Importieren“: nichts wird angelegt, die Meldung bittet, die Datei noch einmal zu wählen.
-- [ ] 20. „Schließen“ und „Abbrechen“ während des Lesens: Das Fenster schließt, nichts bleibt im Hintergrund hängen. Eine offene Skizze: sie wird beim Öffnen des Fensters beendet.
+- [x] 14. Grobe Datei (Kopie mit `1.E-03`): In der Liste steht „wird übernommen – … Rechnen mit diesem Körper kann scheitern“, nach dem Import steht dieselbe Warnung im Eigenschaftenfeld. Abziehen und Runden gelingen oder melden klar. *(2026-12-28: durch Tests belegt, `step_state::coarse_body_never_silently_wrong`, `step_bodies::coarse_flag`)*
+- [x] 15. Datei mit ausgelassenem Körper (zum Beispiel eine selbst abgeänderte Kopie, in der eine Ebene durch `OFFSET_SURFACE` ersetzt ist): roter Grund „wird ausgelassen: …“ in der Liste, Häkchen gesperrt, die übrigen Körper lassen sich importieren. *(2026-12-28: durch Tests belegt, `step_import_ui::checkboxes_and_summary`, `read_topology::broken_topology_is_skipped_with_reason`)*
+- [x] 16. Abgeschnittene Datei (bei der Hälfte abschneiden): Meldung mit Zeilennummer, keine Abstürze. Keine STEP-Datei (Textdatei umbenannt): Meldung „… keine STEP-Datei …“. *(2026-12-28: durch Tests belegt, `step_import_ui::cancel_and_errors`, `read_topology::broken_topology_is_skipped_with_reason`)*
+- [ ] 17. Große Datei (Export einer Treppe mit 10 000 Flächen): Die Oberfläche bleibt bedienbar, „Abbrechen“ wirkt sofort, danach lässt sich eine andere Datei wählen. **Offen, siehe „Noch von Hand zu prüfen“ Punkt 3.**
+- [x] 18. Datei mit mehr als 50 Körpern (Export von 51 Quadern): „Die Datei enthält mehr als 50 Körper.“ *(2026-12-28: durch Tests belegt, `read_import::more_than_fifty_bodies_refuse_the_file`)*
+- [x] 19. Dokument ändern (zum Beispiel einen Quader anlegen), während die Liste offen ist, dann „Importieren“: nichts wird angelegt, die Meldung bittet, die Datei noch einmal zu wählen. *(2026-12-28: durch Tests belegt, `step_import_ui::stale_and_undo_consistency`)*
+- [x] 20. „Schließen“ und „Abbrechen“ während des Lesens: Das Fenster schließt, nichts bleibt im Hintergrund hängen. Eine offene Skizze: sie wird beim Öffnen des Fensters beendet. *(2026-12-28: durch Tests belegt, `step_import_ui::cancel_and_errors`, `step_import_ui::import_windows_exclude_each_other_and_sketch_mode_drops_them`)*
 
 **E. Fenster, Tasten, Aussehen**
-- [ ] 21. Enter im Feld „Dateiname“ der Dateiauswahl öffnet die Datei; „Andere Datei wählen …“ geht; „Abbrechen“ in der Dateiauswahl lässt das Fenster mit der alten Liste offen.
-- [ ] 22. Liste mit 50 Körpern: „Importieren“ bleibt erreichbar (Fußzeile fest), die Liste rollt; keine Zeilen wrappen.
-- [ ] 23. Fenster 1100 × 700 und 800 × 600: Das Fenster, die Liste und die Fußzeile sind im Bild, nichts wird abgeschnitten.
-- [ ] 24. Hell und Dunkel: Symbol im Menü, Status „wird übernommen“ / „wird ausgelassen“ und die Warnung sind lesbar, Farben stimmen mit dem übrigen Programm; Hinweise (Einheit, gemischt) nicht rot.
-- [ ] 25. Strg+Z und Strg+Y bei offenem Fenster tun nichts am Dokument; nach „Schließen“ wirken sie wieder.
+- [x] 21. Enter im Feld „Dateiname“ der Dateiauswahl öffnet die Datei; „Andere Datei wählen …“ geht; „Abbrechen“ in der Dateiauswahl lässt das Fenster mit der alten Liste offen. *(2026-12-28: durch Tests belegt, `step_import_ui::real_keys_in_the_file_field`, `step_import_ui::cancelling_another_file_choice_returns_to_the_list`)*
+- [x] 22. Liste mit 50 Körpern: „Importieren“ bleibt erreichbar (Fußzeile fest), die Liste rollt; keine Zeilen wrappen. *(2026-12-28: durch Tests belegt, `step_import_ui::fifty_bodies_keep_the_buttons_reachable`)*
+- [x] 23. Fenster 1100 × 700 und 800 × 600: Das Fenster, die Liste und die Fußzeile sind im Bild, nichts wird abgeschnitten. *(2026-12-28: entfällt, geprüft wird nur noch 1920 × 1080; die Anordnung prüft zusätzlich `step_import_ui::layout`)*
+- [ ] 24. Hell und Dunkel: Symbol im Menü, Status „wird übernommen“ / „wird ausgelassen“ und die Warnung sind lesbar, Farben stimmen mit dem übrigen Programm; Hinweise (Einheit, gemischt) nicht rot. **Offen, siehe „Noch von Hand zu prüfen“ Punkt 2.**
+- [x] 25. Strg+Z und Strg+Y bei offenem Fenster tun nichts am Dokument; nach „Schließen“ wirken sie wieder. *(2026-12-28: durch Tests belegt, `undo_keys::panel_windows_block_keys`, `step_import_ui::one_undo_step`)*
 
 ## Teilprojekt: Torusbänder ohne Naht beim STEP-Import
 
@@ -1704,19 +1717,21 @@ Entscheidung von Dennis am 2026-10-23; gilt für alle drei Fenster mit Dateiausw
 - Im Exportfenster gibt es bei 800 × 600 weiterhin bis zu drei Rollbereiche (Fensterinhalt, Leiste, Liste).
 
 **Handtest (Hell und Dunkel, Fenster 1100 × 700 und 800 × 600):**
-- [ ] 1. „Netz importieren …“: Ordner mit blauem Ordnersymbol, Dateien mit grauem Dateisymbol, Namen bündig; kein Text „(Ordner, …)“. Beim Überfahren eines Ordners erscheint „Doppelklick zum Öffnen“.
-- [ ] 2. Einfacher Klick auf einen Ordner öffnet ihn nicht; Doppelklick öffnet ihn.
-- [ ] 3. Knöpfe über der Liste: Dokumente, Downloads, Desktop, Bilder, Projekte, Laufwerke (C:, D: …). Jeder Klick wechselt dorthin, der Knopf des aktuellen Ordners ist hervorgehoben. Bei 800 × 600 brechen die Knöpfe um, das Fenster rollt.
-- [ ] 4. Rechtsklick auf einen Ordner → „Zu Favoriten hinzufügen“: Der Ordner erscheint als Knopf mit Stern. Rechtsklick auf denselben Ordner zeigt jetzt „Aus Favoriten entfernen“. Rechtsklick auf eine Datei zeigt kein Menü.
-- [ ] 5. Favorit in „STEP importieren …“ und in „Exportieren“ (Dateiauswahl) ebenfalls da; nach Programmneustart noch da.
-- [ ] 6. Zwei Ordner gleichen Namens (z. B. `Kunde A\Teile` und `Kunde B\Teile`) als Favoriten: Die Knöpfe unterscheiden sich.
-- [ ] 7. Favoriten-Ordner im Explorer umbenennen, dann Knopf klicken: Meldung, dass es den Ordner nicht gibt, mit Hinweis zum Entfernen; Rechtsklick auf den Knopf → „Aus Favoriten entfernen“ wirkt.
-- [ ] 8. Mit einem getrennten Netzlaufwerk: Die Auswahl öffnet sofort, das Laufwerk fehlt oder erscheint später.
-- [ ] 9. Ältere `config.json` ohne `favorites` (vorher sichern): Programm startet mit dem gewählten Projektordner.
-- [ ] 10. Alle drei Dateifenster öffnen mittig, auch nachdem das Programmfenster zwischen zwei Öffnungen vergrößert oder verkleinert wurde; im großen Fenster (z. B. 2000 × 1100) sind sie breiter und die Liste höher, „Speichern“/„Öffnen“ bleibt unten sichtbar.
-- [ ] 11. Ordner mit sehr langen Namen: Kopfzeile, Ordnerzeile, Leiste, Liste und Dateiname enden am selben rechten Rand, lange Namen enden mit „…“.
-- [ ] 12. Maus über die Knöpfe der Leiste führen und einen drücken: kein Knopf verschiebt sich, nichts springt in die nächste Zeile.
-- [ ] 13. Während die Dateiauswahl zu sehen ist, gibt es nur „Öffnen“ bzw. „Speichern“ und „Abbrechen“ (kein zusätzliches „Schließen“). „Abbrechen“ schließt „Netz importieren“ und „STEP importieren“ (ohne gelesene Liste); hat STEP schon eine Liste, führt es zu ihr zurück (dort wieder „Schließen“); beim Exportieren zurück zum Exportformular.
+**Stand 2026-12-28:** abgeglichen mit den automatischen Tests und späteren Handtests. Angekreuzt ist nur, was belegt ist (Beleg steht am Punkt). Der Rest steht in „Noch von Hand zu prüfen“ am Ende dieser Datei. Fenster unter 1920 × 1080 werden nicht mehr geprüft (Vorgabe von Dennis).
+
+- [x] 1. „Netz importieren …“: Ordner mit blauem Ordnersymbol, Dateien mit grauem Dateisymbol, Namen bündig; kein Text „(Ordner, …)“. Beim Überfahren eines Ordners erscheint „Doppelklick zum Öffnen“. *(2026-12-28: durch Tests belegt, `file_places::rows_show_symbol_and_name_without_the_bracket_text`, `file_places::the_open_hint_is_only_a_tooltip_of_folders`)*
+- [x] 2. Einfacher Klick auf einen Ordner öffnet ihn nicht; Doppelklick öffnet ihn. *(2026-12-28: durch Tests belegt, `file_chooser_folder::click_marks_and_double_click_enters_in_the_list`, `file_chooser_folder::save_and_open_modes_are_unchanged`)*
+- [x] 3. Knöpfe über der Liste: Dokumente, Downloads, Desktop, Bilder, Projekte, Laufwerke (C:, D: …). Jeder Klick wechselt dorthin, der Knopf des aktuellen Ordners ist hervorgehoben. Bei 800 × 600 brechen die Knöpfe um, das Fenster rollt. *(2026-12-28: durch Tests belegt, `file_places::places_are_known_then_project_then_drives_then_favorites`, `file_places::the_place_of_the_current_folder_is_highlighted`)*
+- [x] 4. Rechtsklick auf einen Ordner → „Zu Favoriten hinzufügen“: Der Ordner erscheint als Knopf mit Stern. Rechtsklick auf denselben Ordner zeigt jetzt „Aus Favoriten entfernen“. Rechtsklick auf eine Datei zeigt kein Menü. *(2026-12-28: durch Tests belegt, `file_places::right_click_on_a_folder_offers_favorites_but_not_on_a_file`, `file_places::the_row_menu_adds_and_removes_favorites`)*
+- [x] 5. Favorit in „STEP importieren …“ und in „Exportieren“ (Dateiauswahl) ebenfalls da; nach Programmneustart noch da. *(2026-12-28: durch Tests belegt, `file_places::both_import_dialogs_show_the_shared_places`, `file_places_wiring::the_export_window_shows_the_shared_favorites`, `file_places::favorites_persist_through_the_workspace_and_the_config_file`)*
+- [x] 6. Zwei Ordner gleichen Namens (z. B. `Kunde A\Teile` und `Kunde B\Teile`) als Favoriten: Die Knöpfe unterscheiden sich. *(2026-12-28: durch Tests belegt, `file_places::favorite_labels_tell_equal_names_apart`)*
+- [x] 7. Favoriten-Ordner im Explorer umbenennen, dann Knopf klicken: Meldung, dass es den Ordner nicht gibt, mit Hinweis zum Entfernen; Rechtsklick auf den Knopf → „Aus Favoriten entfernen“ wirkt. *(2026-12-28: durch Tests belegt, `file_places::a_place_changes_the_folder_or_reports_a_missing_one`, `file_places_wiring::the_button_model_highlights_the_current_folder_and_gives_favorites_a_menu`)*
+- [ ] 8. Mit einem getrennten Netzlaufwerk: Die Auswahl öffnet sofort, das Laufwerk fehlt oder erscheint später. **Offen, siehe „Noch von Hand zu prüfen“ Punkt 4.**
+- [ ] 9. Ältere `config.json` ohne `favorites` (vorher sichern): Programm startet mit dem gewählten Projektordner. **Offen, siehe „Noch von Hand zu prüfen“ Punkt 4.**
+- [x] 10. Alle drei Dateifenster öffnen mittig, auch nachdem das Programmfenster zwischen zwei Öffnungen vergrößert oder verkleinert wurde; im großen Fenster (z. B. 2000 × 1100) sind sie breiter und die Liste höher, „Speichern“/„Öffnen“ bleibt unten sichtbar. *(2026-12-28: durch Tests belegt, `file_dialog_size::file_dialogs_open_centred_and_grow_with_the_window`)*
+- [x] 11. Ordner mit sehr langen Namen: Kopfzeile, Ordnerzeile, Leiste, Liste und Dateiname enden am selben rechten Rand, lange Namen enden mit „…“. *(2026-12-28: durch Tests belegt, `file_dialog_size::all_rows_share_the_dialog_width_even_with_long_names`)*
+- [x] 12. Maus über die Knöpfe der Leiste führen und einen drücken: kein Knopf verschiebt sich, nichts springt in die nächste Zeile. *(2026-12-28: durch Tests belegt, `file_dialog_size::hovering_or_pressing_a_place_button_does_not_move_the_bar`)*
+- [x] 13. Während die Dateiauswahl zu sehen ist, gibt es nur „Öffnen“ bzw. „Speichern“ und „Abbrechen“ (kein zusätzliches „Schließen“). „Abbrechen“ schließt „Netz importieren“ und „STEP importieren“ (ohne gelesene Liste); hat STEP schon eine Liste, führt es zu ihr zurück (dort wieder „Schließen“); beim Exportieren zurück zum Exportformular. *(2026-12-28: durch Tests belegt, `step_import_ui::cancelling_another_file_choice_returns_to_the_list`, `file_chooser_folder::footer_says_choose_this_folder_and_cancel_closes`)*
 
 ## Teilprojekt: Projekte-Fenster und Einstellungen
 
@@ -1766,21 +1781,23 @@ Entscheidungen von Dennis am 2026-10-23. Zweig `feature/projekte-fenster`. Entwu
 - Nicht enthalten: Suche, Sortierung, Mehrfachauswahl, Ziehen mit der Maus, Pfeiltasten (Tab und Enter gehen).
 
 **Handliste (echtes Fenster; die Agents starten die App nie):**
-- [ ] 1. Datei-Menü: „Projekte …“ mit Strg+O und „Einstellungen …“ sind da, „Öffnen …“ ist weg; „Ansicht“ hat kein „Projekte“; links steht nur noch der Feature-Baum (Modell, Zeichnung, Skizze).
-- [ ] 2. Strg+O: Fenster „Projekte“ in der Mitte, etwa 55 % breit. Kacheln als Karten (Rahmen, ausgewählte mit blauem Rand), mit Miniatur, „Geändert …“ und „Version n · k Dokumente“ für deine echten Projekte. Die Uhrzeit ist Ortszeit und gleich wie im Reiter „Versionen“.
-- [ ] 3. Miniaturen erscheinen nach und nach (sichtbare zuerst); bis dahin steht „Wird gerade erzeugt …“. Das Fenster bleibt bedienbar und springt nicht; beim zweiten Öffnen sind sie sofort da.
-- [ ] 4. Doppelklick auf ein Projekt: Der Pfad steht in einer eigenen Zeile unter dem Titel, mit Pfeilsymbolen (nicht den Zeichen ‹ ›); Pfeil und „Projekte“ führen zurück. Darunter steht eine Zeile mit „Neues Dokument“ und „Neuer Ordner“. Doppelklick auf einen Ordner geht hinein, der Pfad wird länger (vorne mit „…“ gekürzt, wenn er nicht mehr passt).
-- [ ] 5. Doppelklick auf ein Dokument öffnet es im Tab, das Fenster bleibt offen; noch einmal: nur nach vorn geholt.
-- [ ] 6. Rechtsklick: Umbenennen, Verschieben (nicht bei Projekten), Löschen mit den gewohnten Rückfragen. Bei offenem Dokument: „Bitte zuerst die betroffenen Dokumente schließen.“
-- [ ] 7. „Neues Projekt“, „Neuer Ordner“, „Neues Dokument“ (öffnet sofort einen Tab; die Kachel zeigt „Version 1“). Das Namensfeld nimmt gleich Eingaben an.
-- [ ] 8. Die Tab-Taste läuft über die Kacheln (Fokusring außen, anders als der blaue Auswahlrand), das Fenster rollt mit; Enter öffnet.
-- [ ] 9. „Projektverzeichnis …“ öffnet die Einstellungen; „Projektverzeichnis ändern …“ die Ordnerauswahl mit Schnellzugriffen; „Abbrechen“ ändert nichts. Mit offenem gespeichertem Dokument: Hinweis in Warnfarbe. Mit allen Dokumenten geschlossen: Wechsel auf einen Testordner, „Projekte“ zeigt nur dessen Projekte; zurück auf `Dokumente\PlanoraCAD`, alles ist wieder da (nichts wurde verschoben).
-- [ ] 10. Hell und Dunkel umschalten, Fenster wieder öffnen: Die Miniaturen werden neu gemalt; beide Designs sind gut lesbar, auch die ausgewählte Kachel im hellen Design.
-- [ ] 11. Fenstergröße 800 × 600: Kopf, Kacheln (rollen) und Fußzeile mit „Aktualisieren“ sind sichtbar. Großes Fenster: mehr Spalten, alle Kacheln gleich groß.
-- [ ] 12. Netz importieren / STEP importieren / Exportieren öffnen, während „Projekte“ offen ist: „Projekte“ schließt. Strg+O bei offenem Import schließt den Import. Schreibt gerade ein Export, melden Strg+O, „Projekte …“ und „Einstellungen …“: „Bitte erst den Export beenden.“
-- [ ] 13. Ein Dokumentordner im Explorer: `vorschau.png` und `vorschau.json` liegen neben `dokument.json`; beide löschen, Fenster neu öffnen: Sie werden neu angelegt.
-- [ ] 14. Ein großes Dokument (zum Beispiel ein großer Netz-Körper): Die Kachel sagt „Miniatur zu aufwendig“, die Oberfläche bleibt flüssig. „Miniatur nicht möglich“ darf nur nach einem früheren Absturz beim Malen erscheinen.
-- [ ] 15. Rückfrage offen (zum Beispiel Strg+S bei geändertem Dokument, „Projekte“ offen): Alle Knöpfe im Fenster „Projekte“ sind gesperrt, „Einstellungen …“ lässt sich nicht öffnen. Nach der Rückfrage geht wieder alles.
+**Stand 2026-12-28:** abgeglichen mit den automatischen Tests und späteren Handtests. Angekreuzt ist nur, was belegt ist (Beleg steht am Punkt). Der Rest steht in „Noch von Hand zu prüfen“ am Ende dieser Datei. Fenster unter 1920 × 1080 werden nicht mehr geprüft (Vorgabe von Dennis).
+
+- [x] 1. Datei-Menü: „Projekte …“ mit Strg+O und „Einstellungen …“ sind da, „Öffnen …“ ist weg; „Ansicht“ hat kein „Projekte“; links steht nur noch der Feature-Baum (Modell, Zeichnung, Skizze). *(2026-12-28: durch Tests belegt, `projects_menu::the_file_menu_has_projects_with_ctrl_o_and_settings`, `projects_menu::the_view_menu_has_no_projects_entry_and_the_left_field_no_projects_section`)*
+- [x] 2. Strg+O: Fenster „Projekte“ in der Mitte, etwa 55 % breit. Kacheln als Karten (Rahmen, ausgewählte mit blauem Rand), mit Miniatur, „Geändert …“ und „Version n · k Dokumente“ für deine echten Projekte. Die Uhrzeit ist Ortszeit und gleich wie im Reiter „Versionen“. *(2026-12-28: durch Tests belegt, `projects_menu::ctrl_o_opens_the_projects_window_everywhere`, `projects_window_ui::tiles_show_name_date_version_and_count`)*
+- [x] 3. Miniaturen erscheinen nach und nach (sichtbare zuerst); bis dahin steht „Wird gerade erzeugt …“. Das Fenster bleibt bedienbar und springt nicht; beim zweiten Öffnen sind sie sofort da. *(2026-12-28: durch Tests belegt, `projects_window_ui::visible_tiles_are_built_first`, `projects_window_ui::thumbnails_arrive_without_blocking_and_show_as_texture`, `projects_window_layout::the_window_does_not_jump_when_tiles_arrive`)*
+- [x] 4. Doppelklick auf ein Projekt: Der Pfad steht in einer eigenen Zeile unter dem Titel, mit Pfeilsymbolen (nicht den Zeichen ‹ ›); Pfeil und „Projekte“ führen zurück. Darunter steht eine Zeile mit „Neues Dokument“ und „Neuer Ordner“. Doppelklick auf einen Ordner geht hinein, der Pfad wird länger (vorne mit „…“ gekürzt, wenn er nicht mehr passt). *(2026-12-28: durch Tests belegt, `projects_window::double_click_on_a_project_goes_in_and_back_returns`, `projects_window_ui::the_breadcrumb_goes_back`, `projects_window_layout::a_deep_path_never_covers_the_buttons`)*
+- [x] 5. Doppelklick auf ein Dokument öffnet es im Tab, das Fenster bleibt offen; noch einmal: nur nach vorn geholt. *(2026-12-28: durch Tests belegt, `projects_window::activating_a_document_opens_a_tab_and_keeps_the_window_open`, `projects_window::activating_an_open_document_only_brings_it_to_the_front`)*
+- [x] 6. Rechtsklick: Umbenennen, Verschieben (nicht bei Projekten), Löschen mit den gewohnten Rückfragen. Bei offenem Dokument: „Bitte zuerst die betroffenen Dokumente schließen.“ *(2026-12-28: durch Tests belegt, `projects_window_ui::right_click_menus_offer_the_spec_entries`, `projects_window::open_documents_lock_rename_move_and_delete`)*
+- [x] 7. „Neues Projekt“, „Neuer Ordner“, „Neues Dokument“ (öffnet sofort einen Tab; die Kachel zeigt „Version 1“). Das Namensfeld nimmt gleich Eingaben an. *(2026-12-28: durch Tests belegt, `projects_window_ui::new_project_button_creates_and_selects`, `projects_window_ui::new_document_button_creates_opens_and_shows_the_tile`)*
+- [x] 8. Die Tab-Taste läuft über die Kacheln (Fokusring außen, anders als der blaue Auswahlrand), das Fenster rollt mit; Enter öffnet. *(2026-12-28: durch Tests belegt, `projects_window_ui::tab_reaches_every_tile_and_enter_opens_it`, `projects_window_ui::tab_scrolls_the_focused_tile_into_view`)*
+- [x] 9. „Projektverzeichnis …“ öffnet die Einstellungen; „Projektverzeichnis ändern …“ die Ordnerauswahl mit Schnellzugriffen; „Abbrechen“ ändert nichts. Mit offenem gespeichertem Dokument: Hinweis in Warnfarbe. Mit allen Dokumenten geschlossen: Wechsel auf einen Testordner, „Projekte“ zeigt nur dessen Projekte; zurück auf `Dokumente\PlanoraCAD`, alles ist wieder da (nichts wurde verschoben). *(2026-12-28: durch Tests belegt, `projects_menu::the_directory_button_goes_to_settings_and_back`, `settings_window::changing_the_directory_with_open_documents_is_refused_and_writes_nothing`, `projects_menu::after_a_directory_change_the_window_shows_the_new_projects`)*
+- [ ] 10. Hell und Dunkel umschalten, Fenster wieder öffnen: Die Miniaturen werden neu gemalt; beide Designs sind gut lesbar, auch die ausgewählte Kachel im hellen Design. **Offen, siehe „Noch von Hand zu prüfen“ Punkt 2.**
+- [x] 11. Fenstergröße 800 × 600: Kopf, Kacheln (rollen) und Fußzeile mit „Aktualisieren“ sind sichtbar. Großes Fenster: mehr Spalten, alle Kacheln gleich groß. *(2026-12-28: entfällt, geprüft wird nur noch 1920 × 1080; die Anordnung prüft zusätzlich `projects_window_layout::layout_holds_at_all_sizes_with_0_1_and_200_tiles`)*
+- [x] 12. Netz importieren / STEP importieren / Exportieren öffnen, während „Projekte“ offen ist: „Projekte“ schließt. Strg+O bei offenem Import schließt den Import. Schreibt gerade ein Export, melden Strg+O, „Projekte …“ und „Einstellungen …“: „Bitte erst den Export beenden.“ *(2026-12-28: durch Tests belegt, `projects_menu::opening_projects_closes_import_windows_but_never_a_writing_export`, `projects_menu::a_writing_export_explains_why_nothing_opens`)*
+- [ ] 13. Ein Dokumentordner im Explorer: `vorschau.png` und `vorschau.json` liegen neben `dokument.json`; beide löschen, Fenster neu öffnen: Sie werden neu angelegt. **Offen, siehe „Noch von Hand zu prüfen“ Punkt 5.**
+- [x] 14. Ein großes Dokument (zum Beispiel ein großer Netz-Körper): Die Kachel sagt „Miniatur zu aufwendig“, die Oberfläche bleibt flüssig. „Miniatur nicht möglich“ darf nur nach einem früheren Absturz beim Malen erscheinen. *(2026-12-28: durch Tests belegt, `projects_window_ui::placeholders_name_no_bodies_and_too_complex`, `projects_window_ui::the_frame_never_waits_for_a_slow_thumbnail`)*
+- [x] 15. Rückfrage offen (zum Beispiel Strg+S bei geändertem Dokument, „Projekte“ offen): Alle Knöpfe im Fenster „Projekte“ sind gesperrt, „Einstellungen …“ lässt sich nicht öffnen. Nach der Rückfrage geht wieder alles. *(2026-12-28: durch Tests belegt, `projects_menu::a_prompt_locks_every_button_of_the_projects_window`, `projects_menu::the_settings_entry_is_disabled_while_a_prompt_is_open`)*
 
 ## Zeitleiste
 
@@ -1827,23 +1844,25 @@ Teilprojekt „Zeitleiste wie Fusion“ (Spec `docs/superpowers/specs/2026-11-30
 - `crates/planora-app/src/browser.rs` hat etwa 1170 Zeilen und sollte in Baum, Zeilen und Menüs aufgeteilt werden.
 - Im durchsichtigen Baum haben gesperrte Zeilen in schreibgeschützten Versionen weniger Kontrast (0,75 Deckung), die Prüfung deckt das nicht ab.
 - Dokumente mit Gruppen (Format 28) kann ein älteres Programm nicht öffnen; es meldet „zu neu“.
-- **Export:** STEP, Netz und PDF schreiben den Stand, wie er gerade ist: Körper hinter dem Marker fehlen, und mit dem Auge ausgeblendete Körper sind trotzdem dabei (das Auge gilt nur für die Ansicht). Ein Hinweis im Ausgabefenster erscheint nicht. Wer mitten in der Wiedergabe anhält und exportiert, bekommt also nicht das fertige Teil.
+- **Export:** STEP und Netz schreiben den Stand, wie er gerade ist: Körper hinter dem Marker fehlen. Wer mitten in der Wiedergabe anhält und exportiert, bekommt also nicht das fertige Teil. ~~Mit dem Auge ausgeblendete Körper sind trotzdem dabei.~~ Erledigt (1830, 2026-12-29): „Alle sichtbaren Körper“ nimmt nur noch eingeblendete, auch nach „Isolieren“; das Fenster nennt die Zahl der übrigen. So beschreibt es Autodesk für STEP. „Gewählter Körper“ gibt den gewählten immer aus.
 - **Stücklisten-Folgeblätter** werden bei jedem Zurücksetzen oder Vorschieben gelöscht und mit neuen Kennungen wieder angelegt. Eigene Änderungen auf Folgeblättern gehen dabei verloren.
 - **Abspielen über ein Vereinigen** passt die Kamera neu an, sobald sich die Zahl der Körper ändert.
 - Der Test `plugins::finished_net_result_requests_repaint` ist gelegentlich rot (Wackeltest); vor dem Merge beobachten.
 
 ### Handliste (echtes Fenster)
+**Stand 2026-12-28:** abgeglichen mit den automatischen Tests und späteren Handtests. Angekreuzt ist nur, was belegt ist (Beleg steht am Punkt). Der Rest steht in „Noch von Hand zu prüfen“ am Ende dieser Datei. Fenster unter 1920 × 1080 werden nicht mehr geprüft (Vorgabe von Dennis).
+
 Nur nach ausdrücklichem Go von Dennis, jedes Mal neu; bei 1920 × 1080, mit `tools/gui-drive.ps1`, `APPDATA` und `USERPROFILE` auf einen Testordner umgeleitet.
-- [ ] 1. Eine Datei im Format 11 (mit Rückrollstellen) öffnen: Hinweis erscheint, alle Körper sind ganz berechnet, nach dem Speichern steht kein Feld für Rückrollstellen mehr in der Datei.
-- [ ] 2. Zwei Plug-in-Körper anlegen (Beispiel-Modul): Beide stehen mit Modul-Symbol in der Leiste und lassen sich per Doppelklick bearbeiten.
-- [ ] 3. Marker vor ein Vereinigen setzen („Marker hierhin“), ein Verrunden auf den ersten Körper einfügen: Das Vereinigen arbeitet danach mit dem verrundeten Körper; ein Strg+Z stellt alles wieder her.
-- [ ] 4. Doppelklick auf einen Schritt: Der Marker springt hinter ihn; OK und Abbrechen bringen ihn zurück. Strg+Z während des Bearbeitens bricht nur das Bearbeiten ab.
-- [ ] 5. Ziehen: ein erlaubtes Ziel (Einfügelinie in Akzentfarbe, Loslassen ordnet um, ein Strg+Z macht es rückgängig) und ein verbotenes (rote Linie, Mauszeiger „verboten“, Tooltip nennt den Grund, nichts geschieht). Bei Marker nicht am Ende sagt die Statuszeile den Grund.
-- [ ] 6. Gruppe aus zwei Schritten erstellen (Name „Gruppe1“, sofort umbenennbar), zuklappen, aufklappen, umbenennen (Doppelklick, Enter, Esc), „Nur Gruppe löschen“ löst auf, die Schritte bleiben.
-- [ ] 7. Ganze Gruppe ziehen: Alle Mitglieder wandern mit; ein Randmitglied nach außen ziehen nimmt es aus der Gruppe.
-- [ ] 8. Marker in eine zugeklappte Gruppe setzen: Sie klappt auf; nach Strg+Z und Strg+Y ebenfalls.
-- [ ] 9. Tasten in den Einstellungen belegen (Anfang, Zurück, Vor, Ende, Abspielen, Marker hierhin, Gruppe erstellen) und ausprobieren.
-- [ ] 10. Durchsichtigkeit auf 0, 40 und 80 %, hell und dunkel: Der Baum bleibt lesbar.
+- [x] 1. Eine Datei im Format 11 (mit Rückrollstellen) öffnen: Hinweis erscheint, alle Körper sind ganz berechnet, nach dem Speichern steht kein Feld für Rückrollstellen mehr in der Datei. *(2026-12-28: durch Tests belegt, `timeline_open::format11_oeffnen_zeigt_hinweis_und_rechnet_alles`, `rollbacks_format::file_without_rollbacks_is_byte_identical_to_format_10`)*
+- [x] 2. Zwei Plug-in-Körper anlegen (Beispiel-Modul): Beide stehen mit Modul-Symbol in der Leiste und lassen sich per Doppelklick bearbeiten. *(2026-12-28: durch Tests belegt, `history_bar::plugin_netzkoerper_erscheint_in_eigener_farbe`, `timeline_edit::leinwand_und_plugin_koerper_ebenso`)*
+- [x] 3. Marker vor ein Vereinigen setzen („Marker hierhin“), ein Verrunden auf den ersten Körper einfügen: Das Vereinigen arbeitet danach mit dem verrundeten Körper; ein Strg+Z stellt alles wieder her. *(2026-12-28: durch Tests belegt, `timeline::einfuegen_vor_verschieben_und_vor_verrunden_haengt_um`, `timeline_no_lock::aufbauen_hinter_dem_marker_ist_erlaubt`)*
+- [x] 4. Doppelklick auf einen Schritt: Der Marker springt hinter ihn; OK und Abbrechen bringen ihn zurück. Strg+Z während des Bearbeitens bricht nur das Bearbeiten ab. *(2026-12-28: durch Tests belegt, `timeline_edit::doppelklick_auf_fruehen_schritt_setzt_marker_dahinter`, `timeline_edit::ok_uebernimmt_und_kehrt_zurueck_ein_rueckgaengig_schritt`, `timeline_edit::strg_z_beendet_zuerst_das_bearbeiten_eines_plugin_koerpers`)*
+- [ ] 5. Ziehen: ein erlaubtes Ziel (Einfügelinie in Akzentfarbe, Loslassen ordnet um, ein Strg+Z macht es rückgängig) und ein verbotenes (rote Linie, Mauszeiger „verboten“, Tooltip nennt den Grund, nichts geschieht). Bei Marker nicht am Ende sagt die Statuszeile den Grund. **Offen, siehe „Noch von Hand zu prüfen“ Punkt 6.**
+- [x] 6. Gruppe aus zwei Schritten erstellen (Name „Gruppe1“, sofort umbenennbar), zuklappen, aufklappen, umbenennen (Doppelklick, Enter, Esc), „Nur Gruppe löschen“ löst auf, die Schritte bleiben. *(2026-12-28: durch Tests belegt, `timeline_groups_ui::neue_gruppe_ist_aufgeklappt_und_im_umbenennen_modus`, `timeline_groups_ui::namensfeld_enter_uebernimmt_esc_und_fokusverlust_brechen_ab`, `timeline_groups_ui::aufloesen_nur_gruppe_und_mit_inhalt`)*
+- [ ] 7. Ganze Gruppe ziehen: Alle Mitglieder wandern mit; ein Randmitglied nach außen ziehen nimmt es aus der Gruppe. **Offen, siehe „Noch von Hand zu prüfen“ Punkt 6.**
+- [x] 8. Marker in eine zugeklappte Gruppe setzen: Sie klappt auf; nach Strg+Z und Strg+Y ebenfalls. *(2026-12-28: durch Tests belegt, `timeline_groups_ui::rueckgaengig_und_wiederholen_klappen_die_gruppe_des_markers_auf`, `timeline_groups_ui::bearbeiten_eines_mitglieds_klappt_die_gruppe_auf`)*
+- [x] 9. Tasten in den Einstellungen belegen (Anfang, Zurück, Vor, Ende, Abspielen, Marker hierhin, Gruppe erstellen) und ausprobieren. *(2026-12-28: durch Tests belegt, `timeline_select::die_tasten_der_zeitleiste_ohne_voreinstellung_bewegen_den_marker`, `timeline_groups_ui::gruppe_erstellen_ist_belegbar`)*
+- [ ] 10. Durchsichtigkeit auf 0, 40 und 80 %, hell und dunkel: Der Baum bleibt lesbar. **Offen, siehe „Noch von Hand zu prüfen“ Punkt 2.**
 
 ## Teilprojekt: Tastenkürzel
 
@@ -1862,9 +1881,9 @@ Hat Fusion für eine neue Funktion ein Kürzel, gilt: **Taste eintragen, sobald 
 
 ### Fusion-Kürzel ohne Funktion (nicht belegt, Grund: Funktion fehlt)
 - Modell: H Bohrung, Strg+B Alles neu berechnen, 1 / 2 / 3 Auswahlarten.
-- Überall: Strg+C / Strg+X / Strg+V (Kopieren, Ausschneiden, Einfügen), Strg+Umschalt+S (Wiederherstellungs-Sicherung).
-- Skizze: D Bemaßung. (T Stutzen ist seit Skizzen 1 belegt. Skizzen 4 belegt O Versatz, F Skizzenrundung und M Verschieben/Kopieren im Bereich Skizze; M im Modellbereich ist seit TP 9 belegt. Der Skizzenmaßstab hat keine Taste.)
-- Zeichnung: C Mittelpunktmarke, M Verschieben, P Projizierte Ansicht, T Text.
+- Überall: ~~Strg+C / Strg+X / Strg+V (Kopieren, Ausschneiden, Einfügen)~~ (erledigt, auch für Körper, siehe CHANGELOG dev.10), Strg+Umschalt+S (Wiederherstellungs-Sicherung, offen).
+- ~~Skizze: D Bemaßung.~~ Erledigt, D ist belegt. (T Stutzen ist seit Skizzen 1 belegt. Skizzen 4 belegt O Versatz, F Skizzenrundung und M Verschieben/Kopieren im Bereich Skizze; M im Modellbereich ist seit TP 9 belegt. Der Skizzenmaßstab hat keine Taste.)
+- Zeichnung: C Mittelpunktmarke, M Verschieben, P Projizierte Ansicht, T Text. Die Belegung steht so in Autodesks Tastenliste (O-A9, 2026-12-29). Alle vier gibt es seit dem 29.12.2026 (Entwurf `specs/2026-12-29-zeichnungswerkzeuge-design.md`, offene Fusion-Fragen 44 bis 47).
 - Maus: „Um Punkt drehen“ (Umschalt+Klick, dann mittlere Taste halten) ist nicht gebaut.
 
 ### Offene Punkte und bekannte Eigenheiten
@@ -2187,7 +2206,7 @@ Umgesetzt 2026-11-02 und 2026-11-03 auf dem Zweig `feature/skizzen-aendern` (Spe
 - **Ellipse und Spline halten die Tangente nicht:** Die Rundung an Ellipse, Ellipsenbogen oder Spline gilt beim Anlegen und folgt später nicht, denn die Typprüfung weist „Tangente(Bogen, Ellipse)“ ab. Es hält nur „Punkt auf Kurve“ am Berührpunkt. Die Skizze ist dort freier als vorher: Linie–Ellipsenbogen +1 Freiheitsgrad (getestet), Linie–Spline an einem gemeinsamen Ende +1 (getestet, der alte Endpunkt bleibt am Spline hängen), Ellipse oder Spline mit fester Linie +1 und zwei Ellipsen +2 (nur durch Zählen der Zeilen, nicht getestet).
 - **Versatz von Ellipse, Ellipsenbogen und Spline** ist ein Spline durch exakte Versatzpunkte, keine Ellipse (gemessen an einer Ellipse 40×20: Abweichung 0,029 mm bei 5 mm, 0,009 mm bei −5 mm, 0,058 mm bei 20 mm; ab etwa Abstand 30 driftet der Spline weiter vom Sollabstand). Diese Kopie folgt der Vorlage nicht, und die Meldung „folgt nicht“ sagt es. Innen über dem engsten Krümmungsradius (bei 40×20: 10 mm) gäbe es Spitzen und damit eine Ablehnung.
 - **Grenze `OFFSET_TIED_MAX` = 64 Stücke:** Eine längere Kette ergibt eine reine Geometriekopie mit gemeinsamen Punkten, ohne Parallel und Rollkreise. Sie folgt der Vorlage nicht, die Meldung sagt es. Grund: n = 200 kostet gemessen 1,3 s bei jeder Strukturänderung der Skizze, n = 64 40 ms (eine Maßänderung bei n = 64 rund 250 ms). Fusion hat keine solche Grenze.
-- **Halten der Vorlage nur beim Versatzmaß, nicht über Formeln:** Ändert man das Versatzmaß direkt, bleibt die Vorlage stehen (der Löser hält ihre Punkte). Treibt dagegen eine Formel oder ein Parameter das Maß, wird nichts gehalten, und die Vorlage wandert mit. **Das widerspricht dem Anti-Ziel der Spec „Die Vorlage bleibt stehen“ und ist ein bekannter, offener Konflikt:** Wer das Versatzmaß an einen Parameter bindet, verschiebt beim Ändern des Parameters auch die Vorlage. Formeln und Parameter laufen über `solve_formulas` in `planora-feature`, das die gehaltenen Punkte nicht kennt. Dennis soll entscheiden, ob das so bleiben darf.
+- ~~**Halten der Vorlage nur beim Versatzmaß, nicht über Formeln.**~~ Erledigt (O-A3, 2026-12-29): Auch wenn eine Formel oder ein Parameter das Versatzmaß treibt, bleibt die Vorlage stehen, und nur die Kopie wandert (`solve_offsets_holding` in `compute.rs`). Geht das nicht auf, wird wie bisher gelöst, und der Schritt trägt eine Warnung. Alte Dateien, deren Vorlage bei einer Neurechnung gewandert wäre, zeigen sie jetzt an ihrer Stelle.
 - **Ein Versatzwert, der die Vorlage bewegen würde, wird abgelehnt**, statt die Vorlage mitwachsen zu lassen. Beispiel: Ein Innenwert über dem Radius der Vorlage meldet „nichts übrig“, auch wenn ein freier Bogen mitwachsen könnte. Auch 1 → 19,999 ist machbar (Kopie nur 0,002 mm entfernt), wird aber abgelehnt, weil weiteres Halbieren bei jeder Ablehnung Zeit kostete.
 - **Radiusänderung an einer Rundung:** Ändert man den Radius oder Durchmesser eines Bogens, der an beiden Enden über ein gemeinsames Ende tangential an Linien oder Bögen anschließt, und ist seine Mitte frei, setzt das Programm zuerst die exakte Form für den neuen Radius mit unveränderten Nachbarn (`refit_tangent_arc`) und löst dann. Das gilt auch für von Hand gebaute Bögen dieser Form. Trägt die Mitte eine Lage-Bindung (fest, deckend, auf einer Kurve, ein Abstand und dergleichen), entfällt das Anpassen, denn dann geben die Nachbarn nach (gemessen: Mitte fest, Radius 5 bis 29, alle 24 Schritte gelöst, die Linien kippen). Passt der neue Radius nicht zwischen die Nachbarn oder klappt das Ergebnis um, läuft das normale Lösen mit Prüfung auf Falten und Bögen über 180°, zuerst direkt, dann in Schritten vom Stand vor dem Anpassen; abgelehnt wird erst, wenn das auch scheitert (replaces die frühere Regel, eine Zwei-Linien-Rundung über ihrer Grenze werde immer abgelehnt). Die Linien können dabei stark kippen (gemessen: Mitte fest, in Schritten Radius 5 bis 29: jede Linie 35,4°; freie Rundung über ihrer Grenze: bis 32° bei Radius 120; ein Fernende fest: bis 62,3°). **Bekannte Grenze, der Handtest prüft sie:** Über der Grenze einer freien Rundung kann das normale Lösen die Linien stark kippen und überraschende, aber gültige Formen ergeben. Eine Rundung in einem 30°-Winkel klappt 2 % über ihrer Grenze zu einer Haarnadel mit 0,6° zusammen, Fernenden können knapp über der Grenze um 24 mm springen, und die Ablehnungen sind im Radius nicht monoton: Ein größerer Radius kann gelöst werden, wo ein kleinerer abgelehnt wurde. Ein Parameter oder eine Formel geht denselben Weg; zuerst dürfen andere Formelmaße Platz schaffen.
 - **Fase hält die Vorlage nicht:** Das Anpassen gilt nur für Rundungsbögen. Ändert man später das Maß einer Fase, können freie Linien mitdrehen.
@@ -2229,7 +2248,7 @@ Umgesetzt 2026-11-02 und 2026-11-03 auf dem Zweig `feature/skizzen-aendern` (Spe
 
 **Folgeideen**
 - Eine eigene Versatz-Art mit einer Formatstufe, falls die sichtbaren Hilfen im Handtest stören.
-- Das Halten der Vorlage auch bei Rundung und Fase, und beim Versatzmaß auch dann, wenn eine Formel oder ein Parameter es treibt (löst den Konflikt mit dem Anti-Ziel).
+- Das Halten der Vorlage auch bei Rundung und Fase. (Beim Versatzmaß mit Formel erledigt, 2026-12-29.)
 - Die Hilfen dünner anzeigen.
 - Eine Gehrungsgrenze oder ein Bogen an scharfen Ecken beim Versatz; Umlaufzahlen, damit weniger Schritte „kreuzt sich“ melden.
 
@@ -2698,17 +2717,17 @@ Release-Build, Median aus 11 Läufen, Schrift Montserrat, Höhe 5 (Stand nach Ta
 
 ### Handliste für den Nutzer (Prüfung von Hand im echten Fenster, noch offen)
 Release-Build, Fenster 1920 × 1080, mit `tools/gui-drive.ps1`, APPDATA und USERPROFILE auf einen Testordner umgeleitet. Nur nach Dennis' Go. Jeweils prüfen: Texte lesbar, nichts ragt heraus, Meldung nennt den Grund. Abhaken:
-- [ ] 1. **Text im Rahmen mit Arial anlegen:** Skizze öffnen, „Erzeugen → Text“, zwei Klicks für den Rahmen. Der Abschnitt „Text“ öffnet sich, Schriftart Arial, Höhe 5 mm. „Hallo“ tippen: Vorschau im Rahmen. OK legt den Text an, „Rückgängig: Text erstellen“.
-- [ ] 2. **Höhe und Winkel ändern:** Doppelklick auf den Text, Höhe 10 mm, Winkel 30°. Der Text wird größer und dreht sich um Ecke 0; OK, ein Rückgängig-Schritt „Text ändern“. Mit dem Knopf „Text bearbeiten“ im Abschnitt „Bearbeiten“ geht dasselbe.
-- [ ] 3. **Text auf Kreis oben:** Kreis zeichnen, Text anlegen, Art auf „Text auf Pfad“, Kreis anklicken. Der Text steht oben auf dem Kreis, aufrecht und außen, zentriert über dem höchsten Punkt (Ausrichtung „zentriert“). Kreis größer ziehen: Der Text folgt.
-- [ ] 4. **An Pfad anpassen:** Häkchen setzen: Der Text verteilt sich über den ganzen Kreis; Ausrichtung und Zeichenabstand sind gesperrt.
-- [ ] 5. **Extrudieren mit Löchern und Ganzer-Text-Wahl:** Skizze beenden, Extrudieren. Ein Klick auf einen Buchstaben wählt alle Buchstaben, das Innere von „o“ und „a“ bleibt offen (Loch im Körper). Strg+Klick schaltet einen einzelnen Buchstaben. In der Liste steht „Text „Hallo““ mit Zwischenzustand, wenn nur ein Teil gewählt ist. Hervorhebung unter dem Zeiger zeigt, was der Klick wählt.
-- [ ] 6. **Auflösen:** Text wählen, „Text auflösen“ (Abschnitt „Bearbeiten“ oder Menü „Ändern“). Rahmen verschwindet, die Buchstaben bleiben als feste Kurven, die Extrusion bleibt an ihrem Profil. Rückgängig holt den Text zurück.
-- [ ] 7. **Speichern und Laden:** Datei mit Text speichern, schließen, öffnen. Der Text sieht gleich aus, ist bearbeitbar, das Dokument gilt nicht als geändert. Eine Datei ohne Text bleibt im alten Format.
-- [ ] 8. **Fehlende Schrift:** Testordner mit umgeleitetem `LOCALAPPDATA`, darin eine Schrift nur dort installiert (`…\Microsoft\Windows\Fonts`). Text mit dieser Schrift anlegen und speichern. Ohne Umleitung öffnen: Montserrat erscheint, Zeile „Schrift „X“ fehlt auf diesem Rechner, ersetzt durch Montserrat.“ im Abschnitt, Warnzeichen an der Skizze im Baum, in der Schriftliste „X (fehlt)“ oben. Mit Umleitung wieder öffnen: die Schrift ist zurück.
-- [ ] 9. **Abbruchwege:** Beim Anlegen nach dem Rahmen, mit offenem Abschnitt und beim Ändern jeweils Esc, Rechtsklick, Werkzeugwechsel und „Abbrechen“: Es bleibt nichts zurück, kein Rahmen, kein Rückgängig-Schritt; beim Ändern steht der alte Text wieder da.
-- [ ] 10. **Rahmen eines gewählten Textes:** Text anklicken. Der Rahmen erscheint in der Auswahlfarbe, ohne selbst gewählt zu sein. Bildentscheidung prüfen: Ist das gut zu sehen und nicht verwirrend?
-- [ ] 11. **Mehrere Warnungen an einer Skizze:** Skizze mit einer verlorenen Projektion und einem Text in einer fehlenden Schrift. Über dem Warnzeichen im Baum stehen beide Zeilen, lesbar und nicht abgeschnitten.
+- [x] 1. **Text im Rahmen mit Arial anlegen:** Skizze öffnen, „Erzeugen → Text“, zwei Klicks für den Rahmen. Der Abschnitt „Text“ öffnet sich, Schriftart Arial, Höhe 5 mm. „Hallo“ tippen: Vorschau im Rahmen. OK legt den Text an, „Rückgängig: Text erstellen“. *(2026-12-28: Handtest 11.11.2026 bestanden, Befunde am 12.11.2026 nachgeprüft)*
+- [x] 2. **Höhe und Winkel ändern:** Doppelklick auf den Text, Höhe 10 mm, Winkel 30°. Der Text wird größer und dreht sich um Ecke 0; OK, ein Rückgängig-Schritt „Text ändern“. Mit dem Knopf „Text bearbeiten“ im Abschnitt „Bearbeiten“ geht dasselbe. *(2026-12-28: Handtest 11.11.2026 bestanden, Befunde am 12.11.2026 nachgeprüft)*
+- [x] 3. **Text auf Kreis oben:** Kreis zeichnen, Text anlegen, Art auf „Text auf Pfad“, Kreis anklicken. Der Text steht oben auf dem Kreis, aufrecht und außen, zentriert über dem höchsten Punkt (Ausrichtung „zentriert“). Kreis größer ziehen: Der Text folgt. *(2026-12-28: Handtest 11.11.2026 bestanden, Befunde am 12.11.2026 nachgeprüft)*
+- [x] 4. **An Pfad anpassen:** Häkchen setzen: Der Text verteilt sich über den ganzen Kreis; Ausrichtung und Zeichenabstand sind gesperrt. *(2026-12-28: Handtest 11.11.2026 bestanden, Befunde am 12.11.2026 nachgeprüft)*
+- [x] 5. **Extrudieren mit Löchern und Ganzer-Text-Wahl:** Skizze beenden, Extrudieren. Ein Klick auf einen Buchstaben wählt alle Buchstaben, das Innere von „o“ und „a“ bleibt offen (Loch im Körper). Strg+Klick schaltet einen einzelnen Buchstaben. In der Liste steht „Text „Hallo““ mit Zwischenzustand, wenn nur ein Teil gewählt ist. Hervorhebung unter dem Zeiger zeigt, was der Klick wählt. *(2026-12-28: Handtest 11.11.2026 bestanden, Befunde am 12.11.2026 nachgeprüft)*
+- [x] 6. **Auflösen:** Text wählen, „Text auflösen“ (Abschnitt „Bearbeiten“ oder Menü „Ändern“). Rahmen verschwindet, die Buchstaben bleiben als feste Kurven, die Extrusion bleibt an ihrem Profil. Rückgängig holt den Text zurück. *(2026-12-28: Handtest 11.11.2026 bestanden, Befunde am 12.11.2026 nachgeprüft)*
+- [x] 7. **Speichern und Laden:** Datei mit Text speichern, schließen, öffnen. Der Text sieht gleich aus, ist bearbeitbar, das Dokument gilt nicht als geändert. Eine Datei ohne Text bleibt im alten Format. *(2026-12-28: Handtest 11.11.2026 bestanden, Befunde am 12.11.2026 nachgeprüft)*
+- [x] 8. **Fehlende Schrift:** Testordner mit umgeleitetem `LOCALAPPDATA`, darin eine Schrift nur dort installiert (`…\Microsoft\Windows\Fonts`). Text mit dieser Schrift anlegen und speichern. Ohne Umleitung öffnen: Montserrat erscheint, Zeile „Schrift „X“ fehlt auf diesem Rechner, ersetzt durch Montserrat.“ im Abschnitt, Warnzeichen an der Skizze im Baum, in der Schriftliste „X (fehlt)“ oben. Mit Umleitung wieder öffnen: die Schrift ist zurück. *(2026-12-28: Handtest 11.11.2026 bestanden, Befunde am 12.11.2026 nachgeprüft)*
+- [x] 9. **Abbruchwege:** Beim Anlegen nach dem Rahmen, mit offenem Abschnitt und beim Ändern jeweils Esc, Rechtsklick, Werkzeugwechsel und „Abbrechen“: Es bleibt nichts zurück, kein Rahmen, kein Rückgängig-Schritt; beim Ändern steht der alte Text wieder da. *(2026-12-28: Handtest 11.11.2026 bestanden, Befunde am 12.11.2026 nachgeprüft)*
+- [x] 10. **Rahmen eines gewählten Textes:** Text anklicken. Der Rahmen erscheint in der Auswahlfarbe, ohne selbst gewählt zu sein. Bildentscheidung prüfen: Ist das gut zu sehen und nicht verwirrend? *(2026-12-28: Handtest 11.11.2026 bestanden, Befunde am 12.11.2026 nachgeprüft)*
+- [x] 11. **Mehrere Warnungen an einer Skizze:** Skizze mit einer verlorenen Projektion und einem Text in einer fehlenden Schrift. Über dem Warnzeichen im Baum stehen beide Zeilen, lesbar und nicht abgeschnitten. *(2026-12-28: Handtest 11.11.2026 bestanden, Befunde am 12.11.2026 nachgeprüft)*
 
 ## Teilprojekt Skizzen 9
 
@@ -2781,7 +2800,7 @@ Release-Build, Messtests (Task 6):
 Release-Build, Messtests an der Grenze (Gesamtprüfung I7, `cargo test -p planora-sketch --release --test import_perf -- --ignored --nocapture`, 2026-11-13, Windows):
 - 100 000 Linien (25 000 Quadrate) einfügen: 0,070 s; Vorschau (`preview_polylines`): 0,007 s; Profile daraus (25 000): 22,8 s. Die Profilsuche ist der langsame Teil (läuft nach dem Einfügen im UI-Faden; das Fenster steht so lange).
 - Vorschau von 100 000 kubischen Kurven (SVG-artig): 0,935 s, und zwar bei jeder Änderung der Lage, beim Ziehen eines SVG-Griffs also je Bild. Bei solchen Dateien ruckelt das Ziehen stark.
-- Verkettete Bögen (Polylinie mit Rundungen, eine einzige Lösergruppe), einfügen / ein Zugschritt: 100 Bögen 0,06 s / 0,20 s; 250 Bögen 0,99 s / 1,64 s; 500 Bögen 10,9 s / 16,9 s; 1000 Bögen 76 s / 129 s. Die Zeit wächst etwa mit der dritten Potenz (dichte Matrizen im Löser); 2500 Bögen wurden nicht mehr gemessen (geschätzt über 15 Minuten). Eine DXF mit einer langen gerundeten Polylinie lässt das Programm also minutenlang stehen, obwohl sie weit unter der Grenze von 100 000 Elementen liegt.
+- Verkettete Bögen (Polylinie mit Rundungen, eine einzige Lösergruppe), einfügen / ein Zugschritt: 100 Bögen 0,06 s / 0,20 s; 250 Bögen 0,99 s / 1,64 s; 500 Bögen 10,9 s / 16,9 s; 1000 Bögen 76 s / 129 s. Die Zeit wächst etwa mit der dritten Potenz (dichte Matrizen im Löser); 2500 Bögen wurden nicht mehr gemessen (geschätzt über 15 Minuten). Eine DXF mit einer langen gerundeten Polylinie lässt das Programm also minutenlang stehen, obwohl sie weit unter der Grenze von 100 000 Elementen liegt. **Überholt:** Seit dem dünn besetzten Löser (Tabelle unter Skizzen 8) dauern 500 Bögen 0,015 s / 0,010 s.
 - Festlegung (Ruling I7): keine Sperre, nur dokumentiert. Abhilfe für später: Bogenketten beim Einfügen ohne inneren Löseschritt anlegen oder fest einfügen, eine Grenze für die Größe einer Lösergruppe beim Einfügen, Profilsuche und Vorschau aus dem UI-Faden nehmen.
 
 - Voller Lauf unter WSL: steht noch aus.
@@ -2798,10 +2817,10 @@ Release-Build, Messtests an der Grenze (Gesamtprüfung I7, `cargo test -p planor
 - **Kontrollpunktrahmen nachträglich:** Es gibt keinen Schalter, den Rahmen nach dem Einfügen aus- oder einzuschalten; Stücke nach Stutzen oder Brechen verlieren ihn; `set_curve_kind` behält den Merker auch für Arten ohne Kontrollpolygon (heute ruft das niemand so auf) (M12).
 - **Sicherung mit Leinwänden:** Die automatische Sicherung (alle 120 s bei Änderungen) schreibt alle Bilder als Base64 samt Selbstprüfung im UI-Faden; mit einem 50-MB-Foto ist das ein spürbarer Ruck (M16, wie bei Netzen).
 - **Testlücken:** Kein Test über den ganzen Weg Datei → Einfügen → Profil → Extrudieren (M15).
-- **Esc bei offenem Einfügen-Fenster in der Skizze:** Zieht man bei offenem DXF- oder SVG-Fenster einen Griff der Skizze, schließt Esc das Fenster statt das Ziehen abzubrechen; das Ziehen gilt dann als angenommen. Der Merker für das offene Fenster ist ein Bild verspätet (Nachprüfung N2).
+- ~~**Esc bei offenem Einfügen-Fenster in der Skizze:** Zieht man bei offenem DXF- oder SVG-Fenster einen Griff der Skizze, schließt Esc das Fenster statt das Ziehen abzubrechen; das Ziehen gilt dann als angenommen. Der Merker für das offene Fenster ist ein Bild verspätet (Nachprüfung N2).~~ Erledigt (2026-12-28): Für die Griffe des Einfügen-Fensters galt das schon (`insert_svg::esc_or_right_click_aborts_only_the_grip_drag`); ein Griffzug in der Skizze selbst endet jetzt mit Esc auch bei offenem Fenster, ohne es zu schließen (`sketch_splines_handles::esc_aborts_a_handle_drag_while_an_insert_window_is_open`). Das DXF-Fenster hat keine Griffe.
 - **MB-Angabe abgerundet:** Liegt die Summe der Bilder knapp (unter 1 MiB) über 1 GiB, lautet die Meldung „1024 MB, erlaubt 1024 MB“; ebenso bei der älteren Meldung beim Speichern (N4).
 - **Bildkopf beim Laden einer Projektdatei** (`probe_image` in `convert.rs`) läuft ohne Panikschutz; ein absichtlich kaputter Bildkopf in einer Projektdatei gäbe einen echten Absturzbericht. Unwahrscheinlich, gleiche Art wie I1 (Nachprüfung).
-- **Lange Bogenketten frieren ein:** Eine DXF-Polylinie mit 500 gerundeten Stücken braucht etwa 11 s zum Einfügen und 17 s je Zugschritt, mit 1000 Stücken Minuten (Zahlen oben, Messtest `import_perf.rs`). Das liegt weit unter der Grenze von 100 000 Elementen und lässt sich nicht abbrechen. Laut Festlegung ohne Sperre; vor einem Release für externe Tester angehen (Löser je Kette oder Einfügen als fest ohne Lösen).
+- ~~**Lange Bogenketten frieren ein.**~~ Erledigt durch den dünn besetzten Löser, nachgemessen am 2026-12-29 (`import_perf.rs`): 500 Bögen 0,015 s / 0,010 s, 1000 Bögen 0,042 s / 0,020 s (vorher 11 s / 17 s und Minuten).
 - **Kleinkram der Einzelprüfungen** (Tasks 2 bis 14, siehe Ledger): schwache NaN- und Bombentests (nur `is_err`), zweites XML-Parsen, Pfadkosten `len/16`, Zählung der Marker-Definitionen statt der Nutzungen, Lösestatus nach dem Einfügen ungenutzt, toter Eintrag `constraint_forms` für „Fest“, doppelte Basisbeschriftung in `properties.rs`, `add_image` linear, „nicht eben“ für jeden anderen Flächenfehler, Skizzenkopie je Einfügen, Entschlüsseln ignoriert Abbrechen, Zeigerstrahl beim Überfahren doppelt gerechnet, `calibrated` rechnet `factor` zweimal. Alles ohne Wirkung für den Nutzer.
 
 ### Handliste für den Nutzer (Prüfung von Hand im echten Fenster)
@@ -2814,11 +2833,11 @@ Release-Build, Fenster 1920 × 1080, mit `tools/gui-drive.ps1`, APPDATA und USER
 - [x] 6. **Leinwand auf einer Körperfläche nach Höhenänderung:** Leinwand auf die obere Fläche eines Quaders legen, den Quader höher machen. Die Leinwand folgt. Die Fläche entfernen: Warnung am Feature, die Leinwand bleibt stehen.
 - [x] 7. **Speichern und Laden:** Datei mit Leinwand speichern, schließen, öffnen: Leinwand, Deckkraft und Lage stimmen, das Bild erscheint (kurz verzögert), das Dokument gilt nicht als geändert. Rückgängig und Wiederholen mit Leinwand. Eine Datei ohne Leinwand bleibt im alten Format.
 - [x] 8. **Kaputte Datei:** Abgeschnittene DXF- und SVG-Datei sowie eine Textdatei mit der Endung .png einfügen: verständliche Meldung im Dialog, der Dialog bleibt offen, nichts wird angelegt.
-- [ ] 9. **Abbrechen beim Lesen einer großen Datei:** Sehr große DXF- oder SVG-Datei wählen, im Fortschrittsbalken „Abbrechen“: Es bleibt nichts zurück, kein Rückgängig-Schritt, das Programm antwortet weiter.
+- [ ] 9. **Abbrechen beim Lesen einer großen Datei:** Sehr große DXF- oder SVG-Datei wählen, im Fortschrittsbalken „Abbrechen“: Es bleibt nichts zurück, kein Rückgängig-Schritt, das Programm antwortet weiter. **Offen, siehe „Noch von Hand zu prüfen“ Punkt 7.**
 - [x] 10. **Y-Richtung im SVG-Dialog gegen die Fusion-Hilfe prüfen:** Positiver Y-Abstand schiebt das Bild nach unten, positiver Z-Winkel dreht im Uhrzeigersinn. Mit der Fusion-Hilfe vergleichen; dasselbe in den Feldern der Leinwand.
-- [ ] 11. **Esc beim Griffziehen:** Beim Ziehen eines Griffs im SVG- oder Leinwand-Dialog Esc oder Rechtsklick: Nur das Ziehen wird abgebrochen, der Dialog bleibt offen. Ein zweites Esc schließt ihn und hinterlässt nichts. Auch mit offener Skizze ausprobieren (ein Esc darf nicht zugleich Skizzenwerkzeug und Dialog schließen).
+- [ ] 11. **Esc beim Griffziehen:** Beim Ziehen eines Griffs im SVG- oder Leinwand-Dialog Esc oder Rechtsklick: Nur das Ziehen wird abgebrochen, der Dialog bleibt offen. Ein zweites Esc schließt ihn und hinterlässt nichts. Auch mit offener Skizze ausprobieren (ein Esc darf nicht zugleich Skizzenwerkzeug und Dialog schließen). **Offen, siehe „Noch von Hand zu prüfen“ Punkt 7.**
 - [x] 12. **XY oder X/Y bei der Leinwand:** Häkchen „Seitenverhältnis beibehalten“ an und aus; Skalierung XY und getrennt X und Y. Ist das gegenüber Fusions drei Feldern verständlich?
-- [ ] 13. **Verkleinerte große Leinwand:** Ein Foto mit mehr als 4096 px stark verkleinert ansehen und die Ansicht drehen: Flimmert es (keine Mipmaps)? Ist das tragbar?
+- [ ] 13. **Verkleinerte große Leinwand:** Ein Foto mit mehr als 4096 px stark verkleinert ansehen und die Ansicht drehen: Flimmert es (keine Mipmaps)? Ist das tragbar? **Offen, siehe „Noch von Hand zu prüfen“ Punkt 7.**
 - [x] 14. **„Fest“ im Abhängigkeitsbefehl:** Befehl „Fest“ wählen und einen Punkt anklicken: Er wird sofort fest. Ein zweiter Klick auf den festen Punkt löst ihn wieder (umgesetzt und getestet, Task 7); hier nur prüfen, ob es sich wie Fusions Fix/Unfix anfühlt. Rückgängig je Klick.
 - [x] 15. **Tasten in der offenen Skizze:** In den Einstellungen „DXF einfügen“ und „SVG einfügen“ auf Tasten legen. Taste in einer offenen Skizze: Der Dialog öffnet sich und fügt in diese Skizze ein. „Leinwand“ in der offenen Skizze: Meldung „Erst die Skizze beenden“.
 - [x] 16. **1920×1080:** Menü „Einfügen“, alle drei Dialoge und der Ordner „Leinwände“ passen auf den Bildschirm, nichts ist abgeschnitten, die Menüleiste ist nicht zu breit.
@@ -2832,7 +2851,7 @@ Release-Build, Fenster 1920 × 1080, mit `tools/gui-drive.ps1`, APPDATA und USER
 - 10: Positiver Y-Abstand schiebt nach unten, positiver Winkel dreht im Uhrzeigersinn. Dennis wollte es kurz nach oben, dann „wie in Fusion“; die Fusion-Hilfe bestätigt den alten Stand (SVG: Y nach unten, Winkel im Uhrzeigersinn), darum bleibt er. Die Leinwand nennt die Hilfe nicht, sie zählt wie das SVG-Fenster.
 - **Offen 9:** Eine 194-MB-DXF ist in unter einer Sekunde gelesen, der Abbruch-Knopf ließ sich von Hand nicht erwischen; Abbrechen ist durch Tests abgedeckt.
 - **Offen 11:** Esc mitten im Griffziehen geht mit dem Testskript nicht (Ziehen ist ein Stück). Ein Esc bei offenem DXF-Fenster in der Skizze schließt nur das Fenster (geprüft).
-- **Offen 13:** Ein 6000-px-Bild mit feinem Schachbrett zeigt starkes Moiré (keine Mipmaps); bei echten Fotos milder. Entscheidung „tragbar?“ bleibt bei Dennis.
+- ~~**Offen 13:** Ein 6000-px-Bild mit feinem Schachbrett zeigt starkes Moiré (keine Mipmaps); bei echten Fotos milder. Entscheidung „tragbar?“ bleibt bei Dennis.~~ Erledigt (2026-12-28): Leinwandtexturen haben gemittelte Verkleinerungsstufen (`canvas::with_mips`).
 - **Beobachtungen:** (a) Die Felder zeigen nach Griffziehen und Kalibrieren alle Nachkommastellen („7,032955513211689“), wie die übrigen Felder im Programm (gemeinsamer Zahlentext); Fusion rundet in der Anzeige. (b) Der DXF-Dialog öffnet mittig und verdeckt die Vorschau am Ursprung, man muss ihn wegziehen. (c) Die Fehlerangabe aus der DXF/SVG-Bibliothek bleibt englisch („the input unexpectedly ended …“). (d) Rückgängig-Name nach „pro Layer“ ist „Ändern“ (zu M3). (e) Rechtsklick in der Skizze öffnet kein Kontextmenü (nicht Teil von Skizzen 9).
 
 
@@ -2864,23 +2883,23 @@ Stand 2026-11-14 auf dem Zweig `feature/fenster-abdocken` (Spec `specs/2026-11-1
 
 ### Handliste für den Nutzer (Prüfung von Hand im echten Fenster)
 Release-Build, Hauptmonitor 1920 × 1080, zweiter Monitor, mit `tools/gui-drive.ps1` wo es geht, APPDATA und USERPROFILE auf einen Testordner umgeleitet. Nur nach Dennis’ Go. Abhaken:
-- [ ] 1. **Extrudieren abdocken:** Dialog abdocken, auf Monitor 2 ziehen, Werte ändern: Vorschau und Griffe im Hauptfenster ziehen ohne Mausbewegung nach.
-- [ ] 2. **Esc und Enter im abgedockten Dialog:** Esc bricht ab, Enter bestätigt, sofort nach dem Abdocken.
-- [ ] 3. **Baum abdocken:** Entf, Strg+Z und S im abgedockten Baum wirken genau einmal.
-- [ ] 4. **Skizze mit abgedocktem Skizzenfeld betreten:** Das Feld erscheint beim Betreten, verschwindet beim Verlassen.
-- [ ] 5. **Neustart:** Alles steht wieder an seiner Stelle.
-- [ ] 6. **Neustart ohne zweiten Monitor:** Fenster erscheinen angedockt; mit Monitor wieder draußen.
-- [ ] 7. **Monitor mit 125 % Skalierung:** Lage stimmt nach dem Abdocken (Lage-Korrektur) und die Größe bleibt gleich.
-- [ ] 8. **Loslassen nach dem Ziehen unter Windows:** Die Lage wird erkannt und gemerkt (Neustart zeigt die neue Stelle).
-- [ ] 9. **Alt+Tab:** Abgedockte Fenster ohne Taskleisteneintrag sind per Alt+Tab auffindbar.
-- [ ] 10. **Rückfrage aus abgedocktem Baum** (Umbenennen, Löschen): erscheint über dem Feld, der Baum ist währenddessen gesperrt.
-- [ ] 11. **Verschachtelte Unterfenster:** Dialog aus abgedocktem Dialog oder Feld öffnen und schließen, nichts hängt, nichts bleibt zurück.
-- [ ] 12. **Esc, Enter und Entf im abgedockten Skizzenfeld:** wirken dort, ohne das Hauptfenster zu stören.
-- [ ] 13. **Tab der Skizzenbemaßung** im Hauptfenster (aus dem abgedockten Fenster wirkt er nicht, siehe Grenzen).
-- [ ] 14. **Beenden mit ungespeicherter Änderung:** Rückfrage, danach schließen alle abgedockten Fenster mit.
-- [ ] 15. **Hell und dunkel:** abgedockte Fenster folgen dem Aussehen.
-- [ ] 16. **WSLg (X11), Kurzprüfung:** Abdocken, Ziehen, Andocken.
-- [ ] 17. **Nach dem Ziehen sofort Strg+Z im abgedockten Baum** (prüft, dass kein hängender Mauszustand Kürzel sperrt), dann Neustart.
+- [ ] 1. **Extrudieren abdocken:** Dialog abdocken, auf Monitor 2 ziehen, Werte ändern: Vorschau und Griffe im Hauptfenster ziehen ohne Mausbewegung nach. **Offen, siehe „Noch von Hand zu prüfen“ Punkt 8.**
+- [ ] 2. **Esc und Enter im abgedockten Dialog:** Esc bricht ab, Enter bestätigt, sofort nach dem Abdocken. **Offen, siehe „Noch von Hand zu prüfen“ Punkt 8.**
+- [x] 3. **Baum abdocken:** Entf, Strg+Z und S im abgedockten Baum wirken genau einmal. *(2026-12-28: Handtest 14.11.2026 bestanden, siehe unten)*
+- [x] 4. **Skizze mit abgedocktem Skizzenfeld betreten:** Das Feld erscheint beim Betreten, verschwindet beim Verlassen. *(2026-12-28: Handtest 14.11.2026 bestanden, siehe unten)*
+- [x] 5. **Neustart:** Alles steht wieder an seiner Stelle. *(2026-12-28: Handtest 14.11.2026 bestanden, siehe unten)*
+- [x] 6. **Neustart ohne zweiten Monitor:** Fenster erscheinen angedockt; mit Monitor wieder draußen. *(2026-12-28: Handtest 14.11.2026 bestanden, siehe unten)*
+- [ ] 7. **Monitor mit 125 % Skalierung:** Lage stimmt nach dem Abdocken (Lage-Korrektur) und die Größe bleibt gleich. **Offen, siehe „Noch von Hand zu prüfen“ Punkt 8.**
+- [x] 8. **Loslassen nach dem Ziehen unter Windows:** Die Lage wird erkannt und gemerkt (Neustart zeigt die neue Stelle). *(2026-12-28: Handtest 14.11.2026 bestanden, siehe unten)*
+- [ ] 9. **Alt+Tab:** Abgedockte Fenster ohne Taskleisteneintrag sind per Alt+Tab auffindbar. **Offen, siehe „Noch von Hand zu prüfen“ Punkt 8.**
+- [x] 10. **Rückfrage aus abgedocktem Baum** (Umbenennen, Löschen): erscheint über dem Feld, der Baum ist währenddessen gesperrt. *(2026-12-28: Handtest 14.11.2026 bestanden, siehe unten)*
+- [ ] 11. **Verschachtelte Unterfenster:** Dialog aus abgedocktem Dialog oder Feld öffnen und schließen, nichts hängt, nichts bleibt zurück. **Offen, siehe „Noch von Hand zu prüfen“ Punkt 8.**
+- [x] 12. **Esc, Enter und Entf im abgedockten Skizzenfeld:** wirken dort, ohne das Hauptfenster zu stören. *(2026-12-28: Handtest 14.11.2026 bestanden, siehe unten)*
+- [ ] 13. **Tab der Skizzenbemaßung** im Hauptfenster (aus dem abgedockten Fenster wirkt er nicht, siehe Grenzen). **Offen, siehe „Noch von Hand zu prüfen“ Punkt 8.**
+- [x] 14. **Beenden mit ungespeicherter Änderung:** Rückfrage, danach schließen alle abgedockten Fenster mit. *(2026-12-28: Handtest 14.11.2026 bestanden, siehe unten)*
+- [ ] 15. **Hell und dunkel:** abgedockte Fenster folgen dem Aussehen. **Offen, siehe „Noch von Hand zu prüfen“ Punkt 8.**
+- [ ] 16. **WSLg (X11), Kurzprüfung:** Abdocken, Ziehen, Andocken. **Offen, siehe „Noch von Hand zu prüfen“ Punkt 8.**
+- [x] 17. **Nach dem Ziehen sofort Strg+Z im abgedockten Baum** (prüft, dass kein hängender Mauszustand Kürzel sperrt), dann Neustart. *(2026-12-28: Handtest 14.11.2026 bestanden, siehe unten)*
 
 #### Ergebnis Handtest 2026-11-14 (Claude, Release-Build f94c8a4, Testordner umgeleitet)
 Aufbau: Hauptmonitor 5120 × 1440 (Hauptfenster 1920 × 1080), Monitor 2 mit 2560 × 720 darunter, beide 100 %. Auf Monitor 2 liegt ein immer-obenauf-Dashboard; darum dort nur Lage über die Fensterdaten geprüft, sichtbar im freien Teil des Hauptmonitors.
@@ -2934,7 +2953,7 @@ Stand 2026-11-14 auf dem Zweig `feature/skizzen-3d` (Spec `specs/2026-11-13-skiz
 - **Langsames Ziehen bei langen 3D-Ketten:** Der Löser rechnet je Gruppe mit dichten Matrizen (siehe Zahlen).
 - **Neuberechnen:** Die 2-s-Grenze gilt je Gruppe; viele Gruppen können beim Laden im schlimmsten Fall n × 2 s dauern.
 - **Schnittkurve:** Kurven, die sich nur berühren, findet das 64er-Raster der Nullstellensuche womöglich nicht.
-- **Ebenen-Rechteck:** Die Anzeige zählt auch spätere Körper und nutzt die Sehnentoleranz der Einstellungen; das Einbeziehen nimmt nur Körper vor der Skizze und fest 0,01 mm. Die eingezogenen Linien können darum kleiner sein als die angezeigte Ebene.
+- ~~**Ebenen-Rechteck:** Die Anzeige zählt auch spätere Körper und nutzt die Sehnentoleranz der Einstellungen; das Einbeziehen nimmt nur Körper vor der Skizze und fest 0,01 mm.~~ Erledigt (2026-12-28, M-B2/M-B3): Anzeige und Einbeziehen nehmen dasselbe Rechteck in der gemessenen Größe von Fusion, unabhängig von anderen Körpern. Offen: Fusion zieht eine Ebene über die API als eine Diagonale ein, PlanoraCAD als vier Randlinien. Nicht gemessen sind die Größe der Kinderebenen eines BKS und der senkrechten Ebenen; „Entlang Pfad“ beruht auf einer Messung.
 - **Konstruktionspunkte** lassen sich nicht einbeziehen und nicht auf Flächen projizieren (es gibt keine Punkt-Features); sie werden angenommen und dann mit Meldung abgelehnt.
 - **Ursprung, Grundebenen und Achsen** lassen sich zum Einbeziehen nur in der Ansicht wählen, nicht im Baum. Ausnahme seit TP 7 E3: Die Kinder eines BKS füllen im Baum auch „Einbeziehen“, „Auf Fläche projizieren“ und „Schnittkurve“; Konstruktionsgeometrie bleibt dort nur in der Ansicht wählbar.
 - **Tab bei fokussiertem Feld** wechselt die Felder, nicht den Drehgriff.
@@ -2967,15 +2986,15 @@ Release-Build:
 
 ### Handliste für den Nutzer (Prüfung von Hand im echten Fenster, noch offen)
 Release-Build, Fenster 1920 × 1080, mit `tools/gui-drive.ps1`, APPDATA und USERPROFILE auf einen Testordner umgeleitet. Nur nach Dennis’ Go. Etappe 2 und 3 sind zum größten Teil geprüft (siehe Ledger); offen:
-- [ ] 1. **Verschieben aus der Ebene:** Rechteck wählen, „Verschieben/Kopieren“, Z-Abstand 20, X-Winkel 30: Vorschau und Ergebnis stimmen, der Drehbogen ändert genau seinen Feldwinkel, ein Rückgängig-Schritt. Ohne Haken „3D-Skizze“ fehlen die Felder.
-- [ ] 2. **Kopie erstellen in 3D:** innere Abhängigkeiten kommen mit, eine Meldung nennt entfallene.
-- [ ] 3. **Pfeil hoch:** Linie zeichnen, Pfeil hoch halten: der Punkt geht nur noch entlang der Ebenennormale, das Feld zeigt die Höhe.
-- [ ] 4. **Text in 3D:** Text in der Ebene YZ, lesbar und richtig herum?
-- [ ] 5. **Auf Zylinder projizieren** (beide Arten), **Fläche mit Loch**, **Schnittkurve aus zwei Skizzen**, **Quellskizze löschen** (Warnung, Kurve bleibt).
-- [ ] 6. **Abgedockte Dialoge:** Enter und Esc in „Auf Fläche projizieren“ und „Schnittkurve“.
-- [ ] 7. **Kreis „Mittelpunkt“ in 3D** und Bogen „Mittelpunkt“ in beide Richtungen.
-- [ ] 8. **Speichern und Laden** einer 3D-Skizze: alles steht wieder da; eine 2D-Datei bleibt im alten Format.
-- [ ] 9. **2D-Griffe bei hoher Geometrie** in schräger Ansicht: folgen sie dem Zeiger?
+- [x] 1. **Verschieben aus der Ebene:** Rechteck wählen, „Verschieben/Kopieren“, Z-Abstand 20, X-Winkel 30: Vorschau und Ergebnis stimmen, der Drehbogen ändert genau seinen Feldwinkel, ein Rückgängig-Schritt. Ohne Haken „3D-Skizze“ fehlen die Felder. *(2026-12-28: Handtest 15.11.2026: Z-Abstand 20, X-Winkel 90, Vorschau, Griffe und ein Rückgängig-Schritt bestanden)*
+- [ ] 2. **Kopie erstellen in 3D:** innere Abhängigkeiten kommen mit, eine Meldung nennt entfallene. **Offen, siehe „Noch von Hand zu prüfen“ Punkt 9.**
+- [ ] 3. **Pfeil hoch:** Linie zeichnen, Pfeil hoch halten: der Punkt geht nur noch entlang der Ebenennormale, das Feld zeigt die Höhe. **Offen, siehe „Noch von Hand zu prüfen“ Punkt 9.**
+- [ ] 4. **Text in 3D:** Text in der Ebene YZ, lesbar und richtig herum? **Offen, siehe „Noch von Hand zu prüfen“ Punkt 9.**
+- [ ] 5. **Auf Zylinder projizieren** (beide Arten), **Fläche mit Loch**, **Schnittkurve aus zwei Skizzen**, **Quellskizze löschen** (Warnung, Kurve bleibt). **Offen, siehe „Noch von Hand zu prüfen“ Punkt 9.**
+- [ ] 6. **Abgedockte Dialoge:** Enter und Esc in „Auf Fläche projizieren“ und „Schnittkurve“. **Offen, siehe „Noch von Hand zu prüfen“ Punkt 9.**
+- [ ] 7. **Kreis „Mittelpunkt“ in 3D** und Bogen „Mittelpunkt“ in beide Richtungen. **Offen, siehe „Noch von Hand zu prüfen“ Punkt 9.**
+- [ ] 8. **Speichern und Laden** einer 3D-Skizze: alles steht wieder da; eine 2D-Datei bleibt im alten Format. **Offen, siehe „Noch von Hand zu prüfen“ Punkt 9.**
+- [ ] 9. **2D-Griffe bei hoher Geometrie** in schräger Ansicht: folgen sie dem Zeiger? **Offen, siehe „Noch von Hand zu prüfen“ Punkt 9.**
 
 ## Teilprojekt Skizzen 11a (Zeichnen und Prüfen)
 
@@ -3262,10 +3281,10 @@ Für Dennis, am Rechner mit Fusion zu prüfen. Jeder Punkt ist heute eine Annahm
 
 Annahmen aus Task 3 bis 6, die der Handtest gegen Fusion prüfen muss:
 
-- [ ] Schnittflächen bei Slice sind nicht gefüllt (Annahme; ist es bei Fusion genauso?).
+- [x] ~~Schnittflächen bei Slice sind nicht gefüllt (Annahme; ist es bei Fusion genauso?).~~ Gemessen 2026-12-30 und umgesetzt: hellgelb mit schwarzer 45-Grad-Schraffur und dunklem Umriss, Löcher frei (Deckel und Umriss der Querschnittanalyse).
 - [ ] Punkte, Zeichen und Maße der Skizze bleiben obenauf und werden nicht von Körpern verdeckt (Annahme).
 - [x] ~~Raster und Achsenkreuz der geöffneten Skizze bleiben im Overlay, unverdeckt und ungeschnitten (Annahme).~~ Berichtigt nach Handtest 1 (Fund 1): Fusion verdeckt das Raster durch Körper; Raster und Achsenkreuz liegen jetzt in den GPU-Linien mit Tiefenprüfung, weiter ohne Slice-Schnitt (siehe „Handtest 1 (Skizzen 12): Funde“).
-- [ ] Slice schneidet die Kameraseite, folgt also der Kamera und nicht der Skizzennormalen (Annahme).
+- [x] ~~Slice schneidet die Kameraseite, folgt also der Kamera und nicht der Skizzennormalen (Annahme).~~ Gemessen 2026-12-30: Weg fällt immer die Seite der positiven Skizzennormalen, gleich woher die Kamera blickt.
 - [x] ~~Der Haken „Slice“ sitzt vorläufig in der Statuszeile; die Anordnung aller Haken wird in Task 7 neu entschieden.~~ Task 7: alle Haken als ein Block in Fusions Reihenfolge unter der Namenszeile.
 - [ ] Das Umschalten von Slice und Profil ist ein Rückgängig-Schritt, wie das Auge (Annahme).
 - [ ] `SLICE_EPS` = 1e-3 mm; die Genauigkeit von `d` in f32 weit weg vom Ursprung (ab etwa 10 m) ist ungeprüft.
@@ -3341,30 +3360,30 @@ Stand Task 14 (2026-11-19): **Härtungen nach Skizzen 5 erledigt** (Task 13, Sch
 Alle offenen Annahmen, die Handtest 3 gegen Fusion prüft (jede in der Reihenfolge der Abschnitte oben; angekreuzt wird erst nach dem Test):
 
 *Anzeige und Tiefe*
-- [ ] Schnittflächen bei Slice sind nicht gefüllt.
-- [ ] Slice schneidet die Kameraseite (folgt der Kamera, nicht der Skizzennormalen); Raster und Achsenkreuz werden nicht mitgeschnitten.
+- [x] ~~Schnittflächen bei Slice sind nicht gefüllt.~~ Gefüllt wie in Fusion (2026-12-30).
+- [x] ~~Slice schneidet die Kameraseite (folgt der Kamera, nicht der Skizzennormalen);~~ feste Seite der Skizzennormalen (2026-12-30). Raster, Achsenkreuz und Skizzenkurven werden nicht mitgeschnitten, das ist in Fusion genauso.
 - [ ] `SLICE_EPS` = 1e-3 mm; Genauigkeit von `d` in f32 weit vom Ursprung (ab etwa 10 m) ungeprüft.
-- [ ] Das Umschalten von Slice und Profil ist ein Rückgängig-Schritt, wie das Auge (so auch alle anderen Anzeigehaken).
+- [x] Das Umschalten von Slice und Profil ist ein Rückgängig-Schritt, wie das Auge (so auch alle anderen Anzeigehaken).
 - [ ] Punkte, Zeichen und Maße der Skizze bleiben obenauf und werden nicht von Körpern verdeckt.
 - [ ] Zeichenreihenfolge: Leinwandrahmen und Dialogmarken liegen über den Skizzenlinien.
 - [ ] Strichstärken 1,2 / 1,0 / 2,0 / 1,5 Punkte und Strichmuster 6/4 mal Pixelfaktor sehen wie bei Fusion aus; Tiefenversatz `STROKE_DEPTH_BIAS` und Kantenglättung `STROKE_FEATHER_PX` zeigen keine Löcher auf Körperflächen und kein Durchscheinen dünner Wände.
 
 *Anzeigeoptionen*
-- [ ] Form: Symbol „Anzeigeoptionen“ mit Aufklappfeld statt Haken in der Palette (Wunsch von Dennis, nicht Fusion); Namen und Reihenfolge wie Fusion.
-- [ ] „Punkte anzeigen“ aus: Punkte nicht wählbar (auch nicht per Rahmen und in 3D), Fang auf sie bleibt.
+- [x] Form: Symbol „Anzeigeoptionen“ mit Aufklappfeld statt Haken in der Palette (Wunsch von Dennis, nicht Fusion); Namen und Reihenfolge wie Fusion.
+- [x] „Punkte anzeigen“ aus: Punkte nicht wählbar (auch nicht per Rahmen und in 3D), Fang auf sie bleibt. Klick auf eine Ecke wählt die Linie, Strg+Z holt die Punkte zurück (2026-12-30, fern; Rahmen und 3D nicht erneut geprüft).
 - [ ] Zeichen (Abhängigkeiten) und Maße an ausgeblendeter Geometrie bleiben sichtbar.
 - [ ] Gewähltes bleibt beim Ausblenden gewählt; Entf kann auch Ausgeblendetes löschen.
 - [ ] Zieht man auf dem Skizzennamen, zieht das Fenster, nicht die Textauswahl.
 - [ ] Abgedocktes Skizzenfeld: Symbol „Anzeigeoptionen“ und „Blick auf“ lassen sich anklicken (Fix-Runde 2 hat den Ziehstreifen ausgespart; nur im Handtest belegbar).
 
 *Fertige Skizzen in 3D*
-- [ ] Ein Klick auf eine Kurve markiert die Skizze im Baum nicht.
-- [ ] Entf und Doppelklick auf eine gewählte Kurve tun nichts.
+- [x] Ein Klick auf eine Kurve markiert die Skizze im Baum nicht.
+- [x] Entf und Doppelklick auf eine gewählte Kurve tun nichts.
 - [ ] Unsichtbare Punkte am Kurvenende (Griffe) sind in 3D wählbar.
 - [ ] Liegt eine Skizze hinter einer Ebene oder Leinwand, gewinnt beim Klick die Skizze.
 - [ ] Körperkante vor Skizzenkurve: Bei gleichem Abstand gewinnt die Körperkante.
 - [ ] „Maße anzeigen“ an fertigen Skizzen zeigt nur den Text (keine Hilfslinien) und ist an den Haken „Maße anzeigen“ der Skizze gekoppelt; beide müssen an sein.
-- [ ] Rechtsklickmenü der fertigen Skizze: „Skizze bearbeiten“, „Maße anzeigen“, „Ausblenden“ (Namen und Reihenfolge).
+- [x] Rechtsklickmenü der fertigen Skizze: „Skizze bearbeiten“, „Maße anzeigen“, „Ausblenden“ (Namen und Reihenfolge). Seit TP 8 steht dort die längere, an Fusion gemessene Liste.
 - [ ] Achsenfeld des Ebenen-Fensters nimmt nur gerade Linien, das Punktfeld nur Punkte; ein Klick auf die falsche Art trifft nichts.
 
 *Winkelanzeige und Werkzeugwechsel*
@@ -3396,7 +3415,7 @@ Spec `specs/2026-11-19-skizze-erstellen-design.md`, Plan `plans/2026-11-19-skizz
 
 - **„Erstellt“ ohne Windows-Benutzernamen** (Entscheidung von Dennis am 2026-11-20): Der Entwurf zum Zeichnungsblatt (`specs/2026-10-17-zeichnungsblatt-design.md`, Ersteller) belegte „Erstellt“ mit dem Anmeldenamen vor. Das ist aufgehoben. Die Vorgabe kommt jetzt aus „Einstellungen → Projekte → Name für Zeichnungen“ (`Config::drawing_author`, `sheet_info::set_author`). Ab Werk ist das Feld leer, und der Anmeldename wird nie gelesen. Grund: Der Name landete ungefragt in Dateien, die man weitergibt. Fusion nimmt den Namen des Autodesk-Kontos; ein Konto gibt es hier nicht. Dateien, in denen der Name schon steht, bleiben unverändert (bytegleich).
 - **Format 21 bei einer Quelle hinter der Skizze** ist so gewollt (siehe „Teilprojekt Skizzen 11a“, I-2). Nur der CHANGELOG nannte zu wenig; er ist korrigiert.
-- **Skizzen-Rundung: Startradius statt Zeigerabstand** (2026-11-20, Fund der Doku-Runde): Das Radiusfeld startete mit dem Abstand des Zeigers zur Ecke, und die Vorschau folgte der Maus (so stand es in Skizzen 4). Fusion zeigt nach der Wahl „einen Radius im Verhältnis zur kleineren der gewählten Kurven“ und ändert ihn durch Tippen oder am Radiusgriff. Jetzt: Startradius = `FILLET_DEFAULT_SHARE` (0,2) mal die Länge der kürzeren Kurve, halbiert, bis er passt; der Zeiger ändert ihn nicht. Den Faktor nennt Fusion nicht, 0,2 ist angenommen. **Offen:** der Radiusgriff zum Ziehen in der Ansicht fehlt noch; die Fase nimmt ihre Längen weiter vom Zeiger (mit Fusion abgleichen).
+- **Skizzen-Rundung: Startradius statt Zeigerabstand** (2026-11-20, Fund der Doku-Runde): Das Radiusfeld startete mit dem Abstand des Zeigers zur Ecke, und die Vorschau folgte der Maus (so stand es in Skizzen 4). Fusion zeigt nach der Wahl „einen Radius im Verhältnis zur kleineren der gewählten Kurven“ und ändert ihn durch Tippen oder am Radiusgriff. Jetzt: Startradius = `FILLET_DEFAULT_SHARE` (0,2) mal die Länge der kürzeren Kurve, halbiert, bis er passt; der Zeiger ändert ihn nicht. Den Faktor nennt Fusion nicht, 0,2 ist angenommen. **Offen:** der Radiusgriff zum Ziehen in der Ansicht fehlt noch; die Fase nimmt ihre Längen weiter vom Zeiger (mit Fusion abgleichen). **Nachtrag:** Den Radiusgriff gibt es inzwischen, siehe „Radiusgriff“ weiter unten.
 - **Schnitt: Klick knapp neben die Ansicht** (2026-11-20): Der erste Klick zählt bis `VIEW_MARGIN_PX` (12 px) neben der Hüllbox noch als Klick in die nächste Ansicht; ein Klick ins Leere meldet „Der Klick liegt in keiner Ansicht …“ statt „nur aus gerader Ansicht“.
 - **Blattangaben: Warnzeile bleibt reserviert** (2026-11-20): Unter einem Feld, das einmal eine Warnung hatte, bleibt die Zeile frei, solange das Fenster offen ist; so springen die Felder nicht, wenn „Eigentümer fehlt“ beim Tippen wegfällt.
 - **Esc beendet Projizieren samt Meldung** (2026-11-20): Mit dem Befehl geht seine Meldung („Nichts Neues …“).
@@ -3438,10 +3457,10 @@ Stand nach der Abschluss-Fixwelle (Gesamtprüfung und Task 9 erledigt). Quelle: 
 - ~~Veralteter Kommentar in `net.rs`.~~ erledigt (Restpunkte Task 1b): Tests legen `HttpSource`/`HttpDownloader` an, gehen aber nicht ins Netz.
 - ~~Eine Neuinstallation über den Repo-Link kann still herabstufen.~~ erledigt (Restpunkte Task 1c): dieselbe Warnung wie beim Installieren aus einer Datei.
 - Der Installer muss später `author`, `net_hosts` und `source` (Herkunft) mitschreiben; ohne `source` fragt das Programm gespeicherte Rechte neu.
-- Echter GitHub-Zugriff wurde nie von Hand geprüft (Tests laufen offline).
+- ~~Echter GitHub-Zugriff wurde nie von Hand geprüft (Tests laufen offline).~~ Erledigt, Handtest vom 2026-11-21.
 
 ## Plug-in-Katalog
-- Handtest gegen das echte Katalog-Repo und `KaelanTesseract/PlanoraCAD-Plugin-Hallo` v0.2.0 steht aus (Tests laufen offline): Hinweis beim ersten Start, Reiter Katalog, Installieren über GitHub, Prüfsumme, Herkunft „aus dem Katalog“, Offline-Anzeige.
+- ~~Handtest gegen das echte Katalog-Repo und `KaelanTesseract/PlanoraCAD-Plugin-Hallo` v0.2.0 steht aus (Tests laufen offline): Hinweis beim ersten Start, Reiter Katalog, Installieren über GitHub, Prüfsumme, Herkunft „aus dem Katalog“, Offline-Anzeige.~~ Erledigt, Handtest vom 2026-11-21.
 - ~~SVG-Symbole werden nicht angenommen (nur PNG bis 256 x 256 Pixel).~~ erledigt (Restpunkte Task 13, K-002, von Dennis freigegeben): SVG gilt für Paket-Symbole (`icons/<name>.svg` mit den Varianten `-dark`/`@2x`), Bilder der Zeichenfläche und Katalog-Symbole (`planora-update`: Asset und `symbol` mit `.svg`, Zwischenspeicher-Datei `<hash>.svg`, PNG-Namen unverändert). Prüfung gemeinsam für Programm und `cargo planora check` (`planora_plugin_package::check_svg_icon`), nach Fix-Runde 1 eine strenge Positivliste: nur `svg`, `g`, `path`, `rect`, `circle`, `ellipse`, `line`, `polyline`, `polygon`, `defs`, `linearGradient`, `radialGradient`, `stop`, `title`, `desc` (also kein `use`, `marker`, `mask`, `clipPath`, `style` …), Fix-Runde 2 auch für Attribute (Darstellung, Geometrie, `id`; an `svg`, Verläufen und `stop` je eigene Zusätze; kein `filter`/Filterfunktionen, keine Strichelung, kein `style`/`class`, kein `xml:id`/`svg:id`, kein fremder Namensraum außer `xlink:href` an Verläufen), `url(#…)` nur in `fill`/`stroke` auf einen Verlauf, `href` nur von Verlauf zu Verlauf (kein Kreis, höchstens 4 Schritte), jede `id` einmal, Tiefe höchstens 32 (dazu usvg `max_depth`), höchstens 16 Verläufe à 16 `stop`, 256 Elemente mit `url(#…)`, 10 000 XML-Knoten und 256 KiB, UTF-8 ohne DTD. Tests `svg_positive_list_enforced`, `svg_icon::tests::*`. Fix-Runde 3: kein `opacity` (eigene Ebene je Gruppe; `fill-opacity`, `stroke-opacity`, `stop-opacity` gehen), `svg` nur als Wurzel, höchstens 1000 zeichnende Elemente und 32 KiB in `d`/`points`, die 256 Verlaufsflächen zählen geerbte Füllungen mit. Fix-Runde 4 (Entscheidung Controller): kein Attributwert `inherit` (usvg setzt ihn beim Einlesen auf den Wert des Vorfahren, so umging ein Kind mit `fill="inherit"` die Zählung der Verlaufsflächen), kleinere Grenzen: 200 zeichnende Elemente, 32 Elemente mit Verlauf, 8 `stop` je Verlauf, 16 KiB in `d`/`points`; dazu neu höchstens 200 Malschichten (Füllung und Strich je eine, auch geerbt), weil 200 bildfüllende Flächen mit Füllung und dickem Strich noch rund 0,30 s (Ausreißer 0,36 s) kosteten. Eine Grenze für `stroke-width` im Verhältnis zur viewBox wurde verworfen, `transform="scale(…)"` hätte sie umgangen. Das Rastern läuft weiter im UI-Thread (einmal je Datei und Stand); gemessen (Release, 512 × 512 für `@2x`) kostet das teuerste gefundene erlaubte Symbol (100 Pfade mit zusammen 16 KiB Zickzack, Füllung und 16 Einheiten breiter runder Strich, 32 davon mit 8-Stopp-Verlauf) etwa 0,20 s, 100 bildfüllende Flächen mit Füllung und Strich etwa 0,17 s, der Pfad aus 16 KiB kurzen Segmenten mit bildbreitem rundem Strich etwa 0,04 s; bei 256 × 256 etwa ein Viertel davon, im Debug-Build mehr. Rastern im Hintergrund bleibt eine mögliche spätere Verbesserung. Gerastert mit `resvg` 0.50.0 (Apache-2.0 OR MIT, ohne Schriften und Rasterbilder, `cargo deny check` grün) auf die doppelte eigene Größe, längere Seite höchstens 256 (bzw. 512 bei `@2x`). `cargo planora check` meldet neu `icon-svg-unsafe{file, what}`; `build`/`pack` nehmen `icons/*.svg` mit. Tests `svg_icon_accepted`, `oversized_svg_refused`, `symbol_svg` (SDK), `svg_icon::tests::*`. Fusion-Add-ins nutzen PNG; SVG ist eine Erweiterung ohne Widerspruch. Text in SVG wird nicht gezeichnet (keine Schriften).
 - ~~Die Details im Reiter Katalog zeigen die neueste Version nur bei installierten Plug-ins oder gefundenen Updates; die neueste Version (und die verlangten Rechte) beim Öffnen der Details aus dem Plug-in-Repo holen.~~ erledigt (Restpunkte Task 8, K-003): Beim Öffnen der Details holt das Fenster im Hintergrund das neueste Release im Kanal samt Paket aus dem Repo des Eintrags (`Catalog::request_details`, derselbe Weg und dieselben Grenzen wie „Installieren“: `plugin_repo::fetch_for_install`; auf die Platte kommt nichts). Bis zur Antwort steht „wird geladen …“, danach die Version und die verlangten Rechte aus dem Manifest; ohne Antwort (offline, kein Release) bleibt die Katalogangabe („–“, „Rechte werden beim Installieren angezeigt“). Gemerkt je (Kennung, Repo) für die Sitzung, „Erneut versuchen“ im Katalog vergisst nur die gescheiterten (`catalog_details_fetch_latest`, `catalog_details_offline_keeps_catalog_text`). Ein Paket für eine fremde Fassung der Schnittstelle zeigt die Meldung schon dann statt „Installieren“.
 - Keine Signaturprüfung; nur HTTPS zu GitHub und, falls das Release eine `.sha256` hat, die Paket-Prüfsumme (nur gegen Übertragungsfehler).
@@ -3788,7 +3807,7 @@ Nur, was Nutzer oder Plug-in-Entwickler spüren; Entwicklerinterna stehen in den
 - **Tooltips:** Hängt der Tooltip eines Elements von mehr ab als vom Element selbst, bleibt die gemerkte Antwort stehen, bis sich das Element oder die Umgebung ändert; ~~nach einem `upsert` kann der Tooltip ein Bild lang flackern.~~ teilweise erledigt (Restpunkte Task 10, E4-012): Die Antwort ist an den Inhalt des Elements gebunden (`tooltip::fingerprint`, Hash von Ebene und Bytes des Elements); ein `upsert` mit gleichem Inhalt behält sie, der Tooltip steht ohne leeres Bild weiter (`tooltip_no_blank_frame_after_upsert`), ein `upsert` mit anderem Inhalt vergisst sie und lässt neu warten (`upsert_clears_cached_tooltip`, jetzt mit wirklich geändertem Element). Hat das Plug-in das Element während der Frage geändert, wird die Antwort nicht gemerkt. Offen bleibt die Grenze selbst: Hängt der Text an mehr als am Element, sieht das Programm die Änderung nicht; ein unverändertes Neuschreiben frischt die Antwort jetzt auch nicht mehr auf (vorher tat es das).
 - ~~**Zwischenablage:** Die Prüfung des Schreibens (erlaubt/abgelehnt) läuft über das Test-Plug-in, nicht für jeden Aufrufer einzeln.~~ erledigt (Restpunkte Task 4): `clipboard_write_checked_per_caller` (Host) prüft Befehl und Dialog (erlaubt), `init`/`tooltip`/`context-menu`/`on-settings`/`on-environment` (schon in `clipboard_write_only_when_user_triggered`) und einen Job (`not-in-job`, kein Ausfall). Dafür kennt `test-faelle` den Job-Fall 17 (`ablage`) und den Dialog `ablage`. Die Hauptinstanz über die Oberfläche (Strg+C) prüft weiter `plugin_clipboard.rs`; dort kam nichts dazu.
 - **Beispiel-Fläche 0.4:** „Rückgängig“ in der Statuszeile legt die zuletzt gelöschten Elemente neu an (das Plug-in kann den Rückgängig-Verlauf des Programms nicht auslösen); ~~ein zweites „Löschen“ vergisst die früheren Elemente.~~ erledigt (Restpunkte Task 15, E4-014): Die Fläche führt je Bereich einen eigenen Stapel (je „Löschen“ ein Eintrag, „Rückgängig“ holt den obersten zurück, wiederholt die früheren). Der Stapel gilt, solange das Dokument so aussieht wie nach dem letzten Löschen oder Zurückholen; ein „Löschen“ nach einem anderen Schritt beginnt ihn neu, auch nach einem Schritt im anderen Bereich, weil der Stand das ganze Dokument ist; der Stapel hat keine Obergrenze (`delete_twice_undo_restores_both`, `plugins/beispiel-flaeche/tests/test_host.rs`). Grenze 1.0: keine Verbindung zum Rückgängig-Verlauf des Programms. **Rest von E4-014 offen:** Kandidat 1.1 „Rückgängig des Programms aus dem Plug-in auslösen“ (siehe „Plug-ins Restpunkte“, Kandidaten für 1.1).
-- **Handtest steht aus:** Etappe 4 wurde ohne Handtest in der Oberfläche geprüft (kein GUI-Lauf ohne Dennis' Go), ebenso steht die WSL-Prüfung (Ubuntu) beim Controller.
+- ~~**Handtest steht aus:** Etappe 4 wurde ohne Handtest in der Oberfläche geprüft (kein GUI-Lauf ohne Dennis' Go), ebenso steht die WSL-Prüfung (Ubuntu) beim Controller.~~ Erledigt mit den Handtests vom 27. und 28.11.2026.
 - **Beispiel-Fläche: Hilfsbefehle sichtbar.** Erledigt: die Befehle `rueckgaengig-*` und `ebene-*` (für Kontextmenü und Statuszeile) tragen den neuen Platz `hidden` (0.4) und stehen weder unter „Zusatzmodule“ noch in den Tastenkürzeln.
 - **Beispiel-Fläche: „Rückgängig“ ohne Nummer.** Befehle müssen angemeldet sein, ein Befehl mit Stapelnummer (`rueckgaengig-a-3`) geht darum nicht. Stattdessen gilt der Knopf nur, solange die Daten noch genau so sind wie nach dem Löschen; danach (anderer Schritt, Strg+Z, Tabwechsel) tut er nichts.
 - **Beispiel-Fläche: Schema 2.** Die Ebene eines Elements steht im Art-Byte (Schema 2). Eine ältere Fassung (0.1.0, Schema 1) lässt eine Schema-2-Fläche nur lesbar stehen und zeichnet sie nicht.
@@ -3836,8 +3855,8 @@ Zurückgestellte Kleinigkeiten aus den Reviews:
 - Abschlussprüfung (Fixwelle): Die Eingaben aller wartenden und laufenden Jobs eines Plug-ins sind zusammen auf 256 MiB gedeckelt (`too-many-jobs`), statt sie aufs Speicherkonto zu buchen; eine laufende Eingabe zählt bis zum Abholen ihres Endes.
 - Abschlussprüfung (Fixwelle): Scheitert in `finish` nur das Umbenennen, bleiben Zwischendatei und Anhang für einen neuen Versuch stehen (gilt für `files`, `folder` und `data`).
 - Abschlussprüfung (Fixwelle): Der Datenordner eines entfernten Plug-ins wird im Hintergrund gelöscht, nach dem Ende eines noch ladenden Start-Fadens; ein erneuter Start desselben Plug-ins wartet auf das Löschen. ~~Ein reproduzierbarer Test für das Wettrennen mit dem Start-Faden fehlt (der Test `remove_while_loading_leaves_no_data_folder` deckt nur den Ablauf ab).~~ erledigt (Restpunkte Task 3): `remove_races_start_thread_deterministic` hält den Start-Faden über den Test-Haken `PluginHost::set_start_hook` (`#[doc(hidden)]`) an, nachdem er den Datenordner angelegt hat, entfernt dann und prüft, dass das Löschen wartet und erst nach dem Faden fertig ist.
-- **Katalog:** Das Hallo-Plug-in des Katalogs (0.2) muss vor dem nächsten Release auf 0.6 neu gebaut werden (Session „PlanoraCAD Plugin-Pläne“); seit Etappe 6 lädt PlanoraCAD nur noch 0.6.
-- **Handtest steht aus:** Etappe 5 ist ohne Handtest in der Oberfläche geprüft (kein GUI-Lauf ohne Dennis' Go); die Ubuntu-Prüfung macht der Controller.
+- ~~**Katalog:** Das Hallo-Plug-in des Katalogs (0.2) muss vor dem nächsten Release auf 0.6 neu gebaut werden (Session „PlanoraCAD Plugin-Pläne“); seit Etappe 6 lädt PlanoraCAD nur noch 0.6.~~ Überholt: Hallo 0.2.0 läuft mit der Schnittstelle 1.0.
+- ~~**Handtest steht aus:** Etappe 5 ist ohne Handtest in der Oberfläche geprüft (kein GUI-Lauf ohne Dennis' Go); die Ubuntu-Prüfung macht der Controller.~~ Erledigt, Handtest bestanden.
 
 ## Plug-ins Etappe 6 (Schnittstelle 0.6, Körper aus Plug-ins; 2026-11-29, Zweig feature/plugins-etappe-6)
 
@@ -3862,7 +3881,7 @@ Zurückgestellte Kleinigkeiten aus den Reviews:
 - **Byte-Budget je Schritt (Grenze, Ruling 21):** Je offenem Schritt höchstens 256 MiB Körperdaten (`params`, Netz, Profilpunkte zu 8 Bytes je Koordinate, STEP-Text), vor dem Kopieren im Host geprüft (`step-too-large`, `MAX_STEP_BODY_BYTES`). ~~Eine Summengrenze für alle Plug-in-Netze im **Dokument** (wie `MAX_IMAGES_TOTAL_BYTES`) gibt es noch nicht; nach vielen Schritten kann ein Dokument also weiter wachsen.~~ erledigt (Restpunkte Task 14, E6-020, E7-016): `MAX_DOCUMENT_PLUGIN_MESH_BYTES` = 1 GiB für die Netzbytes aller Plug-in-Körper des Dokuments (12 Bytes je Punkt, 4 je Index; `check_mesh_total`). `insert` und `replace` lehnen mit der vorhandenen Kennung `step-too-large: …` ab (Text nennt die Dokumentgrenze), `commit` prüft nach, das Dokument prüft beim Anlegen ein drittes Mal (alles oder nichts). Abgelehnt wird nur, was die Summe über die Grenze wachsen ließe: ein Dokument, das schon darüber liegt (Datei, Rückgängig), lädt und rechnet weiter, ein `remove` oder kleineres `replace` geht. Das Dateiformat bleibt unverändert (Test `existing_file_over_mesh_limit_still_loads`).
 - ~~**Leistung beim Schreiben (offen, Ruling 22):** Jede Bauanleitung wird dreimal gebaut (Probe in `check_body`, Probe in `check_plugin_ops`, Bau in der Neuberechnung), ein STEP-Text mindestens zweimal gelesen, und jedes `insert` rechnet das Dokument einzeln neu (1000 Einfügungen = 1000 Neuberechnungen je Schritt). Funktional richtig, bei großen Schritten langsam; bündeln (eine Neuberechnung nach allen Änderungen, Probe weitergeben) bleibt offen.~~ erledigt (Restpunkte Task 14, E6-021, E6-022, E7-016), mit einer Einschränkung: Die Probe aus `check_body` (`probe_recipe`, Herkunft 0) reist am `NewPluginBody` mit, `check_plugin_ops` baut dann nicht mehr, und die Neuberechnung übernimmt den Körper der Probe (Herkunft nachgetragen, einmal abholbar, Schlüssel Feature-Kennung und -Version), statt ihn zu bauen: eine Anleitung wird je Schritt einmal gebaut (Test `recipe_built_once_per_insert`, `revolve_and_step_built_once`). Ein Schritt rechnet das Dokument einmal neu (`Document::defer_recompute`, Tests `batched_step_equals_one_step_per_op`, `hundred_inserts_one_recompute`; Messtest `thousand_inserts_one_recompute`: 1000 Einfügungen in 0,09 s statt 26,4 s mit einem Schritt je Einfügung). Netz-Körper bauen weiterhin zweimal (Prüfung, Neuberechnung): Sie prüfen dort die Lage des Nutzers (Ruling 20), die der Schreiber nicht kennt. Die Behauptung „STEP-Text mindestens zweimal gelesen“ ist VERALTET: `step_shape_from_bytes` liest ihn einmal und gibt den gebauten Körper über `StepShape::with_solid` weiter (Test `revolve_and_step_built_once`, `step_builds` bleibt gleich). Das Bereitlegen für die Dienste rechnet die Körperangaben dagegen nur noch bei geändertem Stand (Zwischenspeicher je Tab, Messtest `plugin_publish_perf`).
 - ~~Etappe 7, Task 19, M2 (L-E7-033): Der Weg von `model.interference` lief nur als Unit-Test, nicht durch das Programm.~~ erledigt (Restpunkte Task 14): Test `interference_through_app` (`crates/planora-app/tests/plugin_bodies.rs`) ruft das echte Plug-in `test-faelle` (Fall 17 `koerper-ueberschneidung`, Fall 16 `koerper-abstand`) durch Host und Dienste des Programms und prüft den Wert (Querschnitt 10 × 10 mit Dreieck- und Kreisloch, 3 mm gemeinsame Dicke). Eine Mutation (Überschneidung immer 0) lässt ihn scheitern.
-- **Handtest steht aus:** Etappe 6 ist ohne Handtest in der Oberfläche geprüft (kein GUI-Lauf ohne Dennis' Go); die Ubuntu-Prüfung macht der Controller.
+- ~~**Handtest steht aus:** Etappe 6 ist ohne Handtest in der Oberfläche geprüft (kein GUI-Lauf ohne Dennis' Go); die Ubuntu-Prüfung macht der Controller.~~ Erledigt, Handtest bestanden.
 
 ## Erscheinungsbild (2026-11-29, Zweig feature/erscheinungsbild)
 
@@ -4150,14 +4169,14 @@ Aus den Reviews der Einzel-Tasks (Einzelheiten in den Review-Dateien unter `.sup
   - E2-110, E2-115, E2-122, E2-123, E2-124, E2-136 (Messen gegen Fusion).
   - E3-051 (Doppelklick bei 1920×1080 mit `beispiel-flaeche`), E4-020 (F3 „Rückgängig“-Knopf), E5-052 und E6-023 (Dateien, Jobs, Zeichenfläche, Verschieben, Bezüge ohne Handtest), E6-019 (Netzkörper verschieben, eigene Lage statt `pose`), E7-026 (`cargo install --git`, braucht einen Push).
 - **HAND-Punkte, Entscheidungen von Dennis:**
-  - K-004 (keine Signaturprüfung, Projektregel „kein Code-Signing“), E2-005 und E2-006 (Feld „Im Modell wählen“ ohne Kreuz, Profile nicht hell gefüllt), E2-008 (Datei-Grenze 64 MiB statt 256 MiB der Spec), E2-011 („Nur diesmal“ für `fs-folder` gilt bis Instanzende), E2-021 (Rücknahme „Daten umgestellt“: alte Bytes im alten Schema), E2-029 (Rechtsklick als `on-tree(command(id))`: Schnittstelle 1.0 so lassen?).
-  - E2-043, E2-060, E2-066 (Griffe ohne Fang, feste 70 px), E2-063 und E2-065 (Fasen-Startlänge als Annahme, Rundungsgriff), E2-118 (Strg-Fang nach Bildschirmabstand), E2-054 (Zeitzone: UTC). — *TP 10 Nacharbeit: Für E2-118 ist die Regel „Bildschirmabstand statt 3D-Nähe“ ergänzt (Task 9): Kandidaten bis 12 px vom Zeiger, ein sichtbarer Punkt gewinnt vor einem verdeckten, wenn er höchstens 4 px weiter weg liegt; liegen Punkte im Bild fast übereinander (bis 3 px), gewinnt der näher zur Kamera (Nachbesserung nach Handtest 2026-12-13, vorher 0,5 px); ein einzelner verdeckter Punkt bleibt fangbar*
-  - E3-002 (Umschalter nur bei Plug-in-Arbeitsbereich), E3-035 („Auf Raster fangen“ gegen Fusion „Fang ein/aus“), E4-027 (Befehle abgedockter Flächen fehlen in Menüs), E6-014 (Warnzeichen am Körper), E7-003 (`vertrag_belegt.rs` prüft Text, nicht Ablauf), E7-021 (crates.io `publish = false`).
+  - K-004 (keine Signaturprüfung, Projektregel „kein Code-Signing“), E2-005 und E2-006 (Feld „Im Modell wählen“ ohne Kreuz, Profile nicht hell gefüllt), E2-008 (Datei-Grenze 64 MiB statt 256 MiB der Spec), E2-011 („Nur diesmal“ für `fs-folder` gilt bis Instanzende), E2-021 (Rücknahme „Daten umgestellt“: alte Bytes im alten Schema), E2-029 (Rechtsklick als `on-tree(command(id))`: Schnittstelle 1.0 so lassen?). *Erledigt 2026-12-29 (in Fusion gemessen):* E2-005: Das Profilfeld hat ein Kreuz. E2-006: Profile leuchten wie in Fusion erst unter dem Zeiger, nicht schon beim Öffnen.
+  - E2-043, E2-060, E2-066 (Griffe ohne Fang, feste 70 px), E2-063 und E2-065 (Fasen-Startlänge als Annahme, Rundungsgriff), E2-118 (Strg-Fang nach Bildschirmabstand), E2-054 (Zeitzone: UTC). — *TP 10 Nacharbeit: Für E2-118 ist die Regel „Bildschirmabstand statt 3D-Nähe“ ergänzt (Task 9): Kandidaten bis 12 px vom Zeiger, ein sichtbarer Punkt gewinnt vor einem verdeckten, wenn er höchstens 4 px weiter weg liegt; liegen Punkte im Bild fast übereinander (bis 3 px), gewinnt der näher zur Kamera (Nachbesserung nach Handtest 2026-12-13, vorher 0,5 px); ein einzelner verdeckter Punkt bleibt fangbar* *Erledigt 2026-12-29 (in Fusion gemessen):* E2-043/060: Der Pfeil ist 30 px lang und fängt an der Höhe sichtbarer Körper („Objektfang: 20“). *Erledigt 2026-12-29 (E2-066, dritter Durchgang):* Der Schritt hängt am Zoom (10 mm bei 1,9 Bildpunkten je mm, 5 mm bei 3,9, 1 mm bei 16). Bei uns gilt jetzt der kleinste Schritt aus 1, 2, 5 mal Zehnerpotenz der Dokumenteinheit, der mindestens 12 Bildpunkte breit ist (`plane_grip::drag_step_mm`), für die Pfeile von Extrudieren, Fläche versetzen, Schale, Bohrung, Anordnung, Konstruktionsebenen, Querschnitt, BKS, „Nach Begrenzung auswählen“ und Verschieben (dort vorher 6 Bildpunkte). Die Messwerte lassen 9,5 bis 16 zu; 12 passt auch, falls der Pfeil bei der Messung schräg stand. Nicht gesehen: ob Fusion auch 2er-Schritte kennt, andere Einheiten als mm, und die übrigen Griffe außer „Abstand“. Eigene Festlegung: Es zählt der Maßstab quer zum Blick, und beim Durchmesser der Weg des Zeigers (halber Schritt). Winkelgriffe und die Griffe in der Skizze sind unverändert, dafür gibt es keine Messung.
+  - E3-002 (Umschalter nur bei Plug-in-Arbeitsbereich), E3-035 („Auf Raster fangen“ gegen Fusion „Fang ein/aus“), E4-027 (Befehle abgedockter Flächen fehlen in Menüs), E6-014 (Warnzeichen am Körper), E7-003 (`vertrag_belegt.rs` prüft Text, nicht Ablauf), E7-021 (crates.io `publish = false`). *Erledigt 2026-12-29 (in Fusion gemessen):* E3-035: Die Skizzenpalette sagt wie Fusion „Skizzenraster“ und „Fang“. E6-014: Fusion zeigt das Warnzeichen nur in der Zeitleiste, nicht am Körper im Browser.
 - **HAND-Punkte, Release oder andere Session:**
   - E5-051, E7-015, E7-023: dasselbe Hallo-Plug-in auf 1.0 (Session „PlanoraCAD Plugin-Pläne“, eine Aufgabe, dreimal geführt).
   - E7-022 (Tag für `--tag` fehlt), E2-053 (`deps-check`, erster Lauf nach dem Push), E2-057 und L-E7-041 (Schritte im CHANGELOG beim Release), E3-012 (Zuordnung prüfen: sagt selbst, es gehört zu Etappe 2).
   - E2-010 (OneDrive-Platzhalter, nur auf einer echten Umgebung prüfbar).
-- **Gesamtprüfung steht aus:** voller Lauf aller Tests unter Windows und WSL (Ubuntu; mehrere Unix-Tests aus Task 3 und der Symlink-Zweig aus Task 13 sind nur dort wirklich geprüft), fmt, clippy, `deny`, danach Aufgaben-Notiz im Vault. Der Merge nur auf „bitte mergen“.
+- ~~**Gesamtprüfung steht aus:** voller Lauf aller Tests unter Windows und WSL (Ubuntu; mehrere Unix-Tests aus Task 3 und der Symlink-Zweig aus Task 13 sind nur dort wirklich geprüft), fmt, clippy, `deny`, danach Aufgaben-Notiz im Vault. Der Merge nur auf „bitte mergen“.~~ Erledigt: Gesamtprüfung und Merge am 2026-12-02 (4e84c423).
 - **Querschnittanalyse T1 (Ruling K1):** Das Feld `bodies` der Schwerpunkt-Analyse ist jetzt die Methode `Analysis::bodies()` (und `CenterOfMassAnalysis` heißt `Analysis::center_of_mass(..)`). In `format_25.rs`, `center_of_mass.rs` und `history.rs` hat sich nur die Schreibweise geändert, die Prüfungen sind dieselben. Der Dateischreiber (`convert.rs`) schreibt Querschnitte noch nicht, das kommt in Task 2 (Format 29).
 
 ## Querschnittanalyse (10c) (2026-12-05, Zweig feature/querschnitt)
@@ -4213,7 +4232,7 @@ Abweichungen von Fusion und Grenzen der ersten Fassung:
 - **Torus- und Freiformflächen:** Berührungen an diesen Flächen erkennt die erste Fassung nicht. Das Ergebnisfenster zeigt dazu den Hinweis „Berührungen an Torus- und Freiformflächen werden nicht erkannt“. Überschneidungen mit Volumen werden dort erkannt. — *TP 10 Abschluss: erledigt (Task 10)*
 - **Netzkörper und ausgeblendete Körper:** Netzkörper kann der Kernel nicht schneiden, ausgeblendete Körper werden nicht geprüft. Das Fenster nennt beide, sobald welche betroffen sind. — *TP 10 Abschluss: erledigt (Task 11, Fusion-Vergleich F4, F5)*
 - **Schwelle für Überlappungen:** `MIN_OVERLAP_VOLUME` ist eine feste Grenze von 1e-6 mm³. Sie wächst nicht mit der Größe der Berührfläche. Bei sehr großen Berührflächen kann Rechenrauschen deshalb über der Grenze liegen und als winzige Überlappung erscheinen. — *TP 10 Abschluss: erledigt (Task 11: Schwelle wächst mit der Größe)*
-- **Nachzug für Plugins:** `model.interference` in der Plugin-Schnittstelle (`crates/planora-app/src/plugin_model.rs`) rechnet noch mit dem einfachen `boolean`, mit fester Genauigkeit und meldet passgenaue Teile als Fehler. Später soll es `boolean_cancellable` und dieselbe Fehlerzuordnung wie `outcome_for_error` nutzen. — *TP 10 Abschluss: verschoben nach Plug-in-Schnittstelle (nach 1.1)*
+- ~~**Nachzug für Plugins:** `model.interference` in der Plugin-Schnittstelle (`crates/planora-app/src/plugin_model.rs`) rechnet noch mit dem einfachen `boolean`, mit fester Genauigkeit und meldet passgenaue Teile als Fehler. Später soll es `boolean_cancellable` und dieselbe Fehlerzuordnung wie `outcome_for_error` nutzen. — *TP 10 Abschluss: verschoben nach Plug-in-Schnittstelle (nach 1.1)*~~ Erledigt (2026-12-28): `solids_overlap` rechnet wie „Kollision“ (`interference_job::overlap_volume`) und bricht auch mitten in der Kernelrechnung ab. Passgenaue Stifte meldete schon der heutige Kernel nicht mehr als Fehler; hauchdünne Überschneidungen aus Rechenrauschen zählen jetzt 0.
 
 ## Zebra (10e) (2026-12-07, Zweig feature/zebra)
 
@@ -4264,13 +4283,13 @@ Grenzen der ersten Fassung und eigene Festlegungen (zum Gegenlesen):
 
 - **Verjüngte Extrusion an Ecken mit Bogen:** Eine Ecke zwischen Bogen und Kante ohne tangentialen Übergang wird bei Verjüngung ungleich null abgelehnt (`TaperCornerUnsupported`), weil die Schnittkante von Ebene und Kegel keine Gerade ist. Fusion baut sie; das ist eine Abweichung, bis die Kante als Kurve gebaut wird.
 - **Verbund mit Hohlraum:** Nach jedem Formteil-Schritt muss der Verbund-Körper genau eine Schale haben (`shell_count() == 1`). Ein ganz eingeschlossener Hohlraum zählt als zweite Schale und meldet darum ebenfalls „zerfällt“ (`Splits`), obwohl der Körper zusammenhängt. Fusion erlaubt Hohlräume; das ist eine bewusste Abweichung (Ruling 4 zu Task 4), die Prüfung bleibt einfach und gleich für alle Schritte.
-- **Extrudieren: weitere Fusion-Felder fehlen:** Das Feature „Extrudieren“ hat von der Plug-in-Schnittstelle 1.1 nur den Verjüngungswinkel bekommen. Die übrigen Felder des Fusion-Dialogs (Richtung „Eine Seite“, „Zwei Seiten“ und „Symmetrisch“ mit eigenen Maßen, Operation als Auswahl im Dialog, Ausdehnung wie „Bis Objekt“ und „Alle“, Startversatz) gibt es dort noch nicht; sie sind Abweichungen von Fusion, bis sie nachgezogen werden. Die Plug-in-Anleitung kann `symmetric` und die Operation (`join`, `cut`, `intersect`) schon, das normale Extrudieren nicht.
+- ~~**Extrudieren: weitere Fusion-Felder fehlen:** Das Feature „Extrudieren“ hat von der Plug-in-Schnittstelle 1.1 nur den Verjüngungswinkel bekommen. Die übrigen Felder des Fusion-Dialogs (Richtung „Eine Seite“, „Zwei Seiten“ und „Symmetrisch“ mit eigenen Maßen, Operation als Auswahl im Dialog, Ausdehnung wie „Bis Objekt“ und „Alle“, Startversatz) gibt es dort noch nicht; sie sind Abweichungen von Fusion, bis sie nachgezogen werden. Die Plug-in-Anleitung kann `symmetric` und die Operation (`join`, `cut`, `intersect`) schon, das normale Extrudieren nicht.~~ Erledigt mit TP 5a (`extrude_options.rs`).
 - **Merkmal `kern` des SDK nur im Repository:** `planora-plugin` mit `--features kern` baut Verbund-Körper im Test-Host mit dem Kern des Programms (`planora-compound`, `-kernel`, `-math`, `-measure`, dazu mittelbar `-mesh` und `-i18n`, alle `GPL-3.0-only`). Die Abhängigkeiten sind Pfade im Repo (`../../crates/…`); bis der Kern auf crates.io liegt, lässt sich ein SDK mit diesem Merkmal nicht veröffentlichen und nur im Repo benutzen. Ohne das Merkmal bleibt das SDK `MIT OR Apache-2.0` ohne GPL-Abhängigkeit (Test `lizenz`). Entscheidung zu einer Aufteilung des Kerns in eigene Crates offen (Dennis). Die Doku empfiehlt `kern` nur als `[dev-dependency]`.
 - **Test-Host mit `kern` kennt die Ausdehnungsprüfung nicht:** `check_extent` des Programms (der Körper bleibt innerhalb der Koordinatengrenze) fehlt im Test-Host; ohne `kern` entfallen außerdem alle Baufehler und die Hülle ist null. Das Volumen rechnet der Test-Host exakt, das Programm über das Netz; kleine Abweichungen sind normal. Beides steht in `docs/plugins/entwickler.md` („Der Test-Host mit dem Merkmal `kern`“).
 - ~~**Verbund-Körper: A7-Zeitgrenzen derzeit gerissen:** Der Bau großer Verbunde liegt über den Grenzen aus A7 (Behälter 9,8 s, Grundplatte 26,6 s). Task 13 fängt das nur ab: Das Programm baut Verbunde im Hintergrund mit Fortschritt und Esc (Öffnen, Rückgängig/Wiederholen, Nutzeränderungen), und ein Plug-in-Befehl bekommt vor der Frist von 30 s sauber `cancelled`. Folgeprojekt: exakter Schnitt Ebene–Kegel im Kern und eine räumliche Suche für die Boolesche Klassifikation, damit die Grenzen wieder halten.~~ erledigt (Kern-Tempo, 2026-12-10): Behälter 3×3×6 im Median 813 ms (Windows) bzw. 949 ms (WSL), Grundplatte 6×6 980 ms bzw. 974 ms, Release, Rechner unter Fremdlast; vorher etwa 8,3 s und 25,1 s. Volumen, Rollenzahl und Prüfsumme unverändert (Messtest `messung`, Vergleich mit dem alten Weg `abkuerzungen_wie_alter_weg`). Wege: exakter Schnitt Ebene–Kegel, Quaderindex (BVH) für Einprägen, Nähen und Lagebestimmung, Lage über Kanten weitergeben, paralleles Rechnen ohne Freiform (rayon, nicht unter wasm32). Spec `specs/2026-12-09-kern-tempo-design.md`, Plan `plans/2026-12-09-kern-tempo.md`.
 - ~~**A7: Grundplatte 6 × 6 liegt knapp vor der Abbruchgrenze (Gesamtreview I3):** Die Grundplatte 6 × 6 braucht auf Dennis' Rechner im Release etwa 26,6 s (Median, frühere Messung); in der Fix-Welle nach dem Gesamtreview (2026-12-09) waren es auf demselben Rechner im Einzellauf etwa 31 s, mit und ohne die Änderung am Vorfilter, also schon über der Abbruchgrenze. Der Bau im Plug-in-Befehl bricht kurz vor der harten Frist von 30 s ab, also nach etwa 28 s (`BUILD_DEADLINE_MARGIN` in `plugin_document.rs`), und `insert-compound` liefert `cancelled`. Auf einem etwas langsameren Rechner, unter Last oder im Debug-Build lässt sich die Grundplatte darum gar nicht setzen, sie wird nicht nur langsam. Dazu kommt: Der Plug-in-Befehl selbst (Einfügen, „OK“ im Dialog, `on-edit-body`) hat keinen Fortschritt und kein Esc; die Oberfläche steht bis zu 28 s ohne Rückmeldung. Fortschritt und Esc gibt es nur beim Neuberechnen im Hintergrund (Öffnen, Rückgängig, Wiederholen). A7 („sonst Fortschritt und Abbruch“) ist damit für den wichtigsten Weg nicht erfüllt. Entscheidung von Dennis: „Kern schneller“. Folgeprojekt: exakter Schnitt Ebene–Kegel und räumliche Suche im Kern; es sollte vor der Veröffentlichung des Gridfinity-Plug-ins kommen. Bis dahin legt das Plug-in große Grundplatten in Teilen an oder bietet kleinere Raster an.~~ erledigt (Kern-Tempo, 2026-12-10): Die Grundplatte 6×6 baut im Release in unter 1 s (Median 980 ms Windows, 974 ms WSL), weit vor der Frist von 30 s. Offen bleibt: Der Plug-in-Befehl selbst hat weiter keinen Fortschritt und kein Esc; bei rund 1 s ist das unkritisch, bei größeren Rastern oder im Debug-Build kann die Oberfläche aber kurz stehen.
 - **Kern-Tempo: Schräger Schnitt Ebene–Kegel jetzt exakt (Gesamtreview M1, Hinweis):** Ein schräger Ebenenschnitt durch einen Kegel liefert seit Kern-Tempo eine exakte Ellipse statt einer NURBS-Kante; das Flächenpaar gilt nicht mehr als Freiformpaar, und `pipeline_tol` entfällt dort. Der Ergebniskörper ist damit oft nicht mehr „freiform“, und nachgelagert gilt anderes: keine Arbeitsgrenze, keine Freiform-Ergebnisprüfung, dafür paralleles Rechnen und Weitergabe der Lage über Kanten. Von der Spec gedeckt (Volumen innerhalb `NURBS_FIT_TOL`); kein Handlungsbedarf, nur bei Abweichungen gegenüber älteren Dateien hier nachsehen.
-- **Kern-Tempo: Paniken in rayon-Arbeits-Threads umgehen `crash::expected_panics` (Gesamtreview M3, Folgepunkt):** Seit dem parallelen Rechnen ohne Freiform (Task 9) kann eine Panik im Kern in einem rayon-Arbeits-Thread entstehen. Die Erkennung erwarteter Paniken der App (`crash::expected_panics`, genutzt in `thumbnail_worker.rs` und `thumbnail_cache.rs`) gilt nur für den Thread, der sie setzt; eine Panik im Arbeits-Thread wird von rayon in den Aufrufer weitergereicht, läuft aber zuvor durch den Panik-Hook ohne diese Markierung und schreibt dann einen Absturzbericht, obwohl der Aufrufer sie abfängt. Folgeprojekt: die Markierung an die Arbeits-Threads weitergeben (wie Sprache und Einheit über `budget::ScopeHandle`) oder dort, wo erwartete Paniken vorkommen (Vorschaubilder), ohne Parallelität rechnen.
+- ~~**Kern-Tempo: Paniken in rayon-Arbeits-Threads umgehen `crash::expected_panics` (Gesamtreview M3, Folgepunkt):** Seit dem parallelen Rechnen ohne Freiform (Task 9) kann eine Panik im Kern in einem rayon-Arbeits-Thread entstehen. Die Erkennung erwarteter Paniken der App (`crash::expected_panics`, genutzt in `thumbnail_worker.rs` und `thumbnail_cache.rs`) gilt nur für den Thread, der sie setzt; eine Panik im Arbeits-Thread wird von rayon in den Aufrufer weitergereicht, läuft aber zuvor durch den Panik-Hook ohne diese Markierung und schreibt dann einen Absturzbericht, obwohl der Aufrufer sie abfängt. Folgeprojekt: die Markierung an die Arbeits-Threads weitergeben (wie Sprache und Einheit über `budget::ScopeHandle`) oder dort, wo erwartete Paniken vorkommen (Vorschaubilder), ohne Parallelität rechnen.~~ Erledigt (2026-12-28): Der Arbeiter der Vorschaubilder hat eigene Rechenfäden, die Paniken als erwartet kennen (`crash::expected_panic_threads`). Der Kernel ist unverändert.
 
 ## Entformung (10g) (2026-12-08, Zweig feature/entformung)
 
@@ -4420,7 +4439,7 @@ Weitere offene Punkte aus Paket 1:
 
 - **TP 17:** Schnittfarbe „aus Komponente“ in der Querschnittanalyse; Komponentenwahl in „Interferenz“.
 - **TP 29:** Schraffurabstand in physischen Pixeln; Tiefenpuffer mit 24 Bit; Füllung an der Nahebene der Kamera; Farben der Interferenz-Überschneidungen.
-- **Plug-in-Schnittstelle (nach 1.1):** `model.interference` auf `check_pair` umstellen.
+- ~~**Plug-in-Schnittstelle (nach 1.1):** `model.interference` auf `check_pair` umstellen.~~ Erledigt (2026-12-28): siehe „Nachzug für Plugins“.
 - **Zeichnungen Stufe 2:** Schnitt in Zeichnungen und Exporten.
 
 ## Grafik ohne Vulkan (Release 0.0.2-dev.7, Zweig fix/gpu-portabilitaet)
@@ -4431,7 +4450,7 @@ Nebenwirkung, gemessen mit `pipeline_timing::cold_build_per_kind` (Release, Vulk
 
 Offen:
 - **OpenGL im Programm nur mit WebGL2-Grenzen:** egui-wgpu 0.37 fordert unter GL die Grenzen von WebGL2 an (keine Speicherpuffer). Die Analysen laufen dort darum im Rückfall über Eckenwerte (wie auf sehr alten Grafikkarten), nicht mit genauen Normalen, obwohl Mesa mehr könnte. Folgearbeit: unter GL die Grenzen des Adapters anfordern (`device_descriptor` in `main.rs`) und die Analysen dort dann auch so prüfen.
-- **Pipelines außerhalb der Analyse ohne Fehlerbereich:** Modellansicht und Linien entstehen beim Start, die Schnittkappen erst im ersten Bild mit Schnitt (`ensure_caps`), alle im UI-Faden ohne Fehlerbereich. Scheitert ihre Übersetzung auf einem unbekannten Treiber, löst wgpus Standard-Handler eine Panik aus (Absturzbericht), bei den Kappen also mitten in der Sitzung. Auf Vulkan, DX12 (FXC, WARP) und OpenGL (llvmpipe) übersetzen sie.
+- ~~**Pipelines außerhalb der Analyse ohne Fehlerbereich:** Modellansicht und Linien entstehen beim Start, die Schnittkappen erst im ersten Bild mit Schnitt (`ensure_caps`), alle im UI-Faden ohne Fehlerbereich. Scheitert ihre Übersetzung auf einem unbekannten Treiber, löst wgpus Standard-Handler eine Panik aus (Absturzbericht), bei den Kappen also mitten in der Sitzung. Auf Vulkan, DX12 (FXC, WARP) und OpenGL (llvmpipe) übersetzen sie.~~ Erledigt (2026-12-28): Schnittkappen und Darstellungsstile entstehen in einem Fehlerbereich (`gpu::guarded_build`); scheitern sie, bleibt der Schnitt ohne Deckfläche bzw. gilt der Vorgabestil. Modellansicht und Linien beim Start sind unverändert: Ohne sie gibt es kein Bild.
 - **Mehrere GL-Geräte in einem Testprozess:** Unter llvmpipe/OpenGL stürzt `cargo test` mit mehreren Testfäden in einem Prozess ab (SIGSEGV); `cargo nextest` (ein Prozess je Test, wie CI und `tools/pruefung.ps1`) läuft.
 - **Programmstart unter DX12 und OpenGL nicht von Hand geprüft:** belegt sind die Pipelines und Analysen über die Tests, nicht das laufende Programm.
 
@@ -4441,7 +4460,7 @@ Stand: 2026-12-14. Alle Punkte stehen einmal hier; bei Widerspruch zwischen frü
 
 ### Abweichungen und Lücken gegenüber Fusion
 
-- **Auge wirkt nicht auf „Automatisch auswählen“** (Spec §6.1): Das Auge im Baum wirkt nur auf die Vorauswahl im Fenster beim Anlegen (ausgeblendete Körper sind nicht angehakt). Die Geometrie hängt nie vom Auge ab, denn das Auge wird nicht gespeichert. Fusion rechnet „Automatisch auswählen“ nach der aktuellen Sichtbarkeit.
+- **Auge wirkt nicht auf „Automatisch auswählen“** (Spec §6.1): Das Auge im Baum wirkt nur auf die Vorauswahl im Fenster beim Anlegen (ausgeblendete Körper sind nicht angehakt). Die Geometrie hängt nie vom Auge ab, denn das Auge wird nicht gespeichert. Fusion rechnet „Automatisch auswählen“ nach der aktuellen Sichtbarkeit. Nachtrag 2026-12-29 (4444): Die Autodesk-Hilfe bestätigt das für das Bearbeiten. Offen ist, ob danach schon das Auge allein den Körper bei der nächsten Neurechnung ändert; davon hängt ab, wie es gespeichert werden muss, und gespeicherte Teile würden sich ändern. Frage 27 in `plans/2026-12-29-fusion-fensterfragen.md`. *Erledigt 2026-12-29 (in Fusion gemessen):* Ein neuer Schnitt lässt einen ausgeblendeten Körper auch nach „Auge an“ und „Alles berechnen“ ungeschnitten; so ist es bei uns (Test `a_new_cut_leaves_a_hidden_body_alone_for_good`). Offen bleibt nur ein nachträglich ausdrücklich gesetztes „Automatisch auswählen“. *Dritter Durchgang (D27):* Beim Bearbeiten steht unter „Objekte zum Ausschneiden“ ein Haken je getroffenem, sichtbarem Körper; ein später eingeblendeter steht ohne Haken da und bleibt nach OK ungeschnitten. So ist es jetzt auch bei uns (vorher standen beim Bearbeiten auch ausgeblendete Körper in der Liste; Test `editing_a_cut_lists_a_body_shown_later_without_a_tick`). Ein Feld „Automatisch auswählen“ war dort nicht zu sehen, der Schritt hatte aber feste Teilnehmer aus der Schnittstelle, und der Bereich beim Neuanlegen war zugeklappt; unser Feld bleibt darum.
 - **„Dehnen“ (Zur ausgewählten Fläche / Zu angrenzenden Flächen) ist bei ebenen Zielen wirkungslos:** Die Ebene ist unbegrenzt, das Werkzeug endet immer an der ganzen Ebene. Das Feld ist da und wird gespeichert, wirkt aber erst bei Zielen mit Rand (Körper, gekrümmte Fläche; nach TP 6).
 - **Ziel „Körper“ oder gekrümmte Fläche bei „Auf Objekt“** wird mit `extrude-target-unsupported` abgelehnt (Ruling 10). Für den Körper gibt es keine Modellvariante; sie kommt mit TP 6 (Dateiformat wird dann ergänzt). Ein ganzer Körper (im Browser neu gewählt) wird im Fenster ebenso abgelehnt.
 - **Start „Objekt“** (Handtest D6, wie Fusion): Eine parallele Ebene verschiebt das Profil entlang der Normalen; eine schräge Ebene legt jeden Profilpunkt entlang der Normalen auf sie (Volumen wie das gerade Prisma, gebaut als Prisma, an Start- und Endebene geschnitten). Mit schräger Startebene gehen nur gerade Seiten mit Abstand; Konus, „Auf Objekt“ und „Alle“ sind dort eine benannte Ablehnung (`extrude-start-slanted-limits`). Eine Ebene längs der Normalen bleibt `extrude-start-not-parallel`, eine gekrümmte Fläche `plane-face-not-flat`.
@@ -4502,7 +4521,7 @@ Stand: 2026-12-15. Plan: `docs/superpowers/plans/2026-12-15-nichtmannigfaltige-k
 - Kollision: Kante an Kante oder Ecke an Ecke ist weder Überschneidung noch Berührfläche; das Paar gilt als frei.
 
 **Offen**
-- **Gekrümmte tangentiale Berührungen** (Zylinder an Zylinder entlang einer Linie, Kugel auf einer Fläche, Pole auf Kanten) bleiben beim Berührungsfehler „Die Körper berühren sich an gekrümmten Flächen nur tangential …“. Kommt später.
+- ~~**Gekrümmte tangentiale Berührungen** (Zylinder an Zylinder entlang einer Linie, Kugel auf einer Fläche, Pole auf Kanten) bleiben beim Berührungsfehler „Die Körper berühren sich an gekrümmten Flächen nur tangential …“. Kommt später.~~ Weitgehend erledigt (geprüft am 29.12.2026, T-C14, `tests/touching_curved.rs`): Stab an Stab, Kugel, Ring und Ellipsoid auf einer Ebene, an einer Kante, in einer Bohrung oder von innen an einer Wand lassen sich vereinigen, abziehen und schneiden. Seit Paket 6c geht auch der letzte Fall: Eine Bohrung stößt von innen genau an eine runde Wand, und die Nähte beider Mäntel liegen auf der Berührlinie. Scheitert der Schnitt dort, dreht `boolean/seam_turn.rs` die Naht um die Achse und rechnet noch einmal. Die vier in Fusion gemessenen Fälle stimmen (`touching_from_inside_as_measured`: 15214,602 / 2356,194 / 14429,204 / 2136,283).
 - **Ältere Versionen:** Eine Projektdatei kann jetzt eingelesene STEP-Körper enthalten, deren gespeicherter Text Klemmkanten, Schlitze oder Eckenschleifen hat. Das Dateiformat ist gleich, aber ältere Versionen von PlanoraCAD lehnen solche Körper beim Öffnen ab. Gehört als Hinweis in die Release-Notizen.
 - **STEP-Export, Prüfung der Teile:** Jedes Teil wird vor dem Schreiben noch einmal geprüft; scheitert die Prüfung, wird der Körper mit Grund ausgelassen. Einen Fall, in dem das Trennen gelingt, die Prüfung aber scheitert, gibt es bisher nicht als Test.
 - Verrunden und Fasen an einer Klemmkante oder an einer Kante, die an einer Berührstelle endet, ergeben eine eigene Fehlermeldung statt eines Ergebnisses.
@@ -4566,14 +4585,14 @@ Stand: 2026-12-16 (Zweig `feature/tp5c-achsen`). Spec: `docs/superpowers/specs/2
 - **Name der Achse:** „Achse 1“ mit Leerzeichen, wie „Ebene 1“ in der App (Fusion schreibt „Achse1“; Entscheidung 2026-12-16).
 - **Umordnen und Umhängen:** Umordnen oder Umstellen einer Extrusion bzw. Drehung auf eine Operation hängt spätere Bezüge nicht um; nur das Einfügen am Marker tut das. Das Fusion-Verhalten dazu ist nicht gemessen.
 - **Achse mit Fehler:** Ein Schritt, der von einer Achse mit Fehler abhängt, wird übersprungen (`feature-dep-error`), wie bei allen Abhängigkeiten. Ein Bezug auf eine gelöschte Achse zählt trotzdem als Achsdaten: Die Datei bleibt dann im Format 36.
-- **„Achse projizieren“ im Drehprofil** zieht eine Konstruktionsachse nicht ein (Nicht-Ziel).
+- ~~**„Achse projizieren“ im Drehprofil** zieht eine Konstruktionsachse nicht ein (Nicht-Ziel).~~ Erledigt (2026-12-28, M-B5): Gedreht wird um die in die Skizzenebene projizierte Achse. Offen: Ob das Fenster von Fusion dazu eine Linie zeichnet, ist nur im Fenster zu sehen; PlanoraCAD zeichnet sie.
 - **Fehlermeldung:** Das Präfix „Ungültige Eingabe: …“ steht bei Ebenen- und Achsfehlern. Das war schon vorher so.
 - **Datei:** Dateien mit einer Konstruktionsachse haben das Format 36; ältere Programmstände öffnen Format 35 und 36 nicht („zu neu“), Daten gehen dabei nicht verloren. Alte Dateien werden bytegleich geschrieben.
 
 ### Nicht-Ziele (bleiben offen)
 
 - Konstruktionspunkte als eigener Schritt: Ziel ein späteres Teilprojekt.
-- Konstruktionsachse in eine Skizze projizieren („Achse projizieren“): Ziel ein späteres Teilprojekt (Skizzen).
+- ~~Konstruktionsachse in eine Skizze projizieren („Achse projizieren“): Ziel ein späteres Teilprojekt (Skizzen).~~ Erledigt (2026-12-28, M-B1).
 - Kreismuster: Ziel ein späteres Teilprojekt.
 - Alles, was den Booleschen Kern oder die geschützten Netz-Pfade bräuchte („Auf Objekt“ mit gewölbter Fläche oder Körper, Zylinder mit Zylinder schneiden, Verbinden an der Hohlraumwand, „Dehnen“, gekrümmt-tangentiale Berührungen): Ziel TP 6 oder ein Kernel-Teilprojekt.
 - Offene Kurven als Profil beim Drehen: Ziel TP 6.
@@ -4596,10 +4615,10 @@ Stand: 2026-12-16 (Zweig `feature/tp5c-achsen`). Spec: `docs/superpowers/specs/2
 Handtests 2026-12-16/17: Befund B (Schritt hieß „Rotation: …“) behoben in 9279cbe9, jetzt „Drehen: …“.
 
 Handtest 3 (2026-12-17, master ed87e9ae, 1920×1080): Punkte 4, 7, 8 und 11 bestanden. Befunde (offen, nicht behoben):
-- **Drehen wählt die Achse selbst vor:** Beim Öffnen von „Drehen“ stand „Linie 1“ (eine Kante des Profil-Rechtecks) im Feld Achse, obwohl daneben eine eigene Achslinie lag. In Fusion bleibt das Achsfeld leer, bis man wählt (nicht gemessen, prüfen).
+- **Drehen wählt die Achse selbst vor:** Beim Öffnen von „Drehen“ stand „Linie 1“ (eine Kante des Profil-Rechtecks) im Feld Achse, obwohl daneben eine eigene Achslinie lag. In Fusion bleibt das Achsfeld leer, bis man wählt (nicht gemessen, prüfen). Die Hilfe sagt dazu nichts (2026-12-29); Frage 28 in `plans/2026-12-29-fusion-fensterfragen.md`. *Erledigt 2026-12-29 (in Fusion gemessen):* Fusion wählt eine Linie neben dem Profil sehr wohl selbst vor, auch eine Mittellinie; „bleibt leer“ war falsch. So ist es jetzt. Gibt es nur Profilkanten, bleibt unser bisheriger Vorschlag (nicht gemessen).
 - **Achse genau auf einer Körperkante:** Ein Klick dort wählt die Kante, nicht die Achse. Die Fusion-Reihenfolge ist nicht gemessen.
-- **Hinweis im Fenster „Entformschräge“:** Er nennt für die Zugrichtung nur Achsen im Ordner „Ursprung“, obwohl Konstruktionsachsen auch gehen.
-- **Drehprofil und Teildrehung:** Ein Teildrehkörper (90°) wird abgelehnt („nur für Drehkörper“), weil seine ebenen Endflächen die Achse enthalten. Ein voller Drehkörper geht.
+- ~~**Hinweis im Fenster „Entformschräge“:** Er nennt für die Zugrichtung nur Achsen im Ordner „Ursprung“, obwohl Konstruktionsachsen auch gehen.~~ Erledigt (2026-12-28).
+- ~~**Drehprofil und Teildrehung:** Ein Teildrehkörper (90°) wird abgelehnt („nur für Drehkörper“), weil seine ebenen Endflächen die Achse enthalten. Ein voller Drehkörper geht.~~ Erledigt (2026-12-28): Ebenen durch die Achse sind erlaubt; je Winkelbereich zählt ein Schnitt (`spun_profile::sectors`).
 
 ## TP 6 – Kernel-Raumkurven
 
@@ -4620,7 +4639,7 @@ Stand: 2026-12-18, Etappe 1 (Zweig `feature/tp6-raumkurven`). Spec: `docs/superp
 
 ### Offen für später
 
-- **Abrunden r = 1 an der Querbohrungskante:** Noch nicht geprüft (Entscheidung Dennis: „Nur messen, später“). In Fusion gelingt es in den Fällen 1, 2 und 4 bis 7 und scheitert nur in Fall 3 („nicht-mannigfaltige Kante“). Bei uns ist es weder gemessen noch getestet. Hinweis für später: Der Rundungsweg schneidet Flächen über `intersect_surfaces`, nicht über den neuen Weg der Booleschen Operation (`imprint::meeting`); Zylinder mit Zylinder bei gekreuzten Achsen lehnt `intersect_surfaces` weiter benannt ab. Ziel: ein späteres Teilprojekt (Rundungen).
+- **Abrunden r = 1 an der Querbohrungskante:** **Erledigt am 28.12.2026 (Restpunkte 4.2):** Welle Ø 20, Bohrung Ø 8 gelingt mit 11559,017 mm³ und 6 Flächen (Fusion 11559,015). Ob die übrigen Fälle 2 bis 7 gehen, ist nicht eigens geprüft. Früherer Stand: Noch nicht geprüft (Entscheidung Dennis: „Nur messen, später“). In Fusion gelingt es in den Fällen 1, 2 und 4 bis 7 und scheitert nur in Fall 3 („nicht-mannigfaltige Kante“). Bei uns ist es weder gemessen noch getestet. Hinweis für später: Der Rundungsweg schneidet Flächen über `intersect_surfaces`, nicht über den neuen Weg der Booleschen Operation (`imprint::meeting`); Zylinder mit Zylinder bei gekreuzten Achsen lehnt `intersect_surfaces` weiter benannt ab. Ziel: ein späteres Teilprojekt (Rundungen).
 - ~~Etappe 2: Kegel und Kugel mit Zylinder (Fälle 8 und 9 der Spec)~~ erledigt in Etappe 2 (2026-12-19, Fälle 8 bis 13), siehe „Etappe 2: Kegel und Kugel“ unten. Torus in allgemeiner Lage bleibt Folgearbeit.
 
 ### Handtest
@@ -4630,10 +4649,10 @@ Vor dem Handtest: Go von Dennis abwarten. Maße wie in der Spec (Welle r 10, Ach
 - [x] 1. Querbohrung und T-Stück per Menü bauen. (a) Welle Ø20 × 40, Bohrung Ø8 durch die Mitte abziehen: 4 Flächen, 4 Kanten, 4 Ecken, zwei geschlossene Schnittkanten, Volumen etwa 11581,59 mm³ (Fusion 11582,97). (b) T-Stück: zweites Rohr Ø20 von x = 0 bis 30 mit der Welle vereinigen: 5 Flächen, 5 Kanten, 5 Ecken, zwei offene Ellipsenbögen mit Ecken an den zwei Kreuzungspunkten, Wellenmantel eine Fläche mit Loch, Volumen 19324,48 mm³. Dazu ansehen: Die Schnittkanten liegen glatt auf beiden Flächen, ohne Knick oder Lücke. **Handtest 1 bestanden:** (a) 4 Flächen / 6 Kanten (roh, Fusion 4/4 ohne Nahtkanten), Volumen 11 581,591 mm³, Schnittkanten geschlossen und glatt. (b) 5 Flächen / 7 Kanten (roh, Fusion 5/5), 19 324,482 mm³, Abmessungen 40 × 20 × 40, Schnittkante glatt ohne Lücke.
 - [x] 2. Zweite Bohrung: In den Körper aus 1(a) eine zweite Bohrung Ø6 längs Y durch die Mitte. Erwartung: Der Körper entsteht ohne Meldung, die Kanten der ersten Bohrung bleiben glatt, das Ergebnis hängt nicht von der Reihenfolge der Bohrungen ab. **Handtest 1 bestanden:** ohne Meldung, 6 Flächen / 11 Kanten (roh), 11 231,445 mm³; beide Reihenfolgen (erst x, dann y und umgekehrt) ergeben dieselben Zahlen.
 - [x] 3. Abrunden versuchen: Rundung r = 1 an einer Schnittkante der Querbohrung 1(a). Fusion: gelingt (6 Flächen, 8 Kanten, 11559,015013 mm³). Bei uns ungeprüft (siehe „Offen für später“): Ergebnis notieren (Flächen, Kanten, Volumen oder die Meldung). Eine Ablehnung mit Meldung ist hinnehmbar, ein Absturz oder ein kaputter Körper wäre ein Fehler. **Handtest 1:** Abgelehnt mit Meldung „So lässt sich die Form nicht bilden: Diese Ecke lässt sich nicht runden: An der Ecke treffen 2 Flächen zusammen; unterstützt sind drei“ (mit und ohne Tangentenkette, „Gewählte Kanten: 3“). Kein Absturz, Körper unverändert (4/6, 11 581,591 mm³).
-- [ ] 4. Meldung bei Berührung: (a) Bohrung Ø8 mit Achse bei y = 6 (Fall 3, innere Berührung): wie Fusion ein gültiger Körper mit 4 Flächen, 4 Kanten, 3 Ecken; die zwei Schleifen treffen sich in einer Ecke bei (0, 10, 0); Volumen etwa 11809,32 mm³. (b) Bohrung, die den Mantel nur außen berührt (Achse bei y = 14, Ø8; reine Berührung ohne Schnitt): Fusion ist dafür nicht gemessen. Erwartung: Abziehen gibt die Welle unverändert zurück oder meldet die tangentiale Berührung; kein falscher Körper. Ergebnis notieren. **Handtest 1: (a) nicht bestanden, (b) bestanden.** (a) Das Abziehen wird mit „So lässt sich die Form nicht bilden: Das Ergebnis ist nicht geschlossen“ abgelehnt, sowohl bei einer Bohrung, die über das Positionsfeld auf y = 6 geschoben wurde, als auch bei einer Skizze mit exakt bemaßtem Mittelpunkt (Abstand 6, Ø 8, Extrusion symmetrisch); erwartet war ein gültiger Körper (4/4/3, 11 809,32 mm³). Der Testfall `tangent_cross_hole_is_like_fusion` baut das Werkzeug mit `make_cylinder` und Drehung, die App mit Skizzenextrusion. (b) Achse y = 14: Welle unverändert (12 566,371 mm³, 3 Flächen / 2 Kanten), keine Meldung. **Befund 4a untersucht (2026-12-18): Ursache gefunden und behoben, Nachtest offen.** Ursache: Die Skizzenextrusion legt die Naht des Bohrungszylinders in Richtung der x-Achse der Skizze, auf der YZ-Ebene also nach +y, genau durch den Berührpunkt (0, 10, 0). Die Naht berührt dort die Welle; ihre doppelte Nullstelle liegt nur auf etwa 1,5e-7 mm genau. Dieser Haltepunkt lag knapp neben dem Anfang der geschlossenen Schleife der Acht, die an der Berührecke einen Knick hat. Das Stück lief deshalb 1,2e-7 über den Knick hinaus, seine Endtangente kam von der anderen Seite des Knicks, die Reihenfolge der Kanten an der Ecke kippte, und der Mantel wurde falsch zerlegt („nicht geschlossen“). Der Kerneltest hatte die Naht unten (z = −4) und traf den Fall nicht. Erste Behebung in `boolean::breaks::param_on_curve` (Commit „TP 6 Etappe 1: Acht über Skizzenextrusion (Handtest-Befund 4a)“). Die Prüfung zeigte, dass sie vom Maßstab abhängt: Bei der Acht ×100 (Welle r = 1000) entstand ein Kantenstück von 7e-6 am Knick. **An der Quelle behoben** im Commit „TP 6 Etappe 1: Befund 4a an der Quelle behoben“: `boolean::roots::touch_centre` nimmt bei einer Berührung die Mitte der Mulde statt einer Stelle in der flachen Zone, die Berührstelle liegt jetzt in allen Maßstäben genau. Das Einrasten bleibt als zweite Sicherung, nur noch an geknickten Kurvenanfängen; dazu klemmt `nurbs_param` Rundungsüberhänge von wenigen ulp am Kurvenende. Test `scaled_figure_eight_is_like_fusion` (×1, ×10, ×100, 8 Nahtlagen). Tests: `cross_hole_sketch.rs` (Feature-Weg wie die App, Gegenprobe y = 6 ± 1e-7 und ± 1e-4, Querbohrung, T-Stück und Kreuz über Skizzen) und `cases_do_not_depend_on_the_seams` (Fälle 1 bis 6 mit 8 Lagen der Werkzeugnaht und 2 Lagen der Wellennaht). Bericht: `.superpowers/sdd/2026-12-17-tp6-raumkurven-etappe1/befund-4a-report.md`. **Nachtest in der App (2026-12-19, Go von Dennis): bestanden.** Welle Zylinder r = 10, Höhe 40, auf z = −20 geschoben; Bohrung als Skizze auf der YZ-Ebene (Kreis im Ursprung fest, Ø 8 bemaßt), symmetrisch extrudiert (halbe Länge 15) als neuer Körper und über das Positionsfeld auf y = 6 geschoben; Abziehen gibt einen Körper mit 11 809,320 mm³ und 4 Flächen / 4 Kanten wie Fusion. Nebenbefund: Unten erscheint der Hinweis „Das Netz dieses Körpers ist an einzelnen Stellen ungenau; die Anzeige kann kleine Lücken haben“ (`Mesh::inexact_faces`: die Verfeinerung erreicht an einer Fläche nahe der Berührecke die Sehnentoleranz nicht). Sichtbar war keine Lücke. **Behoben (2026-12-19):** Ursache waren keine ungenauen Flächen, sondern zwei doppelte Dreiecke: In der Spitze an der Berührecke legten Welle und Bohrung dasselbe Dreieck aus drei Randpunkten ab, und `is_watertight` verwirft doppelte Dreiecke absichtlich. Die Flossen-Regel (Schwerpunkt in Dreiecken nur aus Randpunkten) galt nur für NURBS-Flächen; sie gilt jetzt auch für analytische gekrümmte Flächen (`insert_fin_centroids` in `planora-mesh/src/trimmed.rs`), begrenzt auf Schwerpunkte, die das Dreieck höchstens um die Sehnentoleranz verschieben (sonst lägen bei schrägen Kugelkappen nahe am Pol Punkte außerhalb der Fläche). Tests `figure_eight_mesh_is_watertight_at_the_touch` (Bohrungsradius 4, 2, 9; Sehnentoleranz 0,01 bis 0,5) und `figure_eight_mesh_is_watertight` (Weg der App).
+- [x] 4. Meldung bei Berührung: (a) Bohrung Ø8 mit Achse bei y = 6 (Fall 3, innere Berührung): wie Fusion ein gültiger Körper mit 4 Flächen, 4 Kanten, 3 Ecken; die zwei Schleifen treffen sich in einer Ecke bei (0, 10, 0); Volumen etwa 11809,32 mm³. (b) Bohrung, die den Mantel nur außen berührt (Achse bei y = 14, Ø8; reine Berührung ohne Schnitt): Fusion ist dafür nicht gemessen. Erwartung: Abziehen gibt die Welle unverändert zurück oder meldet die tangentiale Berührung; kein falscher Körper. Ergebnis notieren. **Handtest 1: (a) nicht bestanden, (b) bestanden.** (a) Das Abziehen wird mit „So lässt sich die Form nicht bilden: Das Ergebnis ist nicht geschlossen“ abgelehnt, sowohl bei einer Bohrung, die über das Positionsfeld auf y = 6 geschoben wurde, als auch bei einer Skizze mit exakt bemaßtem Mittelpunkt (Abstand 6, Ø 8, Extrusion symmetrisch); erwartet war ein gültiger Körper (4/4/3, 11 809,32 mm³). Der Testfall `tangent_cross_hole_is_like_fusion` baut das Werkzeug mit `make_cylinder` und Drehung, die App mit Skizzenextrusion. (b) Achse y = 14: Welle unverändert (12 566,371 mm³, 3 Flächen / 2 Kanten), keine Meldung. **Befund 4a untersucht (2026-12-18): Ursache gefunden und behoben, Nachtest offen.** Ursache: Die Skizzenextrusion legt die Naht des Bohrungszylinders in Richtung der x-Achse der Skizze, auf der YZ-Ebene also nach +y, genau durch den Berührpunkt (0, 10, 0). Die Naht berührt dort die Welle; ihre doppelte Nullstelle liegt nur auf etwa 1,5e-7 mm genau. Dieser Haltepunkt lag knapp neben dem Anfang der geschlossenen Schleife der Acht, die an der Berührecke einen Knick hat. Das Stück lief deshalb 1,2e-7 über den Knick hinaus, seine Endtangente kam von der anderen Seite des Knicks, die Reihenfolge der Kanten an der Ecke kippte, und der Mantel wurde falsch zerlegt („nicht geschlossen“). Der Kerneltest hatte die Naht unten (z = −4) und traf den Fall nicht. Erste Behebung in `boolean::breaks::param_on_curve` (Commit „TP 6 Etappe 1: Acht über Skizzenextrusion (Handtest-Befund 4a)“). Die Prüfung zeigte, dass sie vom Maßstab abhängt: Bei der Acht ×100 (Welle r = 1000) entstand ein Kantenstück von 7e-6 am Knick. **An der Quelle behoben** im Commit „TP 6 Etappe 1: Befund 4a an der Quelle behoben“: `boolean::roots::touch_centre` nimmt bei einer Berührung die Mitte der Mulde statt einer Stelle in der flachen Zone, die Berührstelle liegt jetzt in allen Maßstäben genau. Das Einrasten bleibt als zweite Sicherung, nur noch an geknickten Kurvenanfängen; dazu klemmt `nurbs_param` Rundungsüberhänge von wenigen ulp am Kurvenende. Test `scaled_figure_eight_is_like_fusion` (×1, ×10, ×100, 8 Nahtlagen). Tests: `cross_hole_sketch.rs` (Feature-Weg wie die App, Gegenprobe y = 6 ± 1e-7 und ± 1e-4, Querbohrung, T-Stück und Kreuz über Skizzen) und `cases_do_not_depend_on_the_seams` (Fälle 1 bis 6 mit 8 Lagen der Werkzeugnaht und 2 Lagen der Wellennaht). Bericht: `.superpowers/sdd/2026-12-17-tp6-raumkurven-etappe1/befund-4a-report.md`. **Nachtest in der App (2026-12-19, Go von Dennis): bestanden.** Welle Zylinder r = 10, Höhe 40, auf z = −20 geschoben; Bohrung als Skizze auf der YZ-Ebene (Kreis im Ursprung fest, Ø 8 bemaßt), symmetrisch extrudiert (halbe Länge 15) als neuer Körper und über das Positionsfeld auf y = 6 geschoben; Abziehen gibt einen Körper mit 11 809,320 mm³ und 4 Flächen / 4 Kanten wie Fusion. Nebenbefund: Unten erscheint der Hinweis „Das Netz dieses Körpers ist an einzelnen Stellen ungenau; die Anzeige kann kleine Lücken haben“ (`Mesh::inexact_faces`: die Verfeinerung erreicht an einer Fläche nahe der Berührecke die Sehnentoleranz nicht). Sichtbar war keine Lücke. **Behoben (2026-12-19):** Ursache waren keine ungenauen Flächen, sondern zwei doppelte Dreiecke: In der Spitze an der Berührecke legten Welle und Bohrung dasselbe Dreieck aus drei Randpunkten ab, und `is_watertight` verwirft doppelte Dreiecke absichtlich. Die Flossen-Regel (Schwerpunkt in Dreiecken nur aus Randpunkten) galt nur für NURBS-Flächen; sie gilt jetzt auch für analytische gekrümmte Flächen (`insert_fin_centroids` in `planora-mesh/src/trimmed.rs`), begrenzt auf Schwerpunkte, die das Dreieck höchstens um die Sehnentoleranz verschieben (sonst lägen bei schrägen Kugelkappen nahe am Pol Punkte außerhalb der Fläche). Tests `figure_eight_mesh_is_watertight_at_the_touch` (Bohrungsradius 4, 2, 9; Sehnentoleranz 0,01 bis 0,5) und `figure_eight_mesh_is_watertight` (Weg der App). **Nachtest 4 (a) am 2026-12-19 bestanden.**
 - [x] 5. Meldung, wenn ein Boolean wegen einer Lücke abgelehnt wird („Der Schnitt von … mit … ist unvollständig; das Ergebnis wäre falsch“ bzw. „Der Schnitt ist unvollständig: …“). **In der App nicht gezielt auslösbar:** Die Prüfungen sind Sicherheitsnetze; in über 1300 Zufallsfällen der Lückenmessung trat keine Lücke auf, mit beiden Prüfungen in 260 + 200 Zufallsfällen keine Meldung, und es gibt keinen bekannten Körper, der sie auslöst. Geprüft ist die Meldung nur in Tests mit absichtlich beschädigten Daten (`imprint.rs`, `kernel_speaks_english.rs`, de und en). Im Handtest nur darauf achten, ob sie irgendwo auftaucht, und den Fall dann notieren. **Handtest 1:** Die Meldung „Der Schnitt … ist unvollständig“ tauchte nirgends auf (erwartungsgemäß).
 
-Handtest 1 (2026-12-18, ec99b64f, 1920×1080): Punkte 1, 2, 3 und 5 bestanden, Punkt 4 teilweise (b bestanden). Befund (behoben, Nachtest offen; siehe Punkt 4): **Berührende Bohrung (Fall 3, Ø 8, Achse y = 6) wird in der App abgelehnt** („So lässt sich die Form nicht bilden: Das Ergebnis ist nicht geschlossen“), obwohl der Kerneltest dafür grün ist; vermutlich greift der Pfad mit Skizzenextrusion anders als der Test mit `make_cylinder`. Hinweis: Die App zeigt „Flächen / Kanten“ roh (mit Nahtkanten): 4/6, 5/7 und 6/11, das passt zur Fusion-Zählung 4/4 und 5/5 plus je zwei Nähte. Rundung r = 1 an der Schnittkante wird mit Meldung abgelehnt (Fusion gelingt sie).
+Handtest 1 (2026-12-18, ec99b64f, 1920×1080): Punkte 1, 2, 3 und 5 bestanden, Punkt 4 teilweise (b bestanden). Befund (behoben, Nachtest am 2026-12-19 bestanden; siehe Punkt 4): **Berührende Bohrung (Fall 3, Ø 8, Achse y = 6) wird in der App abgelehnt** („So lässt sich die Form nicht bilden: Das Ergebnis ist nicht geschlossen“), obwohl der Kerneltest dafür grün ist; vermutlich greift der Pfad mit Skizzenextrusion anders als der Test mit `make_cylinder`. Hinweis: Die App zeigt „Flächen / Kanten“ roh (mit Nahtkanten): 4/6, 5/7 und 6/11, das passt zur Fusion-Zählung 4/4 und 5/5 plus je zwei Nähte. Rundung r = 1 an der Schnittkante wird mit Meldung abgelehnt (Fusion gelingt sie).
 
 ### Etappe 2: Kegel und Kugel (Stand 2026-12-19, Zweig `feature/tp6-etappe2`)
 
@@ -4685,12 +4704,12 @@ Gemessen am 2026-12-19 mit einem Wegwerf-Test (nicht eingecheckt): alle Schnittk
 
 **Für das spätere Teilprojekt „Abrundung an Schnittkanten“** (je Fall, in dem Fusion rundet und wir nicht):
 
-- [ ] Fall 8 (Senkung schräg zur Welle): r = 1 an der geschlossenen Kegel–Zylinder-Kante. Ziel wie Fusion: 5 Flächen, 6 Kanten, etwa 12092,94 mm³.
-- [ ] Fall 9 (Kugel auf der Welle, Vereinigung): r = 1 an der Kugel–Zylinder-Kante. Ziel: 5 Flächen, 5 Kanten, etwa 12910,90 mm³.
-- [ ] Fall 10 (Kegel durch Kegel): r = 1 an beiden geschlossenen Kegel–Kegel-Kanten. Ziel: 6 Flächen, 8 Kanten, etwa 6570,47 mm³.
-- [ ] Fall 11 (Kugel im Kegel, Differenz): r = 1 an der Kugel–Kegel-Kante. Ziel: 5 Flächen, 5 Kanten, etwa 7130,89 mm³.
-- [ ] Fall 13 (Kegelspitze auf dem Mantel): r = 1 an den zwei Kanten, die in der Spitze enden. Ziel: 6 Flächen, 8 Kanten, etwa 11972,17 mm³.
-- Gemeinsame Voraussetzungen: Ecken mit nur zwei Flächen an Nahtteilungen einer glatten Kante (Rundung läuft über die Teilung hinweg), Ecken an einer Kegelspitze, und ein Schnittweg der Rundung, der Quadrikpaare wie `imprint::meeting` exakt rechnet (heute schneidet die Rundung über `intersect_surfaces`).
+- [x] Fall 8 (Senkung schräg zur Welle): r = 1 an der geschlossenen Kegel–Zylinder-Kante. Ziel wie Fusion: 5 Flächen, 6 Kanten, etwa 12092,94 mm³. **Erledigt am 28.12.2026 (Restpunkte 4.2):** 12092,949 mm³, 5 F (Fusion genau gemessen 12092,954).
+- [x] Fall 9 (Kugel auf der Welle, Vereinigung): r = 1 an der Kugel–Zylinder-Kante. Ziel: 5 Flächen, 5 Kanten, etwa 12910,90 mm³. **Erledigt am 28.12.2026 (Restpunkte 4.2):** 12910,982 mm³, 5 F (Fusion 12910,981).
+- [x] Fall 10 (Kegel durch Kegel): r = 1 an beiden geschlossenen Kegel–Kegel-Kanten. Ziel: 6 Flächen, 8 Kanten, etwa 6570,47 mm³. **Erledigt am 28.12.2026 (Restpunkte 4.2):** 6570,458 mm³, 6 F (Fusion 6570,458).
+- [x] Fall 11 (Kugel im Kegel, Differenz): r = 1 an der Kugel–Kegel-Kante. Ziel: 5 Flächen, 5 Kanten, etwa 7130,89 mm³. **Erledigt am 28.12.2026 (Restpunkte 4.2):** 7130,892 mm³, 5 F (Fusion 7130,890).
+- [x] Fall 13 (Kegelspitze auf dem Mantel): r = 1 an den zwei Kanten, die in der Spitze enden. Ziel nach der neuen Messung: 6 Flächen, 11970,952 mm³. **Erledigt am 28.12.2026 (Restpunkte 4.6):** 11970,953 mm³, 6 F, in sechs Nahtlagen gleich; mit r = 0,5 11979,317 mm³ (Fusion 11979,337; ein unabhängiges Integral ergibt unseren Wert). Fasen an der Spitze und eine der beiden Kanten allein bleiben eine Meldung (in Fusion nicht gemessen).
+- Gemeinsame Voraussetzungen: Ecken mit nur zwei Flächen an Nahtteilungen einer glatten Kante (erledigt, `blend/chain.rs` `Rail` und `blend/seam.rs`; Tests in `tests/blend_seams.rs`, auch für das Querloch und die gekippte Bohrung), Ecken an einer Kegelspitze (erledigt, `blend/spine.rs`), und ein Schnittweg der Rundung, der Quadrikpaare wie `imprint::meeting` exakt rechnet (heute schneidet die Rundung über `intersect_surfaces`).
 
 ## TP 7 E1: Fusion-Abgleich unvollständig (2026-12-19)
 
@@ -4717,11 +4736,11 @@ Die Fusion-Verbindung brach während der Messung ab. Gemessen sind nur Dialogauf
 - Achsen ohne Anzeigegröße Standard/Erweitert: Fusion hat `isExtended` auch bei Achsen, aber `AxisFeature` hat dafür keinen Platz; Modell und Dateiformat bleiben in E1 unverändert (Task 6).
 - Lotrechte Ebene auf einem Torus: Das Feld „Fläche“ nimmt nur Ebenen, ebene Flächen, Zylinder und Kegel an, weil die Rechnung (`perp_curved_frame`) den Torus nicht kann; die Spec nennt ihn.
 - Ungemessene Namen im Fenster: „Anzeigegröße“ für Standard/Erweitert (Fusion nennt schon die Ausdehnung „Größe“), „Proportional“/„Absolut“ (Fusion-EN vermutlich „Physical“), „Erste/Zweite Kante“, „Objekt“, „Tangentenkette“; die englischen Namen siehe oben.
-- Entlang Pfad: Ein Wechsel Proportional ↔ Absolut setzt die Zahl auf 0, statt sie umzurechnen; wie Fusion sich hier verhält, ist nicht gemessen.
+- ~~Entlang Pfad: Ein Wechsel Proportional ↔ Absolut setzt die Zahl auf 0, statt sie umzurechnen; wie Fusion sich hier verhält, ist nicht gemessen.~~ Erledigt (2026-12-28): Der Wechsel rechnet um (Anteil mal Pfadlänge und zurück; bei Formel oder Achse beginnt das Feld wie bisher bei 0). Wie Fusion rechnet, ist weiter nicht gemessen (`plane_methods::switching_proportional_and_absolute_converts_the_number`).
 - „Erweitert“ füllt die Ansicht, ist aber um den Mittelpunkt der Ebene (Anker wie bei „Standard“) gelegt, nicht um das Ziel der Kamera; liegt die Ebene weit neben dem Bildausschnitt, füllt sie ihn nicht ganz.
 - **Dateiformat nach dem Merge von TP 8:** erledigt (2026-12-20). Ordnung 38 (Ebenen, TP 7) > 37 (Auswahlsätze, TP 8) > 36; „zu neu“ ist Format 39.
 - **Festlegungen E1:** Der Typ ist beim Bearbeiten nicht änderbar (Spec 5.1). „Erweitert“ gilt nur für die Anzeige; „Geometrie einbeziehen“ nimmt das Rechteck der Größe „Standard“. Die Standardgröße behält PlanoraCADs Regel. Die alten Dockplätze der Fenster `plane_*`/`axis_*` gehen einmalig verloren (neuer Schlüssel des gemeinsamen Dialogs).
-- **Esc bei offener Typ-/Methodenliste:** Esc schließt den ganzen Dialog; in Fusion schließt es nur die Liste. Abweichung, noch nicht angeglichen.
+- ~~**Esc bei offener Typ-/Methodenliste:** Esc schließt den ganzen Dialog; in Fusion schließt es nur die Liste. Abweichung, noch nicht angeglichen.~~ Erledigt (CHANGELOG dev.10): Esc schließt nur die Liste.
 
 ## TP 7 E2: Konstruktionspunkte (2026-12-20)
 
@@ -4741,7 +4760,7 @@ Beim Task 1 war die Fusion-Anbindung nicht erreichbar („unavailable“); **fü
 - **Reihenfolge und deutsche Namen** der Punktbefehle nach der in E1 gemessenen Fusion-Liste (Abgleich, Abschnitt 4): Scheitelpunkt, drei Ebenen, Kante und Ebene, zwei Kanten, entlang Pfad, Mitte. `konstruieren-design.md` nannte vorher eine andere Reihenfolge (ungemessen).
 
 ### Lücken gegenüber Fusion
-- **„Projizieren“ (P) nimmt keine Konstruktionspunkte und keine Körperecken.** Nur „Auf Fläche projizieren“ und „3D-Geometrie einbeziehen“ tun das. Für das einfache P wäre eine neue `CopySource` und ein neues Dateiformat (40) nötig.
+- ~~**„Projizieren“ (P) nimmt keine Konstruktionspunkte und keine Körperecken.**~~ Erledigt (O-A7, 2026-12-29): Ein Klick auf eine Körperecke oder einen Konstruktionspunkt legt einen verknüpften, festen Punkt in die Skizzenebene (`CopySource::Projected`, Dateiformat 54 nur, wenn einer vorkommt). Dass Fusion Ecken und Punkte projiziert, sagt die Autodesk-Hilfe; Lage senkrecht zur Ebene ist die Definition der Projektion.
 - ~~**Fangpunkte** (Kanten-/Flächenmitten) bei „An Scheitelpunkt“: kommen mit dem UCS in E3.~~ Geschlossen in E3: Fusions API nimmt sie dort nicht. „Punkt an Scheitelpunkt“ bleibt bei Körperecke, Skizzenpunkt und Konstruktionspunkt; die Fangpunkte gehören nur zum BKS.
 - **Kein Ziehgriff** bei „Punkt entlang Pfad“ (Absolut).
 - **Auswahlsätze ohne Punkte;** der Auswahlfilter heißt „Konstruktion“, es gibt keinen eigenen Schalter „Punkte“.
@@ -4749,7 +4768,7 @@ Beim Task 1 war die Fusion-Anbindung nicht erreichbar („unavailable“); **fü
 - **Punkt hinter der Skizze:** Liegt der Konstruktionspunkt zeitlich nach der Skizze, die ihn einbezieht, kommt nur die allgemeine Meldung „Einbeziehen fehlgeschlagen“ (`sketch-include-failed`).
 
 ### Bekannter Fehler (noch offen)
-- **Höhe von 3D-Skizzenkurven geht verloren:** Der Skizzenpunkt selbst rechnet seit der Gesamtprüfung mit Höhe (`resolve_point` mit `point_xyz`). Diese Stellen lesen aber noch `point_xy` mit z = 0: Mitte eines Skizzenkreises bei „Punkt in der Mitte …“ (`points.rs`, `CenterRef::SketchCurve`), Ebene/Achse an einer Skizzenlinie (`planes.rs` ~590, `axes.rs` ~338) und Bögen im Pfad (`planes.rs` ~1434). Eine Kurve einer 3D-Skizze außerhalb der Skizzenebene landet dort auf z = 0. Fix: wie bei `resolve_point` `point_xyz` lesen, je ein Test mit z ≠ 0.
+- ~~**Höhe von 3D-Skizzenkurven geht verloren:** Der Skizzenpunkt selbst rechnet seit der Gesamtprüfung mit Höhe (`resolve_point` mit `point_xyz`). Diese Stellen lesen aber noch `point_xy` mit z = 0: Mitte eines Skizzenkreises bei „Punkt in der Mitte …“ (`points.rs`, `CenterRef::SketchCurve`), Ebene/Achse an einer Skizzenlinie (`planes.rs` ~590, `axes.rs` ~338) und Bögen im Pfad (`planes.rs` ~1434). Eine Kurve einer 3D-Skizze außerhalb der Skizzenebene landet dort auf z = 0. Fix: wie bei `resolve_point` `point_xyz` lesen, je ein Test mit z ≠ 0.~~ Erledigt (2026-12-28). Dazu dasselbe beim BKS am Skizzenkreis und bei der Längenprüfung der Drehachse. Alte Dateien bleiben bytegleich, rechnen beim Laden aber mit der richtigen Höhe; Schritte, die an der falschen Lage hingen, wandern mit. Offen: Eine eigene Skizzenlinie mit Höhe als Drehachse legt „Drehen“ weiter in die Profilebene.
 
 ### Dateiformat
 - **Platzhalter-Id aus Format 20:** Eine Platzhalter-Id könnte später von einem neuen Punkt belegt werden. Abgemildert, weil `construction_point_before` nur frühere Punkte auflöst.
@@ -4776,7 +4795,7 @@ Dateiformat 41 (nur mit BKS im Dokument; „zu neu“ ist 42). Die Punkte stehen
 ### Nicht gemessen, eigene Wahl (E3.6)
 - **Dreibein:** Pfeillänge 60 Punkte (`UCS_ARROW_PX`), gezeichnet wie das Symbol eines Konstruktionspunkts mit 10 % Tiefenversatz und nur bei freiem Ursprung.
 - **Griffe:** drei Pfeile und drei Bögen in der Größe der Skizzentriade (90 Punkte); stehen die Achsen durch Winkel anders als die Pfeile, zeigen dünne Linien das gedrehte System. Die Griffe sind zugleich die Vorschau. Unter 5° zwischen Blick und Drehebene entfällt der Bogen (Sperre der Skizzentriade).
-- **Fang beim Ziehen:** Winkel in 15°-Stufen auf 3°, sonst ganze Grad (Strg frei), bezogen auf die Drehung seit dem Greifen, nicht auf den Feldwert (44° bleibt 44° plus Schritt, kein Sprung beim ersten Ziehen); Versatz auf 0,01 mm. Wartet ein leeres Achsfeld auf eine Auswahl, sind die Griffe nur zu sehen.
+- **Fang beim Ziehen:** Winkel in 15°-Stufen auf 3°, sonst ganze Grad (Strg frei), bezogen auf die Drehung seit dem Greifen, nicht auf den Feldwert (44° bleibt 44° plus Schritt, kein Sprung beim ersten Ziehen); Versatz auf den Schritt des Zooms (E2-066, vorher 0,01 mm). Wartet ein leeres Achsfeld auf eine Auswahl, sind die Griffe nur zu sehen.
 - **Feldreihenfolge** im Fenster; nach dem Klick bleibt „Fangpunkt“ aktiv, die Achsfelder sind freiwillig und werden erst durch Anklicken aktiv. Die Richtungszeilen heißen „Richtung X/Y/Z“ (eigene Wortwahl).
 - **Strg:** Gehalten wird die Fläche, die beim Drücken unter dem Zeiger liegt, bis zum Loslassen, auch wenn der Zeiger den Körper verlässt (nur die Hilfe nennt die Taste).
 - **Ecke einer Fläche:** Treffen sich zwei Kanten, setzt die im Umlauf erste die X-Achse; die andere Richtung gibt die X-Achse der Achsausrichtung.
@@ -4809,7 +4828,7 @@ Dateiformat 41 (nur mit BKS im Dokument; „zu neu“ ist 42). Die Punkte stehen
 - ~~**Ladetests** für ein BKS, das sich selbst oder ein späteres BKS als Bezug hat, fehlen.~~ Erledigt: `format_41_ucs` lädt beides als `ForwardReference`, einen harten Bezug auf ein fehlendes Feature als `UnknownFeature`.
 - **Parallelprojektion:** Die meisten BKS-Tests laufen perspektivisch, die Vorgabe ist aber die Parallelprojektion. Dort richten sich die Pfeilspitzen nach der Blickrichtung (`cam.back()`), und die Pfeilwahl hebt um denselben Versatz wie die Zeichnung (`ortho_stroke_bias(cam, UCS_DEPTH_BIAS)`). Tests mit Parallelprojektion, auch mit dem Ursprung fern der Zieltiefe: Dreibein (`ucs_state::in_parallel_projection_*`), Pfeil gegen Kante, Griff (`ucs_grip::in_parallel_projection_an_arrow_grip_takes_and_drags`) und Fangmarken (`ucs_grip::in_parallel_projection_snap_markers_lie_in_front_of_the_bodies`). Ein Handtest in beiden Projektionen steht aus.
 - **Symbole** des BKS und seiner Kinder sind eigene Entwürfe und nicht mit Fusion verglichen; sie brauchen eine Sichtprüfung.
-- **Griff der Ebenen aus E1:** `plane_grip.rs` (`on_disc`) hat keine 5°-Sperre und nimmt Treffer hinter der Kamera an; der Winkelgriff einer Ebene kann bei flachem Blick springen. Nicht aus dieser Etappe.
+- ~~**Griff der Ebenen aus E1:** `plane_grip.rs` (`on_disc`) hat keine 5°-Sperre und nimmt Treffer hinter der Kamera an; der Winkelgriff einer Ebene kann bei flachem Blick springen. Nicht aus dieser Etappe.~~ Erledigt (2026-12-28). Auch für den Winkelgriff der Anordnung.
 - **Handtest 2026-12-22** (Release, 1920×1080, orthogonal und perspektivisch) ohne Fehler. Zwei Beobachtungen sind behoben:
   - Die Einträge der Objektsichtbarkeit sind jetzt Kästchen mit Haken wie in Fusion (`object_visibility::object_visibility_entries_are_check_boxes`).
   - Die Fenster „BKS“ und „Konstruktionsgeometrie“ haben beim Anlegen und Bearbeiten dieselbe Fensterkennung und öffnen daher dort, wo sie zuletzt standen.
@@ -4828,13 +4847,13 @@ Dateiformat 41 (nur mit BKS im Dokument; „zu neu“ ist 42). Die Punkte stehen
 ### Offen für später (Etappe 1 Abschluss, Task 9)
 - **Fehlende Auswahlfilter:** Komponenten, Gelenke und Gelenkursprünge (kommen mit TP 17/18), Abziehbilder, T-Spline-Körper, Netzflächen und -gruppen, Bemaßungen, Features, Skizzenprofile, Skizzenabhängigkeiten, Textauswahl und eigene Grafik: Es gibt sie in PlanoraCAD (noch) nicht oder sie sind keine 3D-Auswahlziele. Konstruktionspunkte gibt es in PlanoraCAD nicht; Konstruktionsebenen und -achsen laufen unter „Konstruktionsgeometrie“.
 - **Befehle „Nach Name“, „Nach Begrenzung“, „Nach Größe“, „Umkehren“** (Auswählen-Menü in Fusion): in Etappe 1 nicht gebaut. **Berichtigt (TP 8 Etappe 3, Task 10):** „Auswahl nach Größe“ und „Auswahl invertieren“ sind gebaut (Untermenü „Auswahlwerkzeuge“); „Nach Name wählen“ und „Nach Begrenzung auswählen“ folgen in Tasks 11 und 12 (beide gebaut), siehe Abschnitt „TP 8 Etappe 3“.
-- **Klicken und Halten (Überlappungsmenü):** nicht gebaut; die Auswahl hinter dem Vordersten läuft über „Durch alles wählen“ und die Prioritäten.
-- **Mehrfachlöschen einer gemischten Auswahl** (Körper, Skizzen, Ebenen zugleich per Entf): nicht gebaut; Löschen wirkt wie bisher je Art.
+- **Klicken und Halten (Überlappungsmenü):** nicht gebaut; die Auswahl hinter dem Vordersten läuft über „Durch alles wählen“ und die Prioritäten. Autodesk beschreibt das Menü („Select Other“, linke Taste halten, dahinter liegende Teile und übergeordnete Elemente), aber nicht Reihenfolge, Hervorhebung und Verhalten im laufenden Befehl. Frage 37 in `plans/2026-12-29-fusion-fensterfragen.md`. *Erledigt 2026-12-29 (in Fusion gemessen):* gebaut mit den Reitern „Tiefe“ und „Übergeordnete Objekte“ (`hold_menu.rs`). Nicht gemessen: was der zweite Reiter genau nennt; bei uns den Körper der vorderen Fläche. Kanten und Skizzen stehen nicht in der Liste.
+- **Mehrfachlöschen einer gemischten Auswahl** (Körper, Skizzen, Ebenen zugleich per Entf): nicht gebaut; Löschen wirkt wie bisher je Art. Nicht belegt; Frage 38 in `plans/2026-12-29-fusion-fensterfragen.md`. *Erledigt 2026-12-29 (in Fusion gemessen):* gebaut, ein Schritt im Rückgängig, ohne Rückfrage. Gefragt wird nur, wenn nicht gewählte, abhängige Schritte mitgingen (nicht gemessen).
 - **Fenster in der Skizze:** unverändert (Rahmen mit Umschalt und linker Taste); die neuen Fensterwerkzeuge gelten nur in der 3D-Ansicht.
 - **Fenster ohne Nahebene:** Fenster und Freihand schneiden nichts an der Nahebene der Kamera ab. Ein Punkt hinter der Kamera ist nie im Bereich, deshalb nimmt die Fensterauswahl (links nach rechts) kein Element mit einem solchen Punkt. Bei der Kreuzung fällt jeder Strich und jedes Dreieck mit einem Punkt hinter der Kamera aus der Prüfung; ein Element, das die Nahebene kreuzt, zählt dann nur über seine Punkte vor der Kamera im Bereich und über seine übrigen Striche und Dreiecke. Ein solches Element kann also fehlen, obwohl sein sichtbarer Teil den Bereich berührt. Gegen Fusion prüfen.
 - **Ordner „Auswahlsätze“ im Baum:** steht derzeit nach „Ursprung“; Fusions Lage im Handtest prüfen.
-- **Ecken über Kante + Ende:** Ein Satz speichert eine Körperecke als Kante plus Ende. Nach einer Neuberechnung kann das Ende kippen und eine andere Ecke treffen.
-- **Ursprungsachsen:** Sie sind nicht anwählbar, deshalb löst `SetItem::OriginAxis` zu nichts auf (still übersprungen); Ursprungsachsen haben kein Menü „Auswahlsatz erstellen“.
+- ~~**Ecken über Kante + Ende:** Ein Satz speichert eine Körperecke als Kante plus Ende. Nach einer Neuberechnung kann das Ende kippen und eine andere Ecke treffen.~~ Nicht nachstellbar (2026-12-28): Alle 24 Ecken eines Quaders bleiben nach einer Neuberechnung auf ihrer Ecke (`selection_sets_ui::a_set_vertex_keeps_its_corner_after_a_recompute`); abgesichert, nichts geändert.
+- ~~**Ursprungsachsen:** Sie sind nicht anwählbar, deshalb löst `SetItem::OriginAxis` zu nichts auf (still übersprungen); Ursprungsachsen haben kein Menü „Auswahlsatz erstellen“.~~ Erledigt (2026-12-28): Das stille Überspringen ist gewollt und jetzt abgesichert; die Ursprungsachse zählt weder als gewählt noch als verloren (`selection_sets_ui::an_origin_axis_in_a_set_is_skipped_without_a_warning`). Ein Menü „Auswahlsatz erstellen“ für Ursprungsachsen gibt es weiter nicht, weil sie in der Ansicht nicht wählbar sind.
 - **Vorgabename eines Auswahlsatzes:** nimmt die kleinste freie Zahl („Auswahlsatz1“, nach Löschen wieder 1); Fusions Zählweise im Handtest prüfen. Englisch ergibt sich daraus „Selection Set1“ ohne Leerzeichen; Fusions Schreibweise prüfen.
 - **Namen im Englischen:** „Select Body/Face/Edge Priority“ und die Filternamen (Bodies, Body Edges, Body Faces, Body Vertices, Work Geometry) an der englischen Fusion-Oberfläche prüfen.
 
@@ -4914,7 +4933,7 @@ Weiter ungeklärt (in Fusion noch nicht gesehen): ziehbare Trenner, ob Umschalt+
 - **Benannte Ansichten (§5.7):** Eine Ansicht speichert Ziel, Abstand, Ausrichtung und Kameraart und stellt die Kameraart im aktiven Fenster wieder her. Oben, Vorne, Rechts und Start sind fest und nicht löschbar. Namenszählung „kleinste freie Zahl“ wie bei Auswahlsätzen. Fusion prüfen.
 - **Schreibschutz (§5.7, Task 17):** Bei schreibgeschützter Version sind die ändernden Einträge im Würfelmenü und im Ordner gesperrt, „Anwenden“ bleibt möglich. Beim Bearbeitungs-Sperrzustand (`edit_lock`) bleiben die Einträge aktiv und melden den Fehler beim Ausführen. Grund: Die Sperre soll das Dokument schützen, nicht die Ansicht.
 - **Dateiformat 40 (§5.7):** Es wird nur geschrieben, wenn es benannte Ansichten, einen Start oder einen Rahmen „Vorne“ gibt (`needs_format_40`); sonst bleiben Dateien im alten Format bytegleich. Grund: Projektregel für Dateiformate. Die Projektvorschau nutzt die Startansicht, wenn eine gesetzt ist.
-- **Skizze und Fenster (§5.8, Plan P14, P15):** Beim Öffnen einer Skizze passt die Ansicht im aktiven Fenster ein und merkt sich das Fenster; nach dem Skizzenende kehrt die Kamera in dasselbe Fenster zurück. Die offene Skizze erscheint in allen Fenstern (je Fenster projiziert), „Slice“ gilt je Fenster. Fusion prüfen.
+- **Skizze und Fenster (§5.8, Plan P14, P15):** Beim Öffnen einer Skizze passt die Ansicht im aktiven Fenster ein und merkt sich das Fenster; nach dem Skizzenende kehrt die Kamera in dasselbe Fenster zurück. Die offene Skizze erscheint in allen Fenstern (je Fenster projiziert), „Slice“ schneidet in allen Fenstern dieselbe Seite (gemessen 2026-12-30).
 - **Material und Erscheinungsbild ziehen (Task 20, 21):** Ein Ablegen gilt für das Fenster unter dem Zeiger. Grund: Treffer werden je Fenster berechnet.
 - **Messbudget (§5.8):** Vier Fenster brauchen höchstens das 4,5-fache der Zeit eines Fensters; gemessen etwa das 1,17-fache (Task 22). Kein Fusion-Punkt, nur Merkpunkt.
 
@@ -4935,7 +4954,14 @@ Weiter ungeklärt (in Fusion noch nicht gesehen): ziehbare Trenner, ob Umschalt+
 - **„Netz einfügen“ (und STEP-Import) sind kein laufender Befehl (Task 7):** Die Fenster `mesh_import` und `step_import` stehen in `NOT_COMMANDS`. Grund: Bei uns sind sie Dateiwahl-Fenster wie „Öffnen“, Enter gehört dort der Dateiliste. In Fusion ist „Netz einfügen“ nach der Dateiwahl ein Befehl mit OK; prüfen, ob das Rad dort OK/Abbrechen zeigen soll.
 - **Befehlsbox bei laufendem Navigationswerkzeug (Task 5):** S öffnet die Box nicht, solange Orbit, Schwenken oder Zoom als Werkzeug laufen (es sind laufende Befehle, Spec §6), und beendet das Werkzeug auch nicht. Ein Zeichenwerkzeug ohne begonnene Form lässt die Box zu. Fusion prüfen.
 - **Plug-in-Befehle in der Befehlsbox nur im Modell (Task 5):** Die Suche zeigt die Befehle aus dem Menü der Plug-ins (ohne eigenen Arbeitsbereich, nicht verborgen) nur in „Konstruktion-Verknüpfungen“, mit dem allgemeinen Plug-in-Symbol. Grund: Die Befehle der Plug-in-Flächen gelten nur in ihrem Arbeitsbereich, dort gibt es keine Box. Anheften geht ebenso nur im Modell.
-- **Liste des Markierungsmenüs, fehlende Aktionen (Task 8):** In `marking_menu/list.rs` stehen nicht: „Drehpunkt festlegen“ und „Drehpunkt zurücksetzen“ (nichts gewählt), „Umbenennen“ (Körper), „Profilskizze bearbeiten“ (Fläche) sowie „Element bearbeiten“ bei Konstruktionsobjekten. („Element bearbeiten“ der Fläche gibt es seit dem Handtest, Aktion `EditFeature`.) Es gibt dafür noch keine Aktion; sie kommen in die Liste, sobald es sie gibt. In der offenen Skizze gibt es zudem keinen „Auswahlsatz“ (er arbeitet auf der 3D-Auswahl).
+- **Liste des Markierungsmenüs, fehlende Aktionen (Task 8):** In `marking_menu/list.rs` stehen nicht: „Drehpunkt festlegen“ und „Drehpunkt zurücksetzen“ (nichts gewählt), „Umbenennen“ (Körper), „Profilskizze bearbeiten“ (Fläche) sowie „Element bearbeiten“ bei Konstruktionsobjekten. („Element bearbeiten“ der Fläche gibt es seit dem Handtest, Aktion `EditFeature`.) Es gibt dafür noch keine Aktion; sie kommen in die Liste, sobald es sie gibt. In der offenen Skizze gibt es zudem keinen „Auswahlsatz“ (er arbeitet auf der 3D-Auswahl). Frage 36 in `plans/2026-12-29-fusion-fensterfragen.md`. *Erledigt 2026-12-29 (in Fusion gemessen):* Reihenfolge und Texte folgen Fusion. „Orbitmittelpunkt festlegen“ und „Orbitmittelpunkt zurücksetzen“ (so heißen sie in Fusion) sind seit 2026-12-29 da (nächster Punkt).
+- **Orbitmittelpunkt festlegen/zurücksetzen (O-A8, 2026-12-29):** Gemessen sind nur die Namen und die Stelle in der Liste „nichts gewählt“ (nach „Abhängiger Orbit“). Die Befehle benutzen den Drehpunkt des Orbit-Werkzeugs (`ViewPane::pivot`, `pivot_point_in`), also gilt er je Fenster, auch für Umschalt+Mitte, und eine Standardansicht setzt ihn zurück. Eigene Festlegungen, in Fusion nicht gemessen:
+  - „Festlegen“ nimmt genau einen Klick auf Körper, Skizze oder Ebene und endet dann. Lief vorher ein anderes Navigationswerkzeug, kommt es nicht wieder.
+  - Ein Klick ins Leere ändert nichts und wartet weiter (wie „Ausrichten nach“); im Orbit-Werkzeug setzt derselbe Klick den Punkt zurück. Esc, OK und Abbrechen beenden den Befehl und lassen den alten Punkt stehen. Linksziehen tut nichts.
+  - „Zurücksetzen“ ist grau („Es ist kein Orbitmittelpunkt gesetzt“), solange das aktive Fenster keinen hat. Es wirkt sofort und beendet kein laufendes Navigationswerkzeug.
+  - Beide Einträge stehen auch in der Liste der offenen Skizze, weil sie dieselbe ist. Die Markierung des Punkts ist dort nicht zu sehen (Bestand), und ein Klick auf die gerade offene Skizze selbst ist nicht geprüft.
+  - Der englische Name „Set/Reset Orbit Center“ ist unsere Übersetzung.
+  - Noch abweichend: Fusion zeigt nach „Zurücksetzen“ auch „Entfernen“; das fehlt bei uns in dieser Liste.
 - **Fusion-Messung nachziehen: Liste der Skizzenkurve (Task 8):** Spec §5.5 nennt für die Skizzenkurve in der offenen Skizze nur das vorhandene Menü (Kopieren, Ausschneiden, Einfügen, Krümmungsanzeige) plus OK, Abbrechen und „In Browser suchen“. Die Fusion-Messung (Vault, „TP8 Etappe 3 Fusion-Messung“) zeigt außerdem: Auswahlsatz, Extrusion | Skizzenbemaßung, Normal/Konstruktion, Text auf Pfad | Fixieren/Fixierung aufheben. Davon fehlen in `sketch_curve_list`: Extrusion, Skizzenbemaßung, Normal/Konstruktion (die Aktionen gibt es, sie sind nur nicht aufgenommen), Text auf Pfad und Fixieren (keine Aktion), Auswahlsatz. Nachziehen, wenn Rad und Liste stehen (Task 9) oder bei der Abnahme.
 - **Liste des Markierungsmenüs, Abweichung von Fusion (Task 8):** Körper, Fläche, Kante und Körperecke tragen alle „Physisches Material …“, „Erscheinungsbild …“, „Eigenschaften“ und, wo sie gelten, „Material entfernen“, „Erscheinungsbild entfernen“ und „Erscheinungsbild der Fläche entfernen“. Fusion zeigt sie nur beim Körper (Fläche: Darstellung, Eigenschaften; Kante: keine). Grund: Das heutige Körpermenü bot sie bei jedem Rechtsklick auf einen Körper, auch auf Fläche, Kante und Ecke; Spec §5.5 „kein Eintrag fällt weg“ geht vor. Folge: Die gemischte Auswahl aus Fläche und Kante zeigt auch diese Einträge als gemeinsame (der Brief erwartete sie nicht). Fusion prüfen, ob die Zeilen enger werden sollen.
 - **Markierungsmenü in der Ansicht (Task 9), Entscheidungen und Abweichungen:**
@@ -5056,18 +5082,18 @@ Stand: 2026-12-22. Spec: `specs/2026-12-22-tp7-achsstrecken-design.md`. Die Stre
 11. **D:** Mindestlänge bei zwei Körperflächen aus zwei Körpern: größte Hüllbox-Kante beider Körper.
 
 ### Offen
-- **„Projizieren“ (P) von Achsen** fehlt. Fusion kann es (gleiche Strecke, in die Skizzenebene geworfen).
-- **Anzeigelänge von Ursprungs- und BKS-Achsen** in Fusion nicht gemessen; „Bildschirmgröße“ ist eine Beobachtung (Festlegung A).
-- **Ebenengrößen wie Fusion:** Fusions Ursprungsebenen sind kleine Quadrate. Eigener Punkt.
-- **Rechteckregel für „zwei Ebenen“** nutzt `include_plane_half`; eine eigene „Größe“ der Konstruktionsebene fließt nicht ein.
-- **Drehprofil** („Achse projizieren“, `spun_axis_include`) zieht Konstruktionsachsen nicht ein.
-- **Browserbaum:** Konstruktionsachsen sind (wie Konstruktionspunkte) dort nicht als Quelle für Einbeziehen und „Auf Fläche projizieren“ wählbar.
-- **Auf eine Körperfläche projizierte Achse** wird eine angenäherte Kurve (Spline), keine exakte Linie.
-- **Schnittkurve** nimmt Achsen nicht als Quelle (Fusion-Verhalten ungeprüft).
-- **Tempo an Freiformkörpern (Handtest):** Die Länge der Achse wird ohne ganzes Netz gerechnet (`SolidExtents`; Freiformplatte mit 490 Flächen: 1,8 s → 0,06 s). Vernetzt wird nur noch eine gekrümmte Fläche, deren Hülle über den Körperrand ragt. Weiter so lange wie ein Netz dauert der Klick, wenn viele Hüllen hinausragen: Freiformflächen, deren Kontrollpunkte weit über den Körper reichen, oder viele Kugelmulden (256 Mulden: 0,2 s). Dann hülfe eine auf den Flächenrand begrenzte Hülle.
-- **Jede Modelländerung an der Freiformplatte hält das Fenster rund 1 s an (Nachtest):** OK bei „Achse lotrecht an Punkt“ 1,2 s, „Punkt an Scheitelpunkt“ 1,0 s, Rückgängig und Wiederholen je 1,0 s. Es hängt nicht an der Achse; Ursache nicht untersucht. Die Vorschau je Klick braucht noch 0,25 s, der Großteil davon ist vermutlich der Prüfpunkt des Flächenverweises (`FaceRef::from_face`).
-- **Klick auf den Lochrand (Handtest, schon vorher so):** „Achse lotrecht an Punkt“ meldet „Der Punkt liegt nicht auf der Fläche“, obwohl die Fläche markiert ist (vermutlich trifft der Klick das Sehnennetz knapp innerhalb des Lochs).
-- **Verdeckte Skizzenlinie (Handtest, schon vorher so):** Bei „Auf Fläche projizieren“ fängt eine Linie einer früheren Skizze hinter der Fläche den Klick auf die Fläche ab.
+- ~~**„Projizieren“ (P) von Achsen** fehlt. Fusion kann es (gleiche Strecke, in die Skizzenebene geworfen).~~ Erledigt (2026-12-28). `CopySource::ProjectedAxis`, Dateiformat 54 nur für Skizzen damit; Konstruktions-, BKS- und Ursprungsachsen, Bezug schwach. Eine Ursprungsachse trifft der Klick nur, wo kein Körper liegt (Festlegung, in Fusion nicht gemessen). Offen: Eine Achse senkrecht zur Skizze gibt nur eine Meldung und keinen Punkt.
+- **Anzeigelänge von Ursprungs- und BKS-Achsen** in Fusion nicht gemessen; „Bildschirmgröße“ ist eine Beobachtung (Festlegung A). *Dritter Durchgang (E31):* Ursprungsachsen X und Z waren rund 62 mm lang, nur in die positive Richtung, in einem Dokument mit Körpern bis rund 500 mm. Als Quelle (Einbeziehen) sind sie fest 1,75…22,5 mm lang (M-B2). Beides passt nicht zusammen, und aus einem Wert bei einem Zoom folgt keine Regel (wächst sie mit dem Zoom oder mit dem Modell?); die Anzeige bleibt darum, wie sie ist. Leeres Dokument, zweite Zoomstufe und BKS-Achsen sind nicht geprüft. Konstruktionsachsen passen zu unserer Regel: „durch zwei Punkte“ (60 mm) 12 mm Überstand = 20 %, Kante (100 mm) rund 11 mm gegen 10 % = 10 mm bei etwa 1 mm Messfehler; auch „fester Überstand von rund 11 mm“ passte auf beide, die früheren genauen Messungen über die Schnittstelle belegen aber den Anteil.
+- ~~**Ebenengrößen wie Fusion:** Fusions Ursprungsebenen sind kleine Quadrate.~~ Erledigt (2026-12-28, M-B3).
+- ~~**Rechteckregel für „zwei Ebenen“** nutzt `include_plane_half`.~~ Erledigt (2026-12-28, M-B4): Mittel der Anfänge und der Enden, ±20 %.
+- ~~**Drehprofil** („Achse projizieren“, `spun_axis_include`) zieht Konstruktionsachsen nicht ein.~~ Erledigt (2026-12-28, M-B5).
+- ~~**Browserbaum:** Konstruktionsachsen sind (wie Konstruktionspunkte) dort nicht als Quelle für Einbeziehen und „Auf Fläche projizieren“ wählbar.~~ Erledigt (2026-12-28). Der Baumklick gibt Achse und Punkt an „3D-Geometrie einbeziehen“ und „Auf Fläche projizieren“, Achsen auch an „Projizieren“.
+- ~~**Auf eine Körperfläche projizierte Achse** wird eine angenäherte Kurve (Spline), keine exakte Linie.~~ Erledigt (2026-12-28, M-B7): Linie, Kreis oder Ellipse auf Ebene, Zylinder und Kegel, bei „Entlang Vektor“ vorn und hinten (`surface_exact.rs`). „Nächster Punkt“ quer oder schräg bleibt wie in Fusion ein Spline. Skizzenlinien und Kanten als Quelle rechnen wie bisher, nicht nachgemessen.
+- **Schnittkurve** nimmt Achsen nicht als Quelle. Die Autodesk-Hilfe nennt Flächen, Flächenelemente, Arbeitsebenen und Kurven, keine Achsen (M-B8, 2026-12-29); wir bleiben dabei. Gegenprobe: Frage 29 in `plans/2026-12-29-fusion-fensterfragen.md`. *Gemessen 2026-12-29:* In Fusion ist eine Konstruktionsachse in keinem der Felder wählbar. Erledigt.
+- **Tempo an Freiformkörpern (Handtest):** Die Länge der Achse wird ohne ganzes Netz gerechnet (`SolidExtents`; Freiformplatte mit 490 Flächen: 1,8 s → 0,06 s). Vernetzt wird nur noch eine gekrümmte Fläche, deren Hülle über den Körperrand ragt. Weiter so lange wie ein Netz dauert der Klick, wenn viele Hüllen hinausragen: Freiformflächen, deren Kontrollpunkte weit über den Körper reichen, oder viele Kugelmulden (256 Mulden: 0,2 s). Dann hülfe eine auf den Flächenrand begrenzte Hülle. Entschieden am 2026-12-29 (M-B9): bleibt so. 0,2 s im ungünstigen Fall mit 256 Mulden stören beim Klicken nicht.
+- ~~**Jede Modelländerung an der Freiformplatte hält das Fenster rund 1 s an (Nachtest).**~~ Erledigt (2026-12-29, M-B10). Ursache: Jede Änderung baute die Netze aller Körper neu. Ein unveränderter Körper (Feld für Feld verglichen, `same_solid.rs`) behält jetzt Netz, Masse und Auswahlhilfen. Auf belastetem Rechner gemessen: OK bei „Achse lotrecht an Punkt“ 0,06 s, Rückgängig 0,15 s, das Netz allein brauchte dort 2,5 s. Es bleibt der Prüfpunkt des Flächenverweises (`FaceRef::from_face`, rund 0,25 s je Klick auf eine Fläche mit 484 Löchern). Der Prüfpunkt ist seit Paket 6c schneller: Fläche mit 484 Freiformlöchern 0,10 statt 0,52 s (Testprofil, bitgleich; `boolean/classify.rs`).
+- ~~**Klick auf den Lochrand (Handtest, schon vorher so):** „Achse lotrecht an Punkt“ meldet „Der Punkt liegt nicht auf der Fläche“, obwohl die Fläche markiert ist (vermutlich trifft der Klick das Sehnennetz knapp innerhalb des Lochs).~~ Erledigt (2026-12-28). Ein Klickpunkt bis zur Sehnentoleranz (0,05 mm) im Loch rückt auf den Rand; weiter innen bleibt es ein Fehler.
+- ~~**Verdeckte Skizzenlinie (Handtest, schon vorher so):** Bei „Auf Fläche projizieren“ fängt eine Linie einer früheren Skizze hinter der Fläche den Klick auf die Fläche ab.~~ Erledigt (2026-12-28). Gilt für alle Werkzeuge, die Kurven früherer Skizzen wählen (auch „Projizieren“, „Schneiden“, „Einbeziehen“); eine Linie genau auf der Fläche bleibt wählbar.
 
 ## TP 11 Bohrung (2026-12-23, Zweig `feature/tp11-bohrung`)
 
@@ -5078,7 +5104,8 @@ nicht genormt ist, fehlt oder ist hier vermerkt:
   es ISO 965-2), heißen in der Liste aber 6H und 6g.
 - **Metrisch, Steigung 0,2** (M1 bis M1,8) fehlt: Innen ist nur Grad 4 genormt, Td2(6) ist nicht
   belegt.
-- **Metrisch, 3. Wahl:** Nur M9 und M11 stehen in der Reihe (die mit Regelgewinde).
+- **Metrisch, 3. Wahl:** M9 und M11, seit dem 29.12.2026 auch M5.5, M15, M25, M28, M32, M35x1.5, M40, M50, M55, M58
+  und M62 (zwei öffentliche Tabellen, Adressen in `iso.rs`). M17, M26, M38 und M35x2 stehen nur in einer und fehlen.
 - **Unified, Abweichungen zur Tabelle:** #12-32 UNEF 2A (Tabelle rechnet mit LE = D statt 9 P,
   0,0001 bis 0,0002 Zoll) und 1 1/2-18 UNEF 2B Kern max (Tabelle 1,452, Formel 1,453 Zoll). Sonst
   höchstens 0,0001 Zoll Rundungsunterschied.
@@ -5103,18 +5130,22 @@ trotzdem das Durchgangsloch. Die Senkfelder sind dann nicht grau: Sie beginnen m
 - **Sechskantschrauben, metrisch** (ISO 4017): Die Durchmesser von M4 bis M42 stehen in einer öffentlichen
   Tabelle zu DIN 974-2 und stimmen mit Fusion überein. Die Tiefen und die ganzen Maße von M3, M48 und M56
   sind in Fusion abgelesen (24.12.2026, Entscheidung Dennis: „so wie Fusion“); die öffentliche Tabelle nennt
-  0,2 bis 1,3 mm kleinere Tiefen, die Norm legt keine fest. M14, M18, M22, M27, M33 und M64 haben in Fusion
-  auch Maße, sie sind noch nicht abgelesen: Die Senkfelder bleiben dort frei. Die übrigen metrischen Größen (etwa M2, M7,
+  0,2 bis 1,3 mm kleinere Tiefen, die Norm legt keine fest. M14, M18, M22, M27, M33 und M64 sind seit dem
+  29.12.2026 ebenfalls in Fusion abgelesen. Die übrigen metrischen Größen (etwa M2, M7,
   M39) führt Fusion bei ISO 4017 nicht, bei uns sind sie wählbar, ebenfalls mit freien Senkfeldern.
-- **Sechskantschrauben, Zoll:** keine Senkung, keine Quelle.
-- **ISO, zylindrische Senkung** fehlt für M1 bis M2,5, M3,5, M4,5, M7, M14, M18, M22 und ab M27.
-  Bei M2, M2,5 und M14 ist die Tiefe nicht belegt, bei M27, M30 und M36 widersprechen sich die
-  Tiefen, sonst gibt es nur eine oder keine Quelle.
+- **Sechskantschrauben, Zoll:** 1/4 bis 1-1/2 in Fusion abgelesen (29.12.2026). Fusions Löcher weichen dort von
+  unseren Durchgangslöchern der Passung „Mittel“ ab (1/4: 6,756 statt 7,137 mm); wir behalten die Normwerte.
+- **ISO, zylindrische Senkung** fehlt für M1 bis M2,5, M3,5, M4,5, M7 und die Größen über M24, die Fusion nicht
+  führt. M14, M18, M22 und M27 bis M64 sind in Fusion abgelesen (29.12.2026).
 - **ISO, konische Senkung** gibt es nur von M2 bis M10, dort nicht für M4,5 und M7 (ISO 15065
   endet bei M10; M1,6 hat keine zweite Quelle). Die Werte gelten für Köpfe nach ISO 7721; Köpfe nach ISO 10642 sind etwas größer.
 - **Zoll, zylindrische Senkung** fehlt für #1 und #3 (nur eine Quelle).
-- **Zoll, Größen über 1 Zoll** fehlen ganz: Die Durchgangslöcher haben nur eine Quelle.
-  Ebenso fehlen #12 und 9/16 (keine zwei übereinstimmenden Quellen).
+- **Zoll, #12, 9/16 und über 1 Zoll:** in Fusion abgelesen (29.12.2026), das Loch nur für die Passung „Mittel“;
+  #12 und 9/16 nur als Senkkopf, 1-1/8 bis 1-1/2 nur mit Zylinder- und Sechskantkopf.
+- **Noch einmal gesucht am 2026-12-29:** Für die fehlenden Größen gibt es weiter keine zwei übereinstimmenden,
+  frei nutzbaren Quellen. Freie Tabellen decken nur M3 bis M20 und #4 bis 3/4 ab, eine einzelne nennt 7/8 und 1 Zoll,
+  andere geben nur Faustregeln; DIN und ASME selbst sind kostenpflichtig. Was in Fusion abzulesen war, steht jetzt
+  drin (Fragen 10 bis 12 in `plans/2026-12-29-fusion-fensterfragen.md`); der Rest bleibt frei.
 
 ### Weggelassene Normen und spätere Etappen
 
@@ -5224,10 +5255,15 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
 ### Grenzen des Gewindes an Flächen
 
 - **Langloch, Linie am anderen Ende:** Das Gewinde an einem Ende bringt beide Enden auf das Maß, die Linie
-  liegt nur auf den gewählten. Ob Fusion sie auch am nicht gewählten Ende zeichnet, ist nicht gemessen.
+  liegt nur auf den gewählten. *Gemessen 2026-12-29 (T-B1):* Fusion zeichnet nur auf der gewählten Wand, die
+  andere bleibt glatt. Der frühere Widerspruch ist geklärt (dritter Durchgang): Auch wenn nur eine Wand gewählt
+  ist, gehen beide Rundungen auf das Kernmaß (r 4,263), wie es die Messung über das Volumen ergab. So ist es bei
+  uns (Test `slots_take_their_flats_along`). Fusion zeigt außerdem eine Riefen-Textur auf der Wand, wir eine
+  Schraubenlinie.
 - **Stufen, die erst ein späterer Schritt verschmilzt:** Bekommt erst ein weiterer Schritt den Nachbarn auf
-  dasselbe Maß, behält die gemeinsame Fläche nur eine Marke. Die Linie der anderen Stufe fehlt dann.
-  In einem gemeinsamen Schritt gewählt, tragen beide die Linie.
+  dasselbe Maß, behält die gemeinsame Fläche nur eine Marke. ~~Die Linie der anderen Stufe fehlt dann.~~ Erledigt
+  (2026-12-29, T-B2): Beide Linien bleiben. Ausnahme: Zwischen den beiden Gewinden wurde der Körper verschoben,
+  gedreht oder gestreckt. Wie Fusion das zeichnet, ist nicht gemessen.
 - **Teilen und Kombinieren (TP 13):** Jedes Stück zeigt die Linie, soweit seine Wand reicht; beim Kombinieren
   auch an der Wand, die vom Werkzeug kommt, mit und ohne „Werkzeuge beibehalten“. Ein abgezogener Gewindebolzen
   hinterlässt keine Linie im Loch, ein abgezogenes Teil mit Gewindeloch keine am Zapfen. An einer halben Wand
@@ -5238,21 +5274,25 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
   Schraubenlinie kann dort versetzt sein. In Fusion nicht gemessen.
 - **Zwei Gewinde auf derselben Fläche (eigene Entscheidung):** Wo sie sich überdecken, zeigt die Ansicht nur
   das im Verlauf spätere; vom älteren bleibt der Rest. In Fusion nicht gemessen.
-  Besteht die Wand aus Flächen mit verschiedenen Marken (vor allem zwei Halbschalen aus einer STEP-Datei) und
-  trägt nur eine davon das spätere Gewinde, bleibt die ältere Linie ganz stehen; beide liegen dann übereinander.
-  Grund: Die Überdeckung zählt je Fläche (`Covered` in `cosmetic_thread.rs`), nicht je Achse und Durchmesser.
-  Mit „Fläche teilen“ geteilte Wände sind nicht betroffen: Beide Hälften behalten ihre Marke, und das spätere
-  Gewinde gilt für beide. Ob Fusion bei der Wahl einer Hälfte auch die andere mitnimmt, ist nicht gemessen.
+  ~~Besteht die Wand aus Flächen mit verschiedenen Marken (vor allem zwei Halbschalen aus einer STEP-Datei) und
+  trägt nur eine davon das spätere Gewinde, bleibt die ältere Linie ganz stehen; beide liegen dann übereinander.~~
+  Erledigt (2026-12-29, T-B3): Die Überdeckung zählt je Achse, Durchmesser und Seite (`Cover` in `cosmetic_thread.rs`).
 
 ### Grenzen der Bohrung
 
-- **Ziele von „Bis“:** Torus- und Freiformflächen gehen nicht.
-- **Berührung von innen:** Liegt das Loch im Material und berührt es eine vorhandene Wand genau,
-  schneidet der Kernel nicht. Dieses Loch fehlt dann, das Feature warnt. Berührung von außen nimmt
-  nichts weg und warnt nicht.
-- **Austritt an Freiformkanten genähert:** Bei „Alle“ endet das Gewinde an der tiefsten von 65
-  Stellen je Freiformkante. Eine Länge genau am Austritt kann knapp abgelehnt werden.
-- **Sehr viele Gewindelinien:** Eine Linie hat höchstens 20 000 Schritte, alle zusammen 100 000.
+- ~~**Ziele von „Bis“:** Torus- und Freiformflächen gehen nicht.~~ Erledigt am 28.12.2026 (Restpunkte 5.8).
+- ~~**Berührung von innen:** Berührt das Loch eine vorhandene Wand genau, schneidet der Kernel nicht.~~ Erledigt
+  (2026-12-29, T-B10, gemessen T-C11): Es wird gebohrt wie in Fusion, an ebenen und runden Wänden und an anderen Löchern.
+  Offen bleibt der Fall, dass vom Körper nur eine Sichel übrig bliebe (Zylinder Ø 10,02 um ein Loch Ø 10): Das Loch fehlt
+  dort, das Feature warnt. Der Kernel schneidet richtig (Paket 6c: Ø 10,001 bis Ø 12, Volumen auf 1e-7), es scheitert das
+  Netz: Die Sehnen der beiden fast gleichen Kreise kreuzen sich neben der Berührung. Ab Ø 11 geht es bei jeder Sehne. Berührung von außen nimmt nichts weg und warnt nicht.
+- ~~**Austritt an Freiformkanten genähert**~~ Erledigt am 29.12.2026 (Restpunkte 6a, T-B11): Neben der besten von 65
+  Stellen je Freiformkante wird jetzt genau gesucht. Modelliert reicht das Gewinde bis zur äußersten Stelle der Wand:
+  gestreckte Kugel mit M10 gerade 38095,200 (Fusion 38095,080), 8 mm daneben 38173,048 mm³. Dort hängt das
+  Volumen an der Nutlage (nachgerechnet 38171,74 bis 38175,62; für unsere 38173,044; Fusion 38174,824 bei nicht
+  festgehaltener Bezugsrichtung).
+- **Sehr viele Gewindelinien:** Alle Linien zusammen haben höchstens 100 000 Schritte; eine einzelne darf sie seit
+  dem 29.12.2026 allein ausschöpfen (T-A10, vorher 20 000). Bis 12 500 Gänge im Dokument stimmt die Zahl der Gänge.
   Darüber wird sie gröber und zeigt weniger Gänge als das Gewinde hat. Maße und Körper bleiben gleich.
 - **Modelliertes Gewinde an einer Wand mit Aussparung:** Eine gerundete Kante zwischen Querloch oder Nut und der
   Wand und eine geteilte ebene Fläche an der Wand gehen nur, wenn die Wand mindestens 0,1 % des Radius über der
@@ -5266,86 +5306,102 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
   scharf; bei M10 höchstens rund 0,04 mm³). Auf Nennmaß bleibt eine kleine Abweichung (M10 an einer Nut, Rundung 0,3: 603,993 statt 603,894 mm³ in
   Fusion). Alle 842 Bibliotheksgewinde liegen auf Nennmaß unter der Grenze (höchstens 0,103 Steigungen). Gefaste
   Kanten prüft der Kernel nicht: Er kann sie nicht von einer schrägen Nutwand unterscheiden. An einem zu dicken
-  Bolzen wird die Fase deshalb kleiner oder fällt weg, einzelne scheitern mit einem Fehler (0,6 bei R 5,4). Das
-  kosmetische Gewinde verliert eine kleine Fase genauso (0,3 bei R 5,4: 1448,388 mm³ wie scharf). Fusion ist dazu
-  nicht gemessen.
-- **Modelliertes Gewinde, mehrere gerundete Nuten mit Fase:** Drei gerundete Nuten, die auch die Fase am Ende
-  teilen, lehnt das Programm oft ab (Bolzen Ø 10, Fase 1 × 45°, Rundung 0,3: in einer Probe 11 von 52, bei
-  gleichmäßig verteilten Nuten 39 von 48). Meist ist dann die Arbeitsgrenze für Freiformflächen erreicht; der
-  Fehler nennt den Grund. Mit wenigen scharfen Nuten (geprüft: drei) geht es; ab etwa acht scharfen Nuten scheitert
-  auch das oft an der Arbeitsgrenze.
-- **Modelliertes Gewinde, Material vor der Wand (Abweichung von Fusion):** Steht im Bereich des Gewindes Material
-  von der Wand vor (D-Loch, Feder, Nase), kommt ein Fehler mit Grund. Fusion schneidet dahinter eine von außen
-  unsichtbare Nut. Grund: Eine Schraube passt dort nicht hinein, und den Hohlraum sähe niemand. Neben dem Gewinde
-  bleibt das Material stehen, ebenso ein Zapfen oder Stift ohne Berührung. Steht er näher als etwa 3 % des Radius
-  vor der Wand, kommt ein Fehler, weil der Schnitt so viel Platz braucht. Dasselbe gilt oft, wenn eine Nase
-  direkt am Ende des Gewindes beginnt; etwa 0,2 mm Abstand genügen. Auf einer Fase am Gewinde ist eine Nase, die in
-  den Schnitt ragt, ebenso ein Fehler; steht sie dort weniger als etwa 0,004 mm vor, geht dieser Rest ohne Meldung weg.
-- **Modelliertes Gewinde, Nase mit Hohlkehle:** Steht neben dem Gewinde eine Nase, deren Übergang zur Wand
-  ausgerundet ist, scheitert das Gewinde bei einer Wand mit Überstand. Auf Maß geht es.
-- **Modelliertes Gewinde, schmaler Kopf:** Ist ein Kopf oder Vierkant am Ende der Wand stellenweise schmaler als
-  der Schaft, kommt die Meldung, eine andere Fläche lasse dem Gewinde keinen Platz.
+  Bolzen wurden sie deshalb kleiner. Die Fase am **Ende** des Bolzens bleibt dagegen in voller Größe (T-C6, gemessen,
+  2026-12-29): 0,6 an R 5,4 modelliert 1899,876 (Fusion 1899,824), mit einer Nut 1775,108 (1775,073), kosmetisch
+  mit 0,3 / 0,6 2284,675 / 2280,695.
+- ~~**Modelliertes Gewinde, mehrere gerundete Nuten mit Fase.**~~ Erledigt (2026-12-29, T-C6, gemessen): Der Zuschnitt
+  der Gänge darf achtmal so viel rechnen wie eine gewöhnliche Operation (`boolean_patient`), er läuft im
+  Hintergrund und lässt sich abbrechen. Drei Nuten mit Rundung 0,3: 1521,377 (Fusion 1520,430), mit Fase 1520,385
+  (1519,462), sechs mit Fase 1144,794 (1142,988). Je gerundeter Nut bleiben wir rund 0,3 mm³ darüber, die
+  bekannte Abweichung an gerundeten Kanten. Eine aussichtslose Lage meldet sich entsprechend später.
+- ~~**Modelliertes Gewinde, Material vor der Wand; Nase mit Hohlkehle; schmaler Kopf.**~~ Erledigt (2026-12-29, T-B12,
+  gemessen): Die Gänge laufen wie in Fusion unsichtbar unter Nase, Feder, D-Loch und schmalem Kopf durch
+  (`thread_form/under.rs`, ohne Volumenschnitt zusammengenäht). Nase über die ganze Länge 1935,275 (Fusion 1935,225),
+  Vierkantkopf 8 / 7: 1648,965 / 1558,965 (1648,957 / 1558,964), D-Loch 10061,406 (10061,385).
+- **Modelliertes Gewinde unter Material, Grenze:** Das Material muss zwischen Spitze und Nutgrund ringsum voll sein.
+  Hat dieselbe Wand auch eine Nut oder ein Querloch, kommt weiter ein Fehler mit Grund. Der Nutgrund braucht 1 %
+  des Radius Abstand zu einer Wand dahinter (dünnes Rohr).
 - **Modelliertes Gewinde an mehreren Stücken derselben Wand (Abweichung von Fusion):** Alle Stücke auf demselben
   Zylinder, die nebeneinander liegen, bekommen das Gewinde, auch wenn nur eines gewählt ist (zwei Arme mit
   Schlitz). Fusion schneidet nur das gewählte und lässt unter den anderen Hohlräume. Grund: Diese Hohlräume will
   niemand, und eine Mutter passt nur, wenn beide Arme das Gewinde tragen.
-- **Modelliertes Gewinde an einer Wand, die glatt in Nachbarn übergeht:** Am Langloch, am Langbolzen, am Oval und an der
-  gerundeten Kante eines Quaders kommt bei jedem Ausgangsmaß ein Fehler mit Grund; kosmetisch geht es. Die
-  Nachbarn müssten beim Zuschneiden der Gänge mitwandern, das kann der Kernel nicht. In Fusion ist nur gemessen, dass
-  sie beim Aufmaß mitwandern.
-- **Quer geteilte Wand:** Ist nur eine Hälfte gewählt, kommen beide auf das Maß des Gewindes. In Fusion ist das nicht
-  gemessen.
+- **Modelliertes Gewinde an einer Wand, die glatt in Nachbarn übergeht:** Langbolzen (1617,483, Fusion 1617,490),
+  gerundete Quaderkante (7576,946, Fusion 7576,747) und ovales Loch gehen seit 2026-12-29 (T-C5); die Nachbarn wandern
+  beim Aufmaß mit. Seit Paket 6c gehen auch **Langloch** (ein Ende 13515,804 oder 13518,406 je nach Seite, beide 13457,737;
+  Fusion 13518,080 und 13459,686), gebogenes Langloch und ovaler Zapfen (`thread_form/open_side.rs`). Die Abweichung kommt
+  aus der Drehlage der Nut: Je nach Lage liegt ein Ende rechnerisch zwischen 13515,554 und 13518,563; Fusions Lage ist nicht
+  mitgemessen. Gebogenes Langloch und ovaler Zapfen sind nachgerechnet, nicht in Fusion gemessen.
+- ~~**Quer geteilte Wand:** Ist nur eine Hälfte gewählt, kommen beide auf das Maß des Gewindes.~~ Erledigt (2026-12-29,
+  T-D5, gemessen): Nur die gewählte Hälfte kommt auf Maß (`offset_wall_parts`). Schräg geteilte Wände wandern weiter ganz.
 - **Modelliertes Gewinde knapp unter einer schrägen Stirn:** Endet es kurz vor der höchsten Stelle der Wand und
   läuft die Nut darunter durch, bleibt der Rest darüber als loser Splitter stehen (Beispiel M10, Stirn 17° schräg,
   Ende 0,033 mm darunter: 0,002 mm³). Das ist geometrisch richtig, deshalb wirft das Programm ihn nicht weg.
   Reicht das Gewinde bis zum Ende der Wand, entsteht er nicht.
 - **Weiteres Gewinde an einem Körper mit Gängen:** Das Gewinde bringt seine Wand auch dann auf Maß, wenn der
-  Körper schon Gänge oder andere Freiformflächen hat. Grenzen sie direkt an diese Wand (glatter Rest neben einem
-  Gewinde, oder eine Fase, die bis an die Nut des Nachbarn reicht), kommt ein Fehler mit Grund. Dann zuerst das Maß
-  ändern. Dasselbe gilt, wenn eine Fläche neben der Wand (etwa eine Kugel) beim Zusammenfügen geteilt bliebe.
+  Körper schon Gänge oder andere Freiformflächen hat. Auch der glatte Rest neben einem Gewinde bekommt sein Maß, mit einer
+  Stufe an den Gängen (Paket 6c, M10x1 auf dem Rest von M10x1,5: 1355,565). Fusion hat 1356,191: Dort wächst die Spitze
+  der alten Gänge mit auf r 4,942 (nachgerechnet 0,61 mm³). Bei uns behält das erste Gewinde sein Normmaß. Reicht eine Fase bis an die Nut des
+  Nachbarn, kommt weiter ein Fehler mit Grund. Dann zuerst das Maß ändern. Dasselbe gilt, wenn eine Fläche neben der Wand (etwa eine Kugel) beim Zusammenfügen geteilt bliebe.
   Vereinzelt kann es auch an gerundeten Nutkanten scheitern, die ohne Gänge gehen (erste Zufallsprobe: 1 von
   449 Körpern, zweite: keiner von 526).
 - **„Fläche versetzen“, „Fläche ersetzen“ und „Flächen verschieben“ an einem Körper mit modellierten Gängen**
   lehnt das Programm ab, auch wenn die Fläche weit weg liegt (Abweichung von Fusion). Grund: Die
   Flächenbefehle bauen den ganzen Körper neu auf und können das mit Freiformflächen nicht. Abhilfe: die Fläche
   vor dem Gewinde ändern. „Schale“ lehnt solche Körper aus demselben Grund ab.
-- **Fase oder Rundung am Ende eines modellierten Gewindes** geht nur vor dem Gewinde. Danach scheitert sie; die Meldung
-  nennt seit dem Handtest vom 2026-12-27 die Reihenfolge, die geht (erst Fase oder Rundung, dann das Gewinde).
-- **Miniatur im Fenster „Projekte“:** Rechnet ein Dokument mit modellierten Gewinden länger als 3 s (M10 × 20 mit Querloch:
+- ~~**Fase oder Rundung am Ende eines modellierten Gewindes** geht nur vor dem Gewinde.~~ Erledigt (2026-12-29, T-C5, Paket 6d):
+  eigener Weg für ebene Stirnen (`blend/thread_end`), außen und innen, rechts und links, mit Fase (ein oder zwei Abstände) und
+  fester Rundung. M10x1,5 auf 20 mm: Fase 0,2 / 0,5 / 0,8 ergibt 1264,591 / 1262,669 / 1259,173 (Fusion 1264,572 / 1262,647 /
+  1259,200), Rundung 0,5 ergibt 1259,282 (Fusion 1259,313). Die Abstände von höchstens 0,031 liegen im eigenen Fehler von
+  Fusion: Schon das Gewinde ohne Fase ist dort 0,034 kleiner als nach seinen Maßen gerechnet. Grenzen, je mit Meldung:
+  - Alle vier Kanten der Stirn müssen gewählt sein.
+  - Das Maß muss kleiner als die Gangtiefe sein. Fusion scheitert bei Rundung 1 und zerstört den Körper ab Fase 1.
+  - Keine Fase mit Winkel und keine veränderliche Rundung an der Stirn, nichts an Stirnen, die schräg liegen oder
+    von einer Bohrung angeschnitten sind. Kegelige Gewinde (NPT, Rc) betrifft das nicht: Sie sind im Körper glatte
+    Kegel, Fase und Rundung an ihrer Mündung gehen (`the_mouth_of_a_tapered_hole_takes_chamfers_and_fillets`).
+  - Sehr ungleiche Abstände (gefunden: 0,83 zu 0,05 an M20 innen) kann das Programm vereinzelt ablehnen.
+- ~~**Miniatur im Fenster „Projekte“:** Rechnet ein Dokument mit modellierten Gewinden länger als 3 s (M10 × 20 mit Querloch:
   rund 4 s), steht dort „Miniatur zu aufwendig“. Grund: Die Grenze `MAX_BUILD` gilt für alle Dokumente. Abhilfe wäre, beim
-  Speichern das schon fertige Netz der Ansicht zu nehmen.
-- **OK bei sehr langen Gewinden:** M3 auf 100 mm (200 Gänge) hält das Fenster rund 17 s an (Release, Handtest 2026-12-27);
-  die Vorschau davor rechnet im Hintergrund.
-- **Gewindeloch quer in eine Bohrung:** Ist die Bohrung enger als der Grund des Gewindes (etwa Ø 6 mit M6), kommt die Nut
-  nicht ringsum ins Freie. Sie endet dann 0,3 Steigungen hinter der Wand, nicht am Rand der Bohrung; das macht höchstens
-  etwa 0,3 mm³ aus. In Fusion ist das nicht gemessen. Trifft die Querbohrung die Längsbohrung fast mit gleichem Durchmesser
+  Speichern das schon fertige Netz der Ansicht zu nehmen.~~ Erledigt (2026-12-29, T-B6): Beim Speichern und Öffnen entsteht das Bild aus den Netzen der Ansicht (`DocTab::keep_preview`). Offen: Ein Dokument, das nur in „Projekte“ liegt und nie geöffnet wird, unterliegt weiter der Grenze.
+- ~~**OK bei sehr langen Gewinden:** M3 auf 100 mm (200 Gänge) hält das Fenster rund 17 s an (Release, Handtest 2026-12-27);
+  die Vorschau davor rechnet im Hintergrund.~~ Erledigt (2026-12-29, T-B7): Die Rechnung dauert gleich lang, das Fenster bleibt aber bedienbar.
+- **Gewindeloch quer in eine Bohrung:** ~~Ende der Nut~~ Erledigt am 29.12.2026 (Restpunkte 6a, T-B9): Wie in Fusion
+  endet die Nut genau in der Höhe, in der die Wand endet, an zwei ebenen Flächen, bei enger wie bei weiter Bohrung (M6 in
+  Ø 6 / 7 / 10: 46575,344 / 46180,391 / 44616,186 mm³, Fusion 46575,228 / 46180,360 / 44616,219). Erst das Gewinde und
+  dann die Bohrung ergibt deshalb wie dort etwas weniger Material. Offen: Trifft die Querbohrung die Längsbohrung fast mit gleichem Durchmesser
   (5,02 in 5,03 mm), geht es nicht; die Meldung rät, zuerst das Gewinde anzulegen.
-- **Gewinde quer durch ein modelliertes Gewinde** (M6 in M10): Die Ablehnung kommt in drei von vier Fällen erst nach 15 bis
-  17 s. Abbrechen geht.
-- **Teilweise gescheiterte Gewinde einer Bohrung:** Schlagen bei mehreren Bohrungen nur einige Gewinde fehl, steht die
-  Warnung erst nach OK im Baum und in der Zeitachse; das Fenster zeigt vorher nur Fehler.
-- **Vormerkung, doppelte Logik:** `thread_form/profile.rs` (Kernel) hat einen eigenen Gleichungslöser neben `solve_dense`
-  in `planora-math`. Bei der nächsten Änderung zusammenlegen.
-- **Vormerkung, Größe:** `thread_form/trimmed.rs` hat über 1300 Zeilen (Umgebung, Hindernisse, Schnitt, Marken). Bei der
-  nächsten Änderung aufteilen.
-- **Modellierte Gewinde, Grenzen des Programms:** Steigung ab 0,2 mm, kleinstes Maß im Profil 0,01 mm, Radius bis
-  400 mm, höchstens 200 Gänge je Wand. Darüber und darunter ein Fehler mit Grund. Der Startwinkel des Gangs kann von
-  Fusion abweichen; jede Gewindefläche besteht aus zwei Abschnitten je Gang, die Nähte sind weder in der Ansicht
+- ~~**Gewinde quer durch ein modelliertes Gewinde** (M6 in M10): Die Ablehnung kommt in drei von vier Fällen erst nach 15 bis
+  17 s. Abbrechen geht.~~ Erledigt (2026-12-29, T-B8): Die Ablehnung kommt sofort, ohne einen Schnitt (`meets_turns`).
+- ~~**Teilweise gescheiterte Gewinde einer Bohrung:** Schlagen bei mehreren Bohrungen nur einige Gewinde fehl, steht die
+  Warnung erst nach OK im Baum und in der Zeitachse; das Fenster zeigt vorher nur Fehler.~~ Erledigt (2026-12-28): Das Fenster zeigt die Warnung schon mit der Vorschau (`ExtrudePreview::warning`).
+- ~~**Vormerkung, doppelte Logik:** `thread_form/profile.rs` (Kernel) hat einen eigenen Gleichungslöser neben `solve_dense`
+  in `planora-math`. Bei der nächsten Änderung zusammenlegen.~~ Erledigt (2026-12-28): Das Profil nutzt `planora_math::nurbs::solve_dense`; ein Vergleichstest hält die Zahlen fest (Abstand unter 1e-14 mm).
+- ~~**Vormerkung, Größe:** `thread_form/trimmed.rs` hat über 1300 Zeilen (Umgebung, Hindernisse, Schnitt, Marken). Bei der
+  nächsten Änderung aufteilen.~~ Erledigt (2026-12-28): aufgeteilt in `thread_form/trimmed/` (`mod.rs`, `wall.rs`, `trimmer.rs`, `parts.rs`).
+- **Modellierte Gewinde, Grenzen des Programms:** Steigung ab 0,05 mm, kleinstes Maß im Profil 0,01 mm, Radius bis
+  400 mm, höchstens 200 Gänge je Wand. Darüber und darunter ein Fehler mit Grund. Der Startwinkel des Gangs folgt seit dem
+  29.12.2026 Fusions Regel (T-D5: Nutmitte am Anfang der Wand bei Bezugsrichtung × Achse); jede Gewindefläche besteht aus zwei Abschnitten je Gang, die Nähte sind weder in der Ansicht
   noch in der Zeichnung noch bei „Körper projizieren“ Kanten. Projizierst du eine einzelne Gewindefläche, zählt ihr
   ganzer Rand, also auch die Nähte.
 - **Gänge zweier Körper übereinander:** Jeder Teil der Wand hat seinen eigenen Anfang, an der Fuge laufen die Gänge
-  nicht durch. In Fusion ist das nicht gemessen.
-- **„Modelliert“ in den Eigenschaften:** Die Eigenschaften von „Gewinde“ und „Bohrung“ nennen den Haken nicht; man
-  sieht ihn nur beim Bearbeiten.
+  nicht durch. Fusion macht es ebenso (gemessen, T-D5).
+- ~~**„Modelliert“ in den Eigenschaften:** Die Eigenschaften von „Gewinde“ und „Bohrung“ nennen den Haken nicht; man
+  sieht ihn nur beim Bearbeiten.~~ Erledigt (2026-12-29, T-A8): Beide haben die Zeile „Modelliert“ (an oder aus).
 - **„Gewinde“ merkt sich „Modelliert“ nicht, „Bohrung“ schon** (mit ihren übrigen Startwerten).
-- **OK und Übernehmen rechnen im Oberflächen-Thread** (alle Fenster über `finish_run`): Das Fenster steht so lange. Bei
+- ~~**OK und Übernehmen rechnen im Oberflächen-Thread** (alle Fenster über `finish_run`): Das Fenster steht so lange. Bei
   modellierten Gewinden ist das spürbar. Schritt samt Netz im Release unter Windows (27.12.2026, Messtests
   `twenty_modeled_turns_with_mesh_are_fast` und `sixteen_modeled_holes_are_fast`): 20 Gänge M10x1,5 1,2 bis 1,4 s,
   davon 0,2 bis 0,3 s der Schritt (Grenzwert 3 s); Platte mit 16 Bohrungen M6, 10 tief, 14,1 bis 14,9 s, davon rund 6,5 s der Schritt
   (Grenzwert 30 s). „Übernehmen“ beim Bearbeiten fragt zuerst die Vorschau und rechnet dann nur einmal; das gilt für die
   Bohrung und die Fenster über `face_edit_step.rs` (Gewinde, „Fläche versetzen“, „Fläche ersetzen“, „Flächen
   verschieben“, Teilen, Kombinieren), nicht für Extrusion, Drehung und Schale. Wer schneller bestätigt, als die
-  Vorschau fertig ist, wartet doppelt und erfährt nicht, wenn nur das Netz scheitert.
+  Vorschau fertig ist, wartet doppelt und erfährt nicht, wenn nur das Netz scheitert.~~ Erledigt (2026-12-29, T-B7, Entwurf
+  `specs/2026-12-29-rechnen-im-hintergrund-design.md`). Offen:
+  - ~~Parameterfenster, Verschieben, Ausrichten und Maßstab rechnen weiter im Fenster, ebenso eine alte Version öffnen und
+    eine Sperre übernehmen.~~ Erledigt (2026-12-29, Rest von T-B7). Seit Paket 3d (2026-12-29) auch „Version
+    wiederherstellen“ und das Wiederherstellen nach einem Absturz. Kommt währenddessen eine Änderung dazu, wird nichts
+    überschrieben; das Angebot nach dem Absturz bleibt stehen.
+  - Legt ein Befehl selbst eine Skizze an, rechnet er nach dem Hintergrundlauf noch einmal im Fenster.
+  - Vernetzen lässt sich nicht unterbrechen; nach „Abbrechen“ läuft der Thread unsichtbar kurz nach.
 - **Zeichnungsansicht mit modellierten Gängen** (M10x1,5, Release unter Windows, Einzelmessungen vom 27.12.2026; von
   vorn, von oben und isometrisch; in Klammern vor der Beschleunigung):
 
@@ -5362,7 +5418,10 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
   Prüfstrahl teilte die Freiformflächen neu auf. Jetzt gilt dieselbe Kreislinie als deckungsgleich, und die
   Unterteilung wird je Ansicht gemerkt, für alle Flächen zusammen höchstens 256 MB (20 Gänge: bis 106 MB). Die
   Ansichten sind dieselben wie vorher (15 Ansichten mit 2 bis 20 Gängen und die mit Querloch bytegleich verglichen).
-  Offen: 200 Gänge von oben brauchen noch etwa fünf Minuten und rund 400 MB; der Aufwand wächst dort stärker als die Zahl der Gänge.
+  ~~Offen: 200 Gänge von oben brauchen noch etwa fünf Minuten und rund 400 MB; der Aufwand wächst dort stärker als die Zahl der Gänge.~~
+  Erledigt (2026-12-29, T-B17): 20, 50, 100 und 200 Gänge von oben brauchen jetzt 2,3, 6,4, 16,5 und 53 s (vorher 4,5, 21, 79 s und
+  etwa 5 min) und keinen Flickenspeicher mehr. Dieselben Endpunkte werden je Strich nur einmal gesucht, ineinander liegende
+  Kreise nicht mehr zerlegt, und ein Strahl endet am ersten Treffer. Die Ansichten bis 100 Gänge sind bytegleich.
 - **Zeichnungsansicht mit geneigter Gewindeachse:** Bolzen, Mutter, Zoll- und Rohrgewinde mit 4 bis 5 Gängen gehen in
   Sekunden, auch im Schnitt (M10 ohne andere Last: 15° 3,4 s, 28° 6,7 s; 20 Gänge bei 15° auf belastetem Rechner 35 bis 45 s). Ausnahme: Blickt man genau längs der
   Flanke (Achse um den halben Flankenwinkel gekippt, 30° oder 27,5°, je nach Ansicht auch 60°), läuft jeder Prüfstrahl µm-nah
@@ -5370,65 +5429,110 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
   `MAX_PATCH_VISITS` Flicken (rund 40 s) endet die Ansicht mit einer Meldung, die „Modelliert“ nennt. Besser ginge es nur mit
   einem eigenen Schnitt von Strahl und Schraubenfläche (eindimensionale Gleichung im Drehwinkel) statt der allgemeinen
   Flickenteilung; das wäre ein Umbau von `raycast.rs`.
-  Zwei Folgen (Nachprüfung der Etappe 3): Die Grenze gilt für jede Ansicht, auch ohne Gewinde. Zehn Freiformplatten mit
-  Loch enden so nach 76 s mit „zu aufwendig“; das trifft nur Ansichten, die schon vorher sehr lange rechneten. Und die
+  Erledigt (2026-12-29, T-B16): Genau das macht jetzt `helicoid.rs`. M10 mit 4 Gängen von vorn: 29,9° 16 s und 30° 13 s (vorher
+  Abbruch nach 60 und 50 s), 28° 4,6 s (vorher 8,2 s), 15° 2,2 s (vorher 4,2 s). 6000 Teststrahlen treffen dieselben Stellen wie mit der
+  Flickenteilung. Unter 27,5° und 28° weichen einzelne Teilstellen um unter 1e-4 mm ab, sonst sind die Ansichten bytegleich.
+  Die Grenze gilt nur noch für Flanken, die keine Schraubenflächen mehr sind (quer zur Achse ungleich skaliert).
+  Zwei Folgen (Nachprüfung der Etappe 3): ~~Die Grenze gilt für jede Ansicht, auch ohne Gewinde. Zehn Freiformplatten mit
+  Loch enden so nach 76 s mit „zu aufwendig“.~~ Erledigt (2026-12-29, T-B18): Die Grenze zählt nur noch Gewindeflanken; an anderen
+  Freiformflächen wächst sie mit der Zahl der Körper. Platte mit 484 Freiformlöchern und einer Bohrung (oben, vorn, isometrisch):
+  eine Platte 9, 22 und 10 s, drei Platten 82, 67 und 48 s, zehn Platten von oben 9 und von vorn 4 min auf stark belastetem Rechner (im Hintergrund, abbrechbar).
+  Von vorn endete schon eine einzige Platte nach 142 s mit „zu aufwendig“: Die Lochränder liegen dort alle auf derselben Geraden und
+  wurden wie sich kreuzende Kurven zerlegt. Solche Ränder und gleiche Kurven hintereinander erkennt `isect.rs` jetzt. Und die
   Meldung nennt „Modelliert“, sobald irgendein Körper der Ansicht ein modelliertes Gewinde trägt, auch wenn ein anderer
-  Körper der Grund ist (`DrawError::for_view`). Dann hilft der Rat nicht, und der wahre Grund fehlt in der Meldung.
+  Körper der Grund ist (`DrawError::for_view`). Dann hilft der Rat nicht, und der wahre Grund fehlt in der Meldung. Die falsche Nennung ist erledigt (2026-12-28): Die Meldung nennt das Gewinde nur noch, wenn der Aufwand an diesem Körper liegt (`error::Blame`); die Grenze selbst bleibt.
 - **Querloch mit gerundeter oder gefaster Mündung:** Der Kernel kann die Kante zwischen Querloch und Bolzen nicht runden
   und nicht fasen (Ø 3 durch Ø 10: „An der Ecke treffen 2 Flächen zusammen; unterstützt sind drei“). Ein modelliertes
   Gewinde neben so einem Loch ist deshalb ungeprüft.
-- **Skizze am Körper mit modellierten Gängen:** „Schneiden“ mit dem ganzen Körper geht nicht, sobald die Ebene durch die
-  Gänge läuft, und die Silhouette einer Flanke auch nicht („geht noch nicht“ bei Freiformflächen). Nähte ziehen beide
-  nicht ein, ebenso wenig „Auf Fläche projizieren“ und „Schnittkurve“: Sie nehmen nur gewählte Flächen und Kurven.
+- **Skizze am Körper mit modellierten Gängen:** „Schneiden“ geht seit 2026-12-29 auch durch Gänge und andere
+  Freiformflächen (T-C8): quer, längs und schräg schließen sich die Kurven, der Querschnitt stimmt auf 0,02 mm².
+  Die **Silhouette** einer Flanke geht weiter nicht und sagt es: Sie ist eine Raumkurve auf der Schraubenfläche, für
+  die es keinen Rechenweg gibt; der Umriss der Spitze (Zylinder) geht. Nähte ziehen beide nicht ein, ebenso
+  wenig „Auf Fläche projizieren“ und „Schnittkurve“: Sie nehmen nur gewählte Flächen und Kurven, und eine Naht ist
+  keine Kante der Form.
 - **Aussichtslose Operation an vielen Freiformflächen:** Die Arbeitsgrenze wächst mit der Zahl der Flächen. Bis der Fehler
-  kommt, vergehen bei 82 Flächen etwa 8 bis 10 s, bei 402 etwa 40 bis 50 s (Testprofil).
-- **Netz modellierter Gewinde, kleine Faltenreste:** In 6 von 604 Probekörpern bleiben auf Flanken einzelne verkehrt
-  stehende Dreiecke, höchstens 0,088 mm² (M24x3 mit Querloch), auf Nachbarflächen höchstens 0,87 mm² bei Sehne 0,5.
+  kommt, vergehen bei 82 Flächen etwa 8 bis 10 s, bei 402 etwa 40 bis 50 s (Testprofil). Bleibt so (T-C9, Paket 6c): Die
+  Grenze liegt knapp über dem, was lösbare Schnitte brauchen (`EVALUATIONS_PER_FACE`); niedriger angesetzt lehnt sie
+  Schnitte ab, die heute gelingen. Das Fenster bleibt dabei bedienbar, die Rechnung lässt sich abbrechen (T-B7).
+- **Netzprüfung an hauchdünnen Zungen** (untersucht 2026-12-29, Paket 6e, bleibt so): Kreuzen sich zwei gebogene Wände im
+  Winkel von 1e-8 bis 3e-6 und gleich daneben noch einmal, bleibt an der Kante eine Zunge stehen, 8e-6 bis 2e-4 mm breit und
+  viel dünner als jede Toleranz. Ihre beiden Seiten bekommen dieselben Dreiecke. Die Netzprüfung (`is_watertight`) nennt
+  doppelte Dreiecke mit Absicht nie dicht, der Körper trägt dann den Hinweis auf ein ungenaues Netz. Volumen, Prüfer und
+  Flächenränder stimmen, keine Kante ist offen. Von 1500 Zufallspaaren (`random_tangent_corners`) trifft es 30, auf dem
+  Stand `5d713ab5` dieselben 30, also nicht erst seit 6d. Die Prüfung zu lockern hieße, auch echte Flossen ohne Dicke
+  durchzulassen; die Zunge wegzulassen ist ein Eingriff in jede Verknüpfung. Ein weiteres Paar meldet nur das
+  Verschweißen auf 1e-6 (Sehne 0,01), und zwei Paare (528, 1002) lassen sich bei Sehne 0,1 nicht vernetzen.
+- **Querlöcher durch fertige Gewinde** (Paket 6c): Von 1440 zufälligen Querlöchern (M3 bis M64) scheiterten 21, jetzt 6.
+  Behoben: Endet eine Schnittkurve weniger als 1e-4 mm vor dem Rand einer Flanke, blieb die Suche 1e-13 vor dem Rand
+  stehen und erkannte ihn nicht (`a_curve_ends_just_before_the_rim_of_a_flank`). Die übrigen sechs melden sich weiter:
+  dreimal bliebe ein Gebilde unter der Toleranz oder eine fast tangentiale Berührung, zweimal liegt eine Kante knapp
+  neben ihrer Flanke, einmal schließt sich das Ergebnis nicht; die letzten drei sind nicht einzeln geklärt. Das Loch ein
+  wenig zu drehen oder zu verschieben hilft.
+- **Netz modellierter Gewinde, kleine Faltenreste** (T-B15, bleibt als bekannte Grenze, neu untersucht 2026-12-29): Von
+  545 Bolzen M3 bis M64 mit Querloch oder Nut, je vier Sehnen, hatte einer verkehrt stehende Dreiecke, 0,00027 mm²
+  auf einer Flanke. Dort streift das Loch den Rand der Flanke, der Streifen dazwischen ist unter 0,001 mm breit, und
+  die Sehnen seiner Ränder kreuzen sich im Raum. Seiten zwischen Dreiecken zu tauschen half nicht (0,000271 auf
+  0,000271). Die Werte der ersten Untersuchung (6 von 604, bis 0,088 mm², daneben bis 0,87 mm² bei Sehne 0,5) ließen sich
+  nicht nachstellen, ihre Körper sind nicht überliefert. Alle Netze sind geschlossen.
+- **Kopie trifft auf ein anderes modelliertes Gewinde** (M-G2, begründete Abweichung, in Fusion nicht gemessen): Deckt eine
+  Kopie ein Gewinde nur teilweise oder endet sie genau an seinem Ende, kommt eine Meldung mit Abhilfe. Die Gänge
+  beider liegen verschieden, dazwischen bliebe kein Material oder nur eine Haut ohne Dicke.
+- **Gewinde an sehr großen Radien:** Die angenäherte Schraubenfläche weicht im Mittel um 1,5e-7 des Radius ab, bei jeder
+  Steigung gleich (R 290: 4,4e-5 mm; M10: unter 1e-6 mm; gemessen am Rauminhalt gegen die Formel, 2026-12-29).
+  Der Kommentar an `ALONG_SPANS` nennt 2,2e-8 für die Kante; woher der Unterschied kommt, ist nicht geklärt.
 - **Kernel, Schnitte an Gewindeflächen:** Ein Schnitt genau am krummen Ende des Trägers (0,02685 Steigungen hinter dem
-  Gewindeende) scheitert in 26 von 80 Fällen; Ursache ungeklärt. Neben der Wandnaht können kurze Bogenstücke
+  Gewindeende) kann scheitern. Ursache geklärt (T-C10, Paket 6c): Die Ebene berührt dort den Rand der Trägerfläche, ihr
+  Schnitt mit ihm ist nicht bestimmt; die Meldung sagt „nahezu tangential“. Es trifft nur diese eine Höhe, quer zur
+  Achse. 0,00005 Steigungen daneben, geneigt, vor dem Gewinde oder innerhalb der Gänge gingen alle Schnitte (M3, M10, M24).
+  Bleibt so: Eine Verschiebung im Stillen würde das Maß ändern. Neben der Wandnaht können kurze Bogenstücke
   (1e-5 bis 3e-3 mm) entstehen, an denen spätere Schnitte teils scheitern (selten, etwa 1 zu 10 000).
-- **Kernel, `Surface::project` auf sehr schmalen Flächen:** verfehlt auf langen, schmalen Flanken (Radius ab 100 mm,
-  Steigung bis 0,15) den nächsten Punkt um bis zu 0,09 mm. Deshalb die Grenze von 0,2 mm Steigung.
+- ~~**Kernel, `Surface::project` auf sehr schmalen Flächen.**~~ Überholt (2026-12-29, T-B13): Die Suche auf dünnen
+  Flächen trifft inzwischen. 240 Körper mit Steigung 0,05, 0,1 und 0,15 an Radien von 100 bis 395 sind alle gültig;
+  die Grenze liegt jetzt bei 0,05 mm Steigung. Darunter wäre die Spitze schmaler als das kleinste Maß 0,01 mm.
 - **Kernel, `overlaps` und `BoxIndex`** prüfen nur den Quader der Abtastpunkte. Liegt die Gegenfläche ganz in der Wölbung
-  dazwischen, entfällt das Paar. War schon vor den Gewinden so.
+  dazwischen, entfällt das Paar. War schon vor den Gewinden so. Erledigt (2026-12-29, T-B14, Paket 6c): Bei Bögen deckt
+  der Zuschlag die Wölbung ab (alle 5°, höchstens 0,55 % der Diagonale gegen 1 %). An Freiformkanten, die zwischen eng
+  liegenden Knoten weiter ausholen, kommen jetzt feinere Punkte dazu; alle anderen Quader bleiben bitgleich.
 - **Tangentiale Bohrung:** Die Bohrung erkennt „berührt nur“ daran, dass das Netz scheitert. Das ist wacklig: In 6 von 54
-  Lagen gelang das Netz trotz Berührung. Besser wäre eine Prüfung im Kernel.
+  Lagen gelang das Netz trotz Berührung. Erledigt (2026-12-29, T-B10): Das Netz teilt den äußeren Kreis an der
+  Berührstelle feiner und gelingt; Fusion erlaubt die Berührung (T-C11).
 - **Rechenzeit:** 100 Bohrungen M6 in einer Platte 300×300×10 brauchen im Release unter Windows 4,2 bis
   4,4 s (Zeittest `hundred_threaded_holes_timing`, Grenzwert 8,9 s). Fast alles davon ist das Bohren, die
   Gewindelinien brauchen unter 1 ms. Die Vorschau braucht nach jeder Änderung genauso lange (bei
   ausgeblendeten getroffenen Körpern bis zum Doppelten), aber im Hintergrund: Tippen, Klicken und Ziehen
   schneiden nichts. Bis das Ergebnis da ist, zeigt die Körperliste den letzten Stand. Enter vor dem
   Ergebnis rechnet im Vordergrund, erst zur Prüfung und dann beim Anlegen.
-- **„Bis“ mit einem Ziel, das die Achse genau am Start berührt:** Die Meldung lautet „trifft nicht“
-  statt „liegt in der Platzierungsebene“.
-- **Sehr viele Punkte aus einer Datei:** Eine Datei darf bis zu 1 000 000 Punkte je Bohrung enthalten.
-  Das Öffnen rechnet sie alle und blockiert solange.
-- **Vorauswahl ohne Klickpunkt:** Ist eine Fläche schon gewählt, aber kein Klickpunkt bekannt, setzt
-  das Fenster nur die Ebene; den Punkt wählt man danach.
-- **Fenster:** „Aus Skizze“ zeigt nur die Zahl der Punkte. Ein gelöschter Punkt lässt sich dort nicht
-  einzeln abwählen. Gewählte Bezugskanten sind in der Ansicht nicht dauerhaft hervorgehoben.
-- **Fehler am Feld:** Welches Feld einen Fehler hat, erkennt das Fenster am übersetzten Text. Besser
-  wäre eine Fehlerart aus `planora-feature`.
-- **Doppelter Code:** `hole_grip.rs` und das Eintragen der Punktwahl ähneln `extrude_grip.rs` und
-  `profile_pick_ui.rs`; die Mitte runder Kanten rechnen `edge_mid` und `points::center` je selbst.
+- ~~**„Bis“ mit einem Ziel, das die Achse genau am Start berührt:** Die Meldung lautet „trifft nicht“
+  statt „liegt in der Platzierungsebene“.~~ Erledigt (2026-12-28): Die Berührung am Start zählt als Treffer bei 0 (`hole_target::quadratic`).
+- ~~**Sehr viele Punkte aus einer Datei:** Eine Datei darf bis zu 1 000 000 Punkte je Bohrung enthalten.
+  Das Öffnen rechnet sie alle und blockiert solange.~~ Erledigt (2026-12-28): Eine Bohrung rechnet höchstens 10 000 Punkte (`hole::MAX_HOLE_POINTS`), darüber meldet der Schritt einen Fehler. Die Datei selbst öffnet weiterhin.
+- **Vorauswahl:** *Erledigt 2026-12-29 (T-A4, gemessen):* Eine gewählte Fläche kommt mit ihrer Klickstelle ins
+  Fenster, eine gewählte Kante zählt nicht. Nur ohne bekannte Klickstelle bleibt der Punkt offen.
+- **Fenster:** „Aus Skizze“ zeigt wie Fusion die Zahl der Punkte und ein Kreuz, das alle abwählt.
+  Bezugskanten zeigen je eine Maßlinie mit dem Wert; in Fusion ist der Wert dort ein Eingabefeld, bei uns
+  nicht. Ob Fusion die Kante selbst einfärbt, ist nicht gemessen.
+- ~~**Fehler am Feld:** Welches Feld einen Fehler hat, erkennt das Fenster am übersetzten Text. Besser
+  wäre eine Fehlerart aus `planora-feature`.~~ Erledigt (2026-12-28): `FeatureError::Hole` trägt die Art (`HoleFault`), das Fenster liest sie über `Feature::hole_fault`.
+- ~~**Doppelter Code:** `hole_grip.rs` und das Eintragen der Punktwahl ähneln `extrude_grip.rs` und
+  `profile_pick_ui.rs`; die Mitte runder Kanten rechnen `edge_mid` und `points::center` je selbst.~~ Erledigt (2026-12-28): gemeinsames `grip_set.rs`, `profile_pick_ui::publish_filter` und `planora_feature::curve_center`.
 
 ### Älterer Bestand, beim Bau gefunden
 
-- **Klick genau auf eine Dreiecksfuge** trifft die Fläche dahinter (`AppState::face_point_under`).
-  0,01 mm daneben stimmt es. Betrifft jedes Fenster, das Flächen wählt.
-- **„Extrudieren“ bleibt neben „Konstruktionsgeometrie“ offen** und nimmt ihr den Klick. Bei „Drehen“
-  nicht geprüft. Die Bohrung schließt das andere Fenster.
-- **`slots_may_move` (`ops.rs`) kennt „Drehen“ nicht:** Ändert man dort Operation oder Körper, bekommen
-  spätere Bezüge ohne gemerkte Kennung vorher keine. Beim Extrudieren und Bohren geschieht das.
-- **Verlorene Vorgabe wird gespeichert:** Hat ein Befehl seine Werkstaste an eine eigene Belegung
-  verloren und ändert man danach eine Taste, steht der Verlust dauerhaft in der Datei.
-- **Frei gewordene Taste:** Ein Plug-in, dessen Vorschlag an einer belegten Taste scheiterte, bekommt
-  sie erst beim nächsten Anmelden.
-- **Kernelmeldungen auf Englisch** (`blend/build.rs`, `blend/error.rs`) nennen Flächen einer Bohrung
-  mit ihrem deutschen Namen. Überall sonst sind die Namen übersetzt.
-- **Knöpfe springen im Querschnitt-Fenster:** Verschwindet der Hinweis „Genaue Kontur wird berechnet …“, rutschen
+- ~~**Klick genau auf eine Dreiecksfuge** trifft die Fläche dahinter (`AppState::face_point_under`).
+  0,01 mm daneben stimmt es. Betrifft jedes Fenster, das Flächen wählt.~~ Erledigt (2026-12-28). Der Strahltest hat keine Fugen mehr (`ray_triangle`).
+- ~~**„Extrudieren“ bleibt neben „Konstruktionsgeometrie“ offen** und nimmt ihr den Klick. Bei „Drehen“
+  nicht geprüft. Die Bohrung schließt das andere Fenster.~~ Nicht nachstellbar (2026-12-28): In beiden Richtungen schließt das andere Fenster, auch bei „Drehen“ (`fenster_nacheinander::extrude_and_revolve_close_the_construction_window`, `construction_window_closes_extrude_and_revolve`); abgesichert, nichts geändert.
+- ~~**`slots_may_move` (`ops.rs`) kennt „Drehen“ nicht:** Ändert man dort Operation oder Körper, bekommen
+  spätere Bezüge ohne gemerkte Kennung vorher keine. Beim Extrudieren und Bohren geschieht das.~~ Erledigt (2026-12-28): `slots_may_move` nutzt `combine_data`, das auch „Drehen“ kennt.
+- ~~**Verlorene Vorgabe wird gespeichert:** Hat ein Befehl seine Werkstaste an eine eigene Belegung
+  verloren und ändert man danach eine Taste, steht der Verlust dauerhaft in der Datei.~~ Erledigt (2026-12-28): Wer eine Aktion ändert, die eine Taste an ein Plug-in verliehen hat, behält diese Taste, auch in der Datei (`keymap::note_edit`; `keymap_plugins::editing_a_lending_action_keeps_the_lent_key`).
+- ~~**Frei gewordene Taste:** Ein Plug-in, dessen Vorschlag an einer belegten Taste scheiterte, bekommt
+  sie erst beim nächsten Anmelden.~~ Erledigt (2026-12-28): Jede Änderung an einer Taste stimmt neu mit den Plug-ins ab; eine frei gewordene Taste kommt ohne neue Anmeldung an (`keymap_plugins::freed_key_reaches_the_plugin_without_a_new_login`).
+- ~~**Kernelmeldungen auf Englisch** (`blend/build.rs`, `blend/error.rs`) nennen Flächen einer Bohrung
+  mit ihrem deutschen Namen. Überall sonst sind die Namen übersetzt.~~ Erledigt (2026-12-29, M-A6): `role_label` im Kernel nennt Bohrungsflächen in der gewählten Sprache.
+- ~~**Knöpfe springen im Querschnitt-Fenster:** Verschwindet der Hinweis „Genaue Kontur wird berechnet …“, rutschen
   OK und Abbrechen hoch. Ein Klick genau in diesem Moment geht daneben. Zwei Tests waren deshalb unter
-  Last manchmal rot; sie warten jetzt auf die Rechnung.
+  Last manchmal rot; sie warten jetzt auf die Rechnung.~~ Erledigt (2026-12-28): Der Platz des Hinweises bleibt frei, die Knöpfe stehen still (`section_dialog::buttons_do_not_jump_when_the_contour_hint_disappears`).
 
 ## TP 13 Etappe 1 – Schale (Zweig `feature/tp13-direkt`)
 
@@ -5440,8 +5544,8 @@ Stand: 2026-12-23. Spec: `specs/2026-12-23-tp13-direkt-aendern-design.md`, Plan:
 - **Sackbohrung mit Spitze:** erledigt mit TP 13 Etappe 2 (`skin.rs`, `beyond_tip`): „Scharfkantig“ nach innen gelingt.
 - **Sehr flache Bögen:** erledigt am 2026-12-23. Dünne Wände an Kreis- und Ellipsenbögen (geprüft mit R 1000, 0,2 bis 2 mm) scheiterten an der Booleschen Differenz (`NotClosed`), weil die Randpolygone neben dem Bogen lagen. Freiformkurven und -flächen sind unverändert.
 - **Tangentiale Berührung** gekrümmter Flächen, die keine Nachbarn sind, lehnt der Kernel wie bisher ab.
-- **Körper nachträglich in eine Schale aufnehmen:** erledigt am 2026-12-23, ebenso für „Extrudieren“, „Drehen“ und „Bohrung“ (`Document::recompute_and_rewire`): Spätere Schritte an diesem Körper bleiben heil, auch beim Herausnehmen. Das Schalenfenster zeigt vor dem Übernehmen keine Zahl der betroffenen Schritte, anders als „Extrudieren“.
-- **Eingabe vor fertiger Vorschau:** Beim Bearbeiten übernimmt die Eingabetaste auch eine Dicke, die sich danach als zu groß erweist. Der Schritt meldet den Fehler, Rückgängig hilft. Wie bei „Extrudieren“.
+- **Körper nachträglich in eine Schale aufnehmen:** erledigt am 2026-12-23, ebenso für „Extrudieren“, „Drehen“ und „Bohrung“ (`Document::recompute_and_rewire`): Spätere Schritte an diesem Körper bleiben heil, auch beim Herausnehmen. ~~Das Schalenfenster zeigt vor dem Übernehmen keine Zahl der betroffenen Schritte, anders als „Extrudieren“.~~ Erledigt (2026-12-28): Das Fenster nennt beim Bearbeiten die Zahl der späteren Schritte, die umgehängt werden (`shell_dialog::edit_shows_the_count_of_affected_later_steps`).
+- ~~**Eingabe vor fertiger Vorschau:** Beim Bearbeiten übernimmt die Eingabetaste auch eine Dicke, die sich danach als zu groß erweist. Der Schritt meldet den Fehler, Rückgängig hilft. Wie bei „Extrudieren“.~~ Erledigt (2026-12-28) für „Schale“: Die Eingabetaste prüft die Dicke vor dem Übernehmen (`shell_dialog::edit_enter_before_the_preview_refuses_a_too_thick_wall`).
 
 ### Nachzumessen in Fusion
 - Rand an schrägen Nachbarn der entfernten Fläche (Entwurf §5.1): Hier liegt er auf der entfernten Fläche oder ihrer Verlängerung.
@@ -5478,7 +5582,7 @@ Stand: 2026-12-23. Spec: `specs/2026-12-23-tp13-direkt-aendern-design.md`, Plan:
 - **Fläche auf Linie oder Achse:** nur Drehung um den Ursprung der Fläche, keine Verschiebung; die Linie steht danach quer zur Fläche und schneidet sie immer. Gemessen ist nur eine Lage („L Oberseite → A senkrechte Kante“, schon rechtwinklig); für schräge Flächen und Achsen ist es aus O18 abgeleitet. Prüfpunkt Handtest.
 - **Messung, Zeile „B Vorderseite → A Oberseite“:** gemessen mit B = 30 mm, nicht 50 mm; in der Messung berichtigt.
 - **Richtung einer Kante** ist die des Kernels (Anfang → Ende). Neurechnen, Laden und eine andere Höhe des Ziels ändern sie nicht (Test `align::an_edge_keeps_its_direction`). Ein Boolescher Schritt kann sie umdrehen; dann kommt der Körper um 180° gedreht an, und „Umkehren“ behebt das. Wie Fusion die Richtung wählt, ist nicht gemessen.
-- **Kein Ausrichten** an Kugel-, Torus- und Freiformflächen sowie an Ellipsen- und Freiformkanten: nicht gemessen, darum ein Fehler mit Grund.
+- **Kein Ausrichten** an Freiformflächen und -kanten: In Fusion leuchten sie auf, haben aber keinen Fangpunkt (gemessen 2026-12-29, T-B21). Kugel, Ring und ovale Kante nehmen ihren Mittelpunkt, der ovale Mantel die Mitte seiner Achse. Nach der Wahl von Kugel, Ring oder ovalem Mantel steht in Fusion nur das Fangzeichen in der Mitte, kein Pfeil (dritter Durchgang); unser Fenster zeichnet hier ebenfalls keinen. Bei uns gilt das nur für gestreckte Zylinder und Kegel: Eine extrudierte Skizzenellipse ist im Kern eine Freiformfläche und hat deshalb keinen Fangpunkt.
 - **Eigene Festlegungen, nicht gemessen:** „Umkehren“ dreht um die mitgedrehte X-Richtung von „Von“, „Winkel“ um die Achse von „Nach“, auch nach dem Umkehren. X folgt auch bei Fangpunkten F8 und nicht der X-Richtung des Benutzerkoordinatensystems. „Von“ muss am bewegten Körper liegen, „Nach“ darf es nicht.
 
 ### Fenster „Ausrichten“ (Task 10)
@@ -5496,18 +5600,18 @@ Eigene Entscheidungen, in Fusion nicht gemessen; Prüfpunkte Handtest:
 
 Sie entstehen, wenn ein Körper je Achse verschieden gestreckt wird. Achse, Richtung, Ausrichten, Ebenen, Messen, Zeichnung, Analyse und STEP gehen wie bei runden Flächen.
 
-- **Keine Rundung und keine Fase** an Kanten einer elliptischen Fläche (Festlegung F6): Die Kugelbahn ist dort keine einfache Kurve. Die Meldung nennt die Fläche.
+- ~~**Keine Rundung und keine Fase** an Kanten einer elliptischen Fläche (Festlegung F6): Die Kugelbahn ist dort keine einfache Kurve. Die Meldung nennt die Fläche.~~ Erledigt (Restpunkte vor dev.10, Aufgabe 5.1; `tests/blend_oval.rs`). Offen: Über dem kleinsten Krümmungsradius kommt eine Meldung mit dem größten Radius; Fusion baut dort teils noch eine Fläche aus mehreren Stücken (Oval 32 × 20, r 7).
 - **Kein Radius, Durchmesser oder Kreismittelpunkt** an einer elliptischen Fläche oder Kante: Es gibt keinen einzelnen Wert. Die Zeichnung schlägt auch keinen vor. „Mittelpunkt“ einer Ellipse geht weiter als Fangpunkt.
-- **Umriss in die Skizze** nur quer oder längs zur Achse, wie bei runden Flächen. Schräge Lagen meldet das Programm mit dem Namen der Fläche.
+- ~~**Umriss in die Skizze** nur quer oder längs zur Achse, wie bei runden Flächen.~~ Erledigt (T-B20, 2026-12-29): Zylinder und Kegel, rund und oval, gehen in jeder Lage und exakt (zwei Mantellinien; beim Blick innerhalb des Kegelwinkels keine). Längen gegen die Fusion-Messung geprüft (`oblique_outlines_match_fusion`). Ein schräg liegender Torus meldet weiter seinen Namen.
 - **Drehprofil ableiten** geht nicht: Eine elliptische Fläche ist keine Drehfläche.
-- **Kegel schräg zu seiner Achse gestreckt:** Er wird als Freiformfläche geschnitten, weil er dann keine einfache Form mehr hat. Berührt er einen anderen Körper nur, kann das Programm ablehnen.
-- **Sehr kleine Überlappung:** Überlappen sich zwei Körper um höchstens 1e-4 mm, kann das Programm ablehnen, wie bei runden Flächen. So dünne Reste lassen sich nicht sicher von einer Berührung unterscheiden.
-- **Kegelspitze genau auf einem Zylindermantel:** kann abgelehnt werden. In der Spitze hat der Kegel keine Normale, der Schnitt hat dort keine klare Richtung.
-- **Extreme Faktoren** wie (100; 0,02; 1): Verknüpfungen können abgelehnt werden. Die flachen Enden sind dann feiner gekrümmt, als die Suche auflöst.
-- **Sehr flach gedrückte Körper in der Zeichnung:** Liegen zwei Kanten näher zusammen, als die Sichtbarkeit unterscheiden kann, kommt die vorhandene Meldung (Beispiel: Quader mit schräger Bohrung, auf 0,28 mm gedrückt).
-- **STEP-Import:** Beim Zurücklesen werden elliptische Flächen zu Freiformflächen, wie bei jeder gezogenen Ellipse aus einem anderen Programm. Form und Volumen bleiben gleich.
-- **Achsenkreuz eines schräg liegenden Ovals:** Das Kreuz in der Zeichnung steht immer waagrecht und senkrecht. Liegt das Oval schräg im Blatt (zum Beispiel um 45° gedreht), reichen beide Linien bis zum Rechteck um das Oval und nicht genau bis zu seinem Rand. Ein mitgedrehtes Kreuz gibt es noch nicht.
-- **Lotrechte Ebene und Tangentialebene** an elliptischen Flächen sind nach den gemessenen Regeln der runden Fläche gerechnet (Normale der Fläche, Bogenlänge auf der Ellipse), nicht in Fusion gemessen.
+- **Kegel schräg zu seiner Achse gestreckt:** Er wird als Freiformfläche geschnitten, weil er dann keine einfache Form mehr hat. Berührt er einen anderen Körper nur, kann das Programm ablehnen. Bleibt so (T-C13): Eine reine Berührung an einer Freiformfläche ist mit deren Genauigkeit nicht von einer kleinen Überlappung zu unterscheiden.
+- ~~**Sehr kleine Überlappung:** Überlappen sich zwei Körper um höchstens 1e-4 mm, kann das Programm ablehnen, wie bei runden Flächen.~~ Überholt (2026-12-29, Paket 6c): Quader, Stab, Kugel, ovaler Stab und Ei, je zwei gegeneinander, gehen ab 3e-5 mm Überlappung in allen Verknüpfungen, Quader und runder Stab ab 1e-5 mm (`a_tiny_overlap_is_a_cut`). Darunter kommt eine Meldung oder es gilt als Berührung: Bei 1e-6 mm liegt die Überlappung in der Modelltoleranz.
+- ~~**Kegelspitze genau auf einem Zylindermantel:** kann abgelehnt werden. In der Spitze hat der Kegel keine Normale, der Schnitt hat dort keine klare Richtung.~~ Erledigt am 29.12.2026 (T-C13, Restpunkte 5.10, `boolean/apex_section.rs`, `tests/stretched_corner_cases.rs`), rund und oval, neben und unter der Spitze. Fast genau an der Berührung (die Kurve verlässt die Spitze in einem sehr schmalen Fächer) bleibt die Meldung.
+- ~~**Extreme Faktoren** wie (100; 0,02; 1): Verknüpfungen können abgelehnt werden. Die flachen Enden sind dann feiner gekrümmt, als die Suche auflöst.~~ Erledigt am 29.12.2026 (T-C13, `boolean/flat.rs`) für Zylinder, Kegel und Kugel: Scheitert der Schnitt, rechnet das Programm im gestreckten Raum noch einmal. Offen: ein so gestreckter Ring mit einer Bohrung; dort bleibt die Meldung. Das Volumen so flacher Freiformflächen zu messen dauert bis zu einer Minute (Testbau).
+- **Sehr flach gedrückte Körper in der Zeichnung:** Liegen zwei Kanten näher zusammen, als die Sichtbarkeit unterscheiden kann, kommt die vorhandene Meldung (Beispiel: Quader mit schräger Bohrung, auf 0,28 mm gedrückt). Bleibt so (T-C13): Die Ursache liegt in der Sichtbarkeit der Zeichnung, nicht im Kernel.
+- ~~**STEP-Import:** Beim Zurücklesen werden elliptische Flächen zu Freiformflächen.~~ Erledigt (T-B22, 2026-12-29): Eine entlang ihrer Normale gezogene Ellipse und der von uns geschriebene ovale Kegel kommen als ovale Flächen zurück, auch ohne Naht in der Datei. Ein ovaler Kegel aus einem anderen Programm mit anderer Freiform-Einteilung bleibt Freiform. Das gilt auch beim Öffnen alter Dateien mit STEP-Körpern: Form und Verweise bleiben, die Fläche heißt jetzt oval.
+- **Achsenkreuz eines schräg liegenden Ovals:** Das Kreuz in der Zeichnung steht immer waagrecht und senkrecht. Liegt das Oval schräg im Blatt (zum Beispiel um 45° gedreht), reichen beide Linien bis zum Rechteck um das Oval und nicht genau bis zu seinem Rand. Ein mitgedrehtes Kreuz gibt es noch nicht. Über die Schnittstelle von Fusion nicht messbar (T-B19); steht in der Liste der Fensterfragen (`plans/2026-12-29-fusion-fensterfragen.md`). Bis dahin bleibt es so.
+- **Lotrechte Ebene und Tangentialebene** an elliptischen Flächen sind nach den gemessenen Regeln der runden Fläche gerechnet (Normale der Fläche, Bogenlänge auf der Ellipse). *Gemessen 2026-12-29 (E32):* Fusion nimmt den ovalen Mantel für die lotrechte Ebene an, legt sie aber in den Ursprung, auch bei Abstand 5. Das ist offensichtlich ein Fehler und kein Vorbild; unser Verhalten bleibt. Die Tangentialebene am Oval ist nicht gemessen.
 
 ### Fenster „Maßstab“ (Task 16)
 In Fusion nicht gemessen, eigene Festlegungen; Prüfpunkte Handtest:
@@ -5520,12 +5624,15 @@ In Fusion nicht gemessen, eigene Festlegungen; Prüfpunkte Handtest:
 - **OK bei lauter Faktoren 1** ist gesperrt, weil sich nichts ändert. Nur ein vorhandener Schritt mit Faktor 1 lässt sich unverändert bestätigen.
 
 ### Zusammen mit der Schale (Merge mit TP 13, 2026-12-24)
-- **Schale, „Fläche versetzen“ und „Fläche ersetzen“ an elliptischen Flächen** lehnt das Programm mit dem Namen der Fläche ab, auch wenn nur ein Nachbar am Körper elliptisch ist: Die versetzte Fläche ist keine elliptische mehr, gleichmäßig dick ginge es nur genähert (wie bei Freiformflächen).
+- ~~**Schale und „Fläche versetzen“ an einer elliptischen Fläche oder Freiformfläche.**~~ Erledigt am 29.12.2026 (Restpunkte 5.4 bis 5.6, `tests/face_offset_free.rs`, `tests/shell_free.rs`). „Fläche ersetzen“ und „Flächen verschieben“ gehen an ovalen Flächen seit 5.2, an Körpern mit Freiformflächen noch nicht. Verjüngen geht an einem Körper mit ovalen Flächen weiter nicht. Noch offen:
+  - „Fläche versetzen“ mit so großem Maß, dass eine Kante oder Fläche verschwindet: Meldung, wie bei Fusion.
+  - Schale „Abgerundet“ nach außen, wenn Freiformkanten an einer Ecke zusammentreffen und der Körper auch einspringende Kanten hat, die Öffnung gekrümmt ist oder der Körper über ihre Ebene hinausreicht: Meldung.
+  - Schale über die Spitze eines ovalen Kegels: Meldung.
 - **Dateiformat:** Schale 44, versetzte und ersetzte Flächen 45, die Bohrung 46, die Schritte aus TP 9 47, Teilen und Kombinieren 48, „Gewinde“ und eigene Gewinde 49, „Flächen verschieben“ 50, „Verjüngung“ 51. Es gilt die höchste Nummer, die das Dokument braucht.
 - **Kette eines Körpers:** Eine Schale mit mehreren Körpern zählt je Körper, wie „Verschieben“. Bei einem abgetrennten Stück steht nicht fest, von welchem Körper es stammt; „In Zeitachse suchen“ wählt dann die Schritte aller Körper der Schale.
 - **Menü „Bearbeiten“ in niedrigen Fenstern:** Bei etwa 600 Punkten Höhe passen nicht alle Einträge ins Bild; das Menü rollt dann mit dem Mausrad und folgt den Pfeiltasten.
 - **„Automatisch“ nach „Maßstab“:** Die Zahl der Extrusion oder Rundung passt nicht mehr zum Weg der Fläche; „Drücken/Ziehen“ legt deshalb einen neuen Versatz an. An verschobenen und ausgerichteten Körpern ändert es weiter den Ursprung (Ausnahme: nächster Punkt), an einer Kopie entsteht ein neuer Versatz. In Fusion nicht gemessen.
-- **„Automatisch“ nach einer Bewegung mit Bezug auf der gezogenen Fläche** (Ausrichten „Von“, Punkt zu Punkt, Punkt zu Position, Drehen um eine ihrer Kanten): Auch hier entsteht ein neuer Versatz, sonst bliebe die gezogene Fläche stehen und die Gegenseite wanderte. In Fusion nicht gemessen.
+- **„Automatisch“ nach einer Bewegung mit Bezug auf der gezogenen Fläche** (Punkt zu Punkt, Punkt zu Position, Drehen um eine ihrer Kanten): Auch hier entsteht ein neuer Versatz, sonst bliebe die gezogene Fläche stehen und die Gegenseite wanderte. In Fusion nicht gemessen. Für „Ausrichten“ gilt das seit 2026-12-29 nicht mehr, siehe T-B26 unten.
 - **„Fläche ersetzen“ liest seine Zielfläche:** Der Schritt lässt sich in der Zeitleiste nicht vor den Schritt ziehen, der den Zielkörper zuletzt geändert hat.
 - **„Löschen“ im Baum, während eine Skizze bearbeitet wird,** meint den Schritt, der den Körper angelegt hat, mit der üblichen Rückfrage zu Abhängigem.
 
@@ -5534,17 +5641,17 @@ In Fusion nicht gemessen, eigene Festlegungen; Prüfpunkte Handtest:
 - **Körper kopieren gilt je Dokument:** Strg+V fügt Körper nur im Dokument ein, aus dem sie stammen; in einem anderen Tab sagt es das. Grund: Eine Kopie hängt am Original im selben Verlauf. In Fusion nicht gemessen.
 
 Bekannte Grenzen, älter als TP 9 (dieselben Körper scheitern ohne die neuen Schritte genauso):
-- **M1, STEP lesen:** Manche selbst geschriebenen Dateien mit angeschnittenem Torus werden abgelehnt („Parameterbereich … mehr als einen Umlauf“), wenn der abgerollte Rand über mehr als eine Periode reicht (`read/topo.rs`); 4 von 150 Versuchen. Beispiel: Torus (4,432; 1,383) minus Quader bei (-2,060; -5,230; -2,022), Größe (5,650; 8,356; 3,360).
-- **M2, dünne Spitze im Netz:** Eine sehr dünne Spitze kann im Anzeigenetz fehlen; Netz geschlossen, exakter Körper richtig. Beispiel: Kegel (6,702361; 3,7255704) minus Kugel r 4,439 bei (2,34052; -0,58374; -0,14121): Netzvolumen 75,59 statt 75,71.
-- **M3, STEP lesen:** „Kante läuft falsch herum“ bei einem von 520 Zufallskörpern.
-- **M4, Masseneigenschaften:** Einer von 520 gültigen Zufallskörpern meldet „nicht messbar“.
-- **M5, Randkurve am Torus:** Die Randkurve einer Booleschen Operation an einem Torus ist eine Näherung innerhalb der Modelltoleranz; angezeigte Maße können deshalb um einige 1e-6 mm abweichen. Beispiel: Torus (200; 50) minus Quader ab x = 20 zeigt 100,0000045 statt 100.
+- ~~**M1, STEP lesen:** Angeschnittener Torus wird abgelehnt („mehr als einen Umlauf“).~~ Erledigt (T-B23, 2026-12-29): Ein Rand, der die Fläche nicht umläuft und sich nicht überdeckt, darf abgerollt über eine Periode hinaus reichen. 600 Zufallskörper: vorher 9 abgelehnt, jetzt keiner; von weiteren 1800 scheitert noch einer (Zylinder, dessen Rand sich knapp überdeckt).
+- ~~**M2, dünne Spitze im Netz.**~~ Nicht mehr nachstellbar (T-B25, 2026-12-29): Im Beispiel liegen alle Ecken im Netz, und das Volumen nähert sich mit der Sehnentoleranz dem unabhängig gerechneten Wert 75,7107 (0,05 mm: 75,637; 0,002 mm: 75,707). Test `a_thin_crescent_of_a_cone_minus_a_sphere_is_not_lost`.
+- **M3, STEP lesen:** „Kante läuft falsch herum“ bei einem von 520 Zufallskörpern. Der Körper von damals ist nicht aufgeschrieben. Unter 2400 neuen (2026-12-29) kam die Meldung nicht vor; ein verwandter Fehler dicht am Pol einer Kugel („verdreht“) ist behoben (T-B24).
+- **M4, Masseneigenschaften:** Einer von 520 gültigen Zufallskörpern meldet „nicht messbar“. Unter 2400 neuen Zufallskörpern (2026-12-29) kein Fall; ohne den Körper von damals nicht weiter zu untersuchen.
+- **M5, Randkurve am Torus:** Die Randkurve einer Booleschen Operation an einem Torus ist eine Näherung innerhalb der Modelltoleranz; angezeigte Maße können deshalb um einige 1e-6 mm abweichen. Beispiel: Torus (200; 50) minus Quader ab x = 20 zeigt 100,0000045 statt 100. Bleibt so (T-C12, 2026-12-29): Der Schnitt eines Rings mit einer Ebene ist im Allgemeinen eine Kurve vierten Grades ohne geschlossene Form, auch als NURBS nicht genau darstellbar. Kreise (Ebene quer zur Achse oder durch sie) sind genau. Gemessen am Ring 200/50 für x = 20 bis 220: höchstens 7e-6 mm neben beiden Flächen, erlaubt sind 1e-5 mm. Genau an der inneren Berührung (x = 150) kommt eine Meldung.
 
 ## TP 9 zusammen mit TP 11 – Bohrung an bewegten, kopierten und skalierten Körpern (2026-12-25)
 
 - **Kosmetische Gewinde gehen mit dem Körper (eigene Entscheidung):** Verschieben, Ausrichten und Maßstab bilden die Linie genauso ab wie den Körper; bei „Nicht einheitlich“ wird sie also oval und ihre Steigung gestreckt. Eine Kopie hat ihr eigenes Gewinde, ein entfernter Körper keines. Das gilt genauso für den Schritt „Gewinde“, auch bei Teillängen. Bezeichnung und Maße in den Schritten „Bohrung“ und „Gewinde“ bleiben unverändert: Ein auf das Doppelte skaliertes M10 heißt dort weiter M10. Ändert ein späterer Schritt die Fläche selbst (etwa „Fläche versetzen“), entfällt die Linie dort. Nach „Flächen verschieben“ geht die Linie des Schritts „Gewinde“ mit einer seitlich verschobenen Wand mit, die einer Gewindebohrung entfällt; gekippt entfallen beide. Wandert nur ein Nachbar wie der Deckel, bleibt die Linie, soweit ihre Wand noch steht. Auch die Vorschau der drei Fenster nimmt die Linie mit. Der kleine Abstand der Linie zur Wand (0,02 mm) bleibt beim Skalieren gleich. In Fusion nicht gemessen.
-- **Drücken/Ziehen an einem ausgerichteten Körper (Bezüge, die nur halb mitwandern):** Hängt die Bewegung an der gezogenen Fläche, ändert Q nicht die Zahl der Extrusion, sondern legt einen neuen Versatz an, damit die Fläche unter der Hand wandert. Erkannt werden Bezüge direkt am Körper (Fläche, Kante, Ende einer Kante, Fangpunkt darauf). Nicht erkannt werden die Mitte einer Kante, die auf der gezogenen Fläche endet (sie wandert nur um die Hälfte mit), und ein Punkt, eine Achse oder ein Benutzerkoordinatensystem, die als eigener Schritt an der Fläche hängen. Dann ändert Q die Zahl der Extrusion, und der Körper verschiebt sich dabei mit seinem Bezug. Das Ergebnis ist gültig und mit Strg+Z zurückzunehmen.
-- **„Bis“ an einer ovalen Fläche:** Geht nicht; die Meldung nennt die Fläche. In einen ovalen Körper bohren geht, auch durch die ovale Seite hinaus („Alle“). Fusion-Verhalten nicht gemessen.
+- **Drücken/Ziehen an einem ausgerichteten Körper (T-B26):** *Gemessen 2026-12-29:* Nach „Ausrichten“ an einer Ecke der Deckfläche oder an der Mitte einer senkrechten Kante ändert Q auf der Deckfläche die Extrusion, ohne neuen Schritt. Die gewählte Stelle bleibt am Ziel, die Gegenseite wandert (bei der Kantenmitte beide Seiten). Bei uns entstand an der Ecke ein neuer Versatz; jetzt ist es wie in Fusion (Test `an_aligned_corner_stays_at_its_target`). Für „Von“ an der ganzen Fläche oder Kante ist es abgeleitet, nicht gemessen. Ein Klick auf eine Stelle mit Konstruktionspunkt oder -achse nimmt in Fusion die Ecke bzw. Kante des Körpers; ein Benutzerkoordinatensystem als Bezug ist nicht geprüft. Die Bewegungen von „Verschieben/Kopieren“ (Punkt zu Punkt, Punkt zu Position, Drehen um eine Kante) sind nicht gemessen und legen weiter einen neuen Versatz an, wenn ihr Bezug auf der gezogenen Fläche liegt.
+- ~~**„Bis“ an einer ovalen Fläche:** Geht nicht.~~ Erledigt am 28.12.2026 (T-B4, T-A22, T-C17, Restpunkte 5.8, `tests/hole_any_target.rs`): Torus, ovale Flächen und Freiform sind Ziele. Der Boden ist ein Abdruck der Zielfläche; deckt sie den Querschnitt nicht ganz ab, kommt eine Meldung.
 - **Reihenfolge in der Zeitleiste:** Die Bohrung liest auch die Körper ihrer Platzierung, ihrer Bezugskanten und ihres Ziels. Ein Schritt, der einen davon verbraucht, lässt sich nicht davor ziehen (wie bei „Fläche ersetzen“).
 - **Drücken/Ziehen an der Wand einer Bohrung:** legt wie bisher einen neuen Versatz an und ändert nicht den Durchmesser der Bohrung (Stand aus TP 11, hier nicht geändert).
 
@@ -5559,18 +5666,22 @@ Stand: 2026-12-26. Plan: `plans/2026-12-26-tp13-etappe4-verjuengung.md`, Messwer
 
 ### In Fusion nicht gemessen
 - Winkel von −89° bis 89°.
-- Rundungen zwischen geneigten und stehenden Ebenen behalten ihren Radius, auch am Deckel. Gemessen ist nur die senkrechte Ecke.
-- Eckrundungen längs der Zugrichtung werden an einer Trennfuge zu Kegeln, nur so passen beide Seiten zusammen.
+- ~~Rundungen zwischen geneigten und stehenden Ebenen behalten ihren Radius, auch am Deckel.~~ Am 28.12.2026 gemessen (T-B29): stimmt.
+- ~~Eckrundungen längs der Zugrichtung werden an einer Trennfuge zu Kegeln.~~ Gemessen: Es sind gekippte Zylinder mit dem alten Radius. Umgestellt mit Restpunkte 4.7. Kegel bleiben nur, wo sich die Zylinder an der Fuge um 0,00001 bis 0,0002 mm verfehlen (kleine oder fast gleiche Winkel, bei Radius 5 etwa 0,3° und 0,2°).
 - Eine Kante als Trennwerkzeug neigt die gewählten Flächen, an denen sie liegt, ohne sie zu teilen.
 - Sind bei „Beide“ beide Außenkanten fest, kommt eine Meldung.
 - Vorgaben beim Öffnen: Feste Ebene, Eine Seite, Relativ, Tangentenkette an, 0°.
 - Die Tangentenkette lässt Ebenen quer zur Zugrichtung aus, etwa den Deckel hinter einer runden Kante. Selbst gewählt, geben sie eine Meldung.
 
 ### Lücken gegen Fusion (Meldung, nie ein falscher Körper)
-- Nur eine Seite neigen, wenn der Deckel rundum verrundet ist.
-- Nur eine Seite auf beiden Seiten der Ebene neigen, wenn der Körper Eckrundungen hat und die Tangentenkette aus ist.
-- Ein ganz verrundeter Körper mit Teilung.
-- In diesen Fällen hilft es, die Verjüngung vor die Rundung zu setzen.
+- ~~Nur eine Seite neigen, wenn der Deckel rundum verrundet ist; nur eine Seite beiderseits der Ebene neigen, wenn der Körper Eckrundungen hat; ein ganz verrundeter Körper mit Teilung.~~ Erledigt mit Restpunkte 4.7 (28.12.2026): Alle acht Fälle aus T-B29 und die Fälle mit einzelner Rundung oder Fase aus T-D2 stimmen auf 0,001 mm³ mit Fusion (`tests/face_reblend.rs`).
+- ~~Fase rund um eine Kante über gekippten Eckrundungen (erst runde Ecken, dann Verjüngung, dann Fase am Deckel).~~ Erledigt am 28.12.2026 (`tests/taper_chamfer.rs`): Jeder Randpunkt der Fase liegt auf 0,00001 mm im eingestellten Abstand zur alten Kante.
+- **Spätere Schritte hinter gekippten Eckrundungen:** Schale, „Fläche versetzen“, „Fläche ersetzen“, „Flächen verschieben“ und eine zweite Verjüngung gehen (`tests/face_skins.rs`). **Alte Dateien:** Von drei Fällen, die mit den früheren Kegeln gingen, meldet noch einer einen Fehler:
+  - Nur eine Wand versetzen, wenn oben und unten verschieden geneigt ist (5° und 3°): Zwischen den beiden Fugen bliebe ein 0,02 mm langes Kantenstück, zu kurz für die Eckrundung. Mit gleichen Winkeln geht es.
+  - ~~Schale mit einer Fase rund um den Deckel, wenn der Deckel stehen bleibt.~~ Erledigt am 29.12.2026 (Restpunkte 5.5).
+  - ~~Schale nach außen mit „Abgerundet“ über der gekippten Ecke (Ellipse).~~ Erledigt am 29.12.2026 (Restpunkte 5.6).
+- ~~Freiformrundungen an geneigten Flächen (schräger Zylinderrand) werden nicht entfernt und neu gebildet.~~ Erledigt am 28.12.2026 (T-C15), wenn die Fläche aus einem Rundungs- oder Fasenschritt stammt. Ohne Flächenmarke (STEP), mit veränderlichem Radius oder ungleichen Schenkeln bleibt die Meldung.
+- **Gezeichnete Schräge:** Eine schräge Linie im Profil sieht aus wie eine Fase. Beim Verjüngen bleibt sie liegen, eine Fase aus einem Fasenschritt wird neu gesetzt. Unterschieden wird an der Flächenmarke. In Fusion nicht gemessen.
 
 ### Hinweise
 - **Gewinde:** Eine geneigte Gewindewand ist ein Kegel, die Gewindelinie verschwindet dort wie nach „Fläche versetzen“.
@@ -5583,7 +5694,7 @@ Stand: 2026-12-25. Plan: `plans/2026-12-25-tp13-flaechen-verschieben.md`, Messwe
 ### Bewusst anders als Fusion (mit dem Plan freigegeben)
 - **A1:** Ein Schritt bewegt entweder Körper oder Flächen. Fusions Schnittstelle nimmt gemischt nur den Körper und lässt die Fläche still weg.
 - **A2:** Beim Bearbeiten steht „Objekt verschieben“ fest; sonst verlören spätere Schritte ihre Bezüge.
-- **A3:** Ovale Flächen und Freiformflächen lassen sich nicht verschieben, wie bei „Fläche versetzen“; es kommt eine Meldung.
+- **A3:** Freiformflächen lassen sich nicht verschieben, es kommt eine Meldung. Ovale gehen seit 28.12.2026 (Restpunkte 5.2), Versetzen geht an beiden seit 29.12.2026 (5.4).
 
 ### In Fusion nicht geprüft (nur im Fenster zu sehen)
 - „Kopie erstellen“ fehlt bei „Flächen“.
@@ -5607,24 +5718,24 @@ Stand: 2026-12-24. Plan: `plans/2026-12-24-tp13-etappe2-flaechen.md`, Messwerte:
 
 ### Lücken gegen Fusion
 - **„Flächen verschieben“:** erledigt am 25.12.2026, siehe den Abschnitt „TP 13 – Flächen verschieben“ darüber.
-- **Freiform** irgendwo am Körper wird abgelehnt, wie bei der Schale.
-- **Rundung oder Fase um eine gekippte Bohrung:** Meldung; die Fläche wäre weder Torus noch Kegel.
+- **Freiform** irgendwo am Körper wird abgelehnt, außer Rundungen und Fasen aus einem eigenen Schritt (28.12.2026, T-C15).
+- ~~**Rundung oder Fase um eine gekippte Bohrung.**~~ Erledigt (Restpunkte 4.2). Seit 28.12.2026 lassen sich die Flächen daran auch versetzen, ersetzen und verschieben.
 - **Fenster „Drücken/Ziehen“ ohne Auswahl:** Ein Klick in eine Profilfläche wählt das Profil (seit dem Handtest vom 24.12.2026). Über einer Körperfläche gilt das nur für Profile, die auf ihr liegen und noch keinen Schritt haben, weil fertige Skizzen hier sichtbar bleiben (Fusion blendet sie aus). Das Profil unter dem Zeiger wird noch nicht hervorgehoben.
-- **Radius an einer Rundung:** kein Pfeil in der Ansicht, nur das Zahlenfeld.
-- **Vorschau** rechnet Schritte, die an Körpern hinter der geänderten Extrusion hängen, mit den alten Bezügen; das Übernehmen hängt sie um. Ändert sich die Zahl der Körper, kann beides kurz abweichen.
+- ~~**Radius an einer Rundung:** kein Pfeil in der Ansicht, nur das Zahlenfeld.~~ Erledigt; Rundung und Fase haben einen Pfeil (2026-12-29).
+- ~~**Vorschau** rechnet Schritte, die an Körpern hinter der geänderten Extrusion hängen, mit den alten Bezügen.~~ Trifft nicht mehr zu (geprüft 2026-12-29, T-B28): Vorschau und Übernehmen rechnen gleich, auch wenn sich die Zahl der Körper ändert.
 
 ### Nachzumessen in Fusion
 - „Automatisch“ bei Fasen und bei Extrusionen „Symmetrisch“ und „Zwei Seiten“: Hier entsteht ein neuer Versatz.
 - „Automatisch“ an einer schon versetzten oder ersetzten Fläche: Hier entsteht ein weiterer Versatz.
 - Oberseite mit einer Tasche durch eine Ebene unterhalb des Taschenbodens ersetzen.
 - Schräg gekippte Bohrung ab etwa 8,9 Grad an schrägen Nachbarn.
-- Verbundener Zapfen, dessen Extrusionsabstand mit Q negativ wird: Hier verschwindet der Zapfen ohne Meldung, es entsteht keine Tasche, und an der Oberseite bleiben zusätzliche Teilflächen.
+- ~~Verbundener Zapfen, dessen Extrusionsabstand mit Q negativ wird: Teilflächen an der Oberseite.~~ Veraltet (T-D4, 2026-12-29): Seit dem Verschmelzen der Nähte (M-E4) bleiben keine Teilflächen. Volumen und Flächenzahl stimmen mit der Messung in Fusion überein (Quader 40 × 30 × 20, Zapfen r 4: Abstand −3 ergibt 24000 mm³ und 6 Flächen, −25 ergibt 24251,327 und 8), auch bei gespeicherten Schritten aus alten Dateien; Test `a_joined_pin_with_a_negative_distance_leaves_no_partial_faces`. Dass der Zapfen ohne Tasche verschwindet, ist in Fusion genauso.
 
 ### Kleinigkeiten aus der Gesamtprüfung (2026-12-24)
-- „Fläche ersetzen“ weist eine Zielfläche am selben Körper nur beim Wählen des Ziels ab. Wird danach eine Quellfläche an diesem Körper gewählt, kommt erst „Die Zielfläche ist zu klein“.
-- Q ohne Auswahl, dann Klick auf einen Netzkörper: „Fläche versetzen“ öffnet sich mit leerer Wahl, ohne den Hinweis zu Netzkörpern (nur gelesen, nicht nachgestellt).
+- ~~„Fläche ersetzen“ weist eine Zielfläche am selben Körper nur beim Wählen des Ziels ab. Wird danach eine Quellfläche an diesem Körper gewählt, kommt erst „Die Zielfläche ist zu klein“.~~ Erledigt (2026-12-28): Auch eine Quellfläche am Körper des Ziels wird schon beim Wählen abgewiesen (`replace_face_dialog::source_on_the_body_of_the_target_is_refused_when_picked`).
+- ~~Q ohne Auswahl, dann Klick auf einen Netzkörper: „Fläche versetzen“ öffnet sich mit leerer Wahl, ohne den Hinweis zu Netzkörpern (nur gelesen, nicht nachgestellt).~~ Erledigt (2026-12-28): Der Hinweis zu Netzkörpern steht jetzt da (`press_pull::mesh_face_from_q_says_why_nothing_is_picked`).
 - „Drücken/Ziehen“, „Fläche versetzen“ und „Fläche ersetzen“ haben keinen Knopf in der Werkzeugleiste und keinen Eintrag in der Rechtsklick-Liste einer Fläche. Das Rad hat „Drücken/Ziehen“.
-- Kein Test für einen schnellen Griffzug über den Punkt, an dem eine Tasche zum Zapfen wird.
+- ~~Kein Test für einen schnellen Griffzug über den Punkt, an dem eine Tasche zum Zapfen wird.~~ Erledigt (2026-12-28): Test ergänzt (`press_pull::fast_grip_pull_across_the_pocket_tenon_switch`); ein Fehler ließ sich nicht nachstellen.
 
 ## TP 13 Etappe 3 – Teilen und Kombinieren (Zweig `feature/tp13-direkt`)
 
@@ -5635,15 +5746,17 @@ Stand: 2026-12-25. Plan: `plans/2026-12-24-tp13-etappe3-teilen-kombinieren.md`, 
 - **Silhouette „Nur Flächen teilen“ (S4, S7):** Fusion scheitert dort. PlanoraCAD teilt an derselben Ebene, die Fusion beim Volumen nimmt.
 - **„Körper mit Wandung teilen“ an offenen Kisten (S11):** Fusion baut einen Falz von 1 mm. PlanoraCAD meldet, dass das nicht geht; am geschlossenen Hohlkörper geht es.
 - **Freiformflächen** als Werkzeug und als zu teilende Fläche: Meldung. Splines in Skizzen gehen als Werkzeug (P17).
-- **Ovale Zylinder und Kegel** (entstehen durch ungleichmäßigen Maßstab, TP 9) gehen nicht als Teilungswerkzeug; „Silhouette geteilt“ geht an Körpern mit solchen Flächen nicht. Beides gibt eine Meldung. Grund: Der Kernel rechnet ihre Schnitte und Silhouetten für das Teilen noch nicht.
+- ~~**Ovale Zylinder und Kegel** gehen nicht als Teilungswerkzeug und nicht bei „Silhouette geteilt“.~~ Erledigt am 28.12.2026 (T-C16, Restpunkte 5.7, `tests/split_oval.rs`); die Schnittflächen bleiben genau oval. Freiformflächen gehen seit 29.12.2026 auch (Restpunkte 5.9, `tests/parting_free.rs`): Silhouette, Körper teilen, Fläche teilen. „Erweitern“ verlängert eine gezogene Fläche in gerader Richtung beliebig, in krummer höchstens um die Hälfte ihres letzten Stücks, sonst Meldung. Wie weit Fusion geht, ist nicht gemessen. Kreuzen sich Umrisslinien (Sattel), kommt eine Meldung.
+- **Silhouette längs eines runden Zylinders mit schrägem Deckel:** Die Höhe der Trennebene kommt aus Proben und kann bei runden Wänden etwas neben der genauen Stelle liegen; bei ovalen wird sie genau gerechnet. Rund bleibt es so, damit sich alte Modelle nicht ändern.
+- ~~**Silhouette, Kanten mit rückwärts laufender Kurve:** Steht eine runde Fläche an ihrem Rand längs der Ansicht (Halbkugel von oben) und läuft die Kurve der Kante rückwärts, bestimmt `Body::facing` in `parting.rs` die falsche Seite, und die Trennlinie fehlt.~~ Gefunden am 29.12.2026 und am selben Tag für alle Flächen behoben (`tests/parting.rs`, `half_balls_part_at_their_rim`). Alte Modelle sind nicht betroffen: In der letzten veröffentlichten Version dev.9 gab es „Silhouette geteilt“ noch nicht.
 - **Nächstgelegener Punkt am Zylinder (Q11c, Q17b):** Fusion lehnt manche Kurven ohne erkennbare Regel ab. PlanoraCAD lotet sie auf die Fläche.
 - **Reihenfolge der neuen Körper** im Browser: nach Größe; Fusion hat keine feste Regel (P3, P25). Beim Verbinden behält das Stück mit dem Ziel den Platz.
 - **Aneinandergrenzende Werkzeugflächen** beim Körperteilen lehnt Fusion ab; PlanoraCAD teilt nacheinander.
 - **„Neue Komponente“** beim Kombinieren fehlt bis TP 17.
 
 ### Kleinigkeiten aus der Gesamtprüfung (2026-12-25)
-- Werden mehrere Körper ohne „Teilungswerkzeug(e) erweitern“ geteilt und das Werkzeug geht nur durch einen davon ganz durch, bleibt der andere ohne Hinweis ganz.
-- Tauschen zwei Stücke desselben Körpers ihre Größenfolge, tauschen sie auch ihre Kennung (wie bei Extrusionen).
+- ~~Werden mehrere Körper ohne „Teilungswerkzeug(e) erweitern“ geteilt und das Werkzeug geht nur durch einen davon ganz durch, bleibt der andere ohne Hinweis ganz.~~ Erledigt (2026-12-29, T-A19): Er bleibt ganz, der Schritt warnt. Fusion leert ihn dort (Volumen 0, gemessen); das ist ein Fehler und nicht nachgebaut.
+- ~~Tauschen zwei Stücke desselben Körpers ihre Größenfolge, tauschen sie auch ihre Kennung (wie bei Extrusionen).~~ Bewusst so (2026-12-28): Ein Stück hat keine andere Identität, die eine Änderung und das Laden übersteht; eine Zuordnung nach der Vorgeschichte ergäbe nach dem Laden etwas anderes. Abgesichert durch `split::keys_follow_the_size_order_also_after_loading`.
 - Die Vorschau färbt die Stücke, das Werkzeug aber nicht rot wie Fusion; es ist als Auswahl hervorgehoben.
 
 ## TP 12 Etappe 1 – Körper anordnen und spiegeln (Zweig `feature/tp12-muster`)
@@ -5663,9 +5776,10 @@ Stand: 2026-12-26. Spec `specs/2026-12-26-tp12-muster-design.md`, Messwerte `spe
 - **„Verbinden“ beim Spiegeln:** Eigene Farben der gespiegelten Hälfte werden nicht übernommen.
 
 ### Lücken gegen Fusion (spätere Etappen)
-- Flächen, Schritte, Berechnungsart, Bohrungen und Gewinde. (Pfad und Konstruktionselemente: Etappe 2.)
+- ~~Flächen, Schritte, Berechnungsart, Bohrungen und Gewinde. (Pfad und Konstruktionselemente: Etappe 2.)~~ erledigt mit den Etappen 2 bis 5 (`pattern/features.rs`, `pattern/faces.rs`, `pattern/threads.rs`).
 - ~~Gewindelinien an Kopien (`hole_wall.rs`, Etappe mit den Bohrungen).~~ erledigt mit Etappe 5.
-- Die Grenze von 900 Exemplaren gilt je Körper; eine Gesamtgrenze für viele Körper zugleich fehlt.
+- ~~Die Grenze von 900 Exemplaren gilt je Körper; eine Gesamtgrenze für viele Körper zugleich fehlt.~~ Erledigt (2026-12-28, M-C3): 10 000 Exemplare bei Körpern und Konstruktion, 1024 bei Arbeitsschritten und Flächen (so weit in Fusion gemessen), dazu eine Gesamtgrenze in Flächen über alle Körper (`pattern/layout.rs`). Die Skizze behält 900, dort nicht nachgemessen.
+- ~~**Viele Löcher als Arbeitsschritt sind langsam:** Jede Kopie rechnet am ganzen Körper, die Zeit wächst mit dem Quadrat. Im Testbau 256 Löcher 13 s, 484 Löcher 50 s, „Optimiert“ 256 Löcher 71 s; Fusion braucht für 1024 Löcher 0,1 s. Das Fenster steht so lange. Abhilfe: Werkzeuge, die sich nicht berühren, zusammen abziehen, oder die Rechnung abbrechbar im Hintergrund.~~ Erledigt (2026-12-29): Werkzeuge, die sich nicht berühren, gehen zusammen ab (`combine.rs`, `Subtract`; `pattern/faces.rs`, `paste_together`). Testbau: 256 Löcher 1,0 s, 484 Löcher 2,9 s, 1024 Löcher 12 s, „Optimiert“ 256 Löcher 5,1 s. Offen: Die eine Boolesche Operation wächst weiter mit dem Quadrat (1024 Löcher rund 10,6 s); bei „Optimiert“ braucht `PasteTool::fit` (`face_ops/paste.rs`) 15 ms je Lage. Verbinden rechnet weiter einzeln, ebenso Löcher, die sich berühren.
 - Komponenten kommen mit TP 17.
 
 ## TP 12 Etappe 2 – Anordnung auf Pfad, Ebenen, Achsen und Punkte (Zweig `feature/tp12-muster`)
@@ -5673,7 +5787,7 @@ Stand: 2026-12-26. Spec `specs/2026-12-26-tp12-muster-design.md`, Messwerte `spe
 Stand: 2026-12-26. Plan `plans/2026-12-26-tp12-etappe2.md`, Messwerte wie Etappe 1 (Abschnitt Etappe 2).
 
 ### Am Fusion-Fenster noch nachzusehen
-- **Startpunkt (F2):** Angenommen wird ein Wert von 0 bis 1 ab dem Pfadende, das den Objekten näher liegt. So rechnet die Schnittstelle von Fusion; die Beschriftung im Fenster ist nicht abgelesen.
+- **Startpunkt (F2):** Angenommen wird ein Wert von 0 bis 1 ab dem Pfadende, das den Objekten näher liegt. So rechnet die Schnittstelle von Fusion; die Beschriftung im Fenster ist nicht abgelesen. *Gemessen 2026-12-29 (M-D1):* Das Feld heißt „Startpunkt“, geht von 0 bis 1 und ist mit der Stelle nahe am Objekt vorbelegt; 0 war der Anfang der ersten Linie. *Dritter Durchgang (F34):* Liegt das Objekt am anderen Pfadende, steht der Startpunkt auf 0,00, und Pfeil und Zählung beginnen dort. 0 ist also das nähere Pfadende, wie bei uns.
 - **Tangentenkette:** Ob ein Klick auf eine Kurve in Fusion die glatt anschließenden mitnimmt. Angenommen: ja, wie bei den anderen Pfadfeldern.
 
 ### Bewusst so
@@ -5684,10 +5798,10 @@ Stand: 2026-12-26. Plan `plans/2026-12-26-tp12-etappe2.md`, Messwerte wie Etappe
 - **Skizze:** Der Pfad liegt in derselben Skizze und darf nicht Teil der Vorlage sein.
 
 ### Klein
-- Die Liste der Maße in der Skizze nennt den Pfadabstand „Abstand 1“.
-- „In Browser suchen“ klappt bei einer Ebenen-, Achsen- oder Punktkopie den Ordner „Körper“ auf statt „Konstruktion“ (`find_in.rs`, `history_bar/model.rs`).
-- „Umkehren“ von Hand geht verloren, wenn man danach eine weitere Kurve zum Pfad nimmt: Die Reihe beginnt wieder am näheren Ende (`pattern_dialog/path.rs`, `sketch_pattern.rs`).
-- Wird ein geschlossener Skizzenpfad an seinem Anfang gerundet oder gebrochen, löst sich die Anordnung auf, statt mit dem neuen Anfang weiterzulaufen.
+- ~~Die Liste der Maße in der Skizze nennt den Pfadabstand „Abstand 1“.~~ Erledigt (2026-12-28): Beim Pfadmuster heißt das Maß „Abstand“ (`sketch_view::constraint_name_among`; `sketch_pattern_path::the_path_distance_is_not_called_distance_one`).
+- ~~„In Browser suchen“ klappt bei einer Ebenen-, Achsen- oder Punktkopie den Ordner „Körper“ auf statt „Konstruktion“ (`find_in.rs`, `history_bar/model.rs`).~~ Erledigt (2026-12-28): Es öffnet „Konstruktion“ (`history_bar::model::reveal_rows`; `pattern_construct::find_in_browser_opens_the_construction_folder_for_plane_copies`).
+- ~~„Umkehren“ von Hand geht verloren, wenn man danach eine weitere Kurve zum Pfad nimmt: Die Reihe beginnt wieder am näheren Ende (`pattern_dialog/path.rs`, `sketch_pattern.rs`).~~ Erledigt (2026-12-28): Die von Hand gewählte Richtung bleibt, im Modell und in der Skizze (`pattern_dialog_path::a_manual_reverse_survives_another_pick`, `sketch_pattern_path::a_manual_flip_survives_another_click`).
+- ~~Wird ein geschlossener Skizzenpfad an seinem Anfang gerundet oder gebrochen, löst sich die Anordnung auf, statt mit dem neuen Anfang weiterzulaufen.~~ Erledigt (2026-12-28, M-D6): Der Pfad behält seine Kurven und beginnt am freien Ende der ersten, auch im Modell. Fusion springt bei der Ecke am Anfang nach der ersten Linie zum anderen freien Ende (sichtbar ein Fehler); PlanoraCAD läuft weiter. Wird eine Ecke gerundet, an der die erste Kurve nicht liegt, ist der Anfang Annahme.
 
 ## TP 12 Etappe 3 – Arbeitsschritte anordnen und spiegeln (Zweig `feature/tp12-muster`)
 
@@ -5703,10 +5817,10 @@ Bewusst so:
 Lücken gegen Fusion:
 
 - Komponenten (TP 17). Bohrung und Gewinde als Arbeitsschritt kamen mit Etappe 5.
-- Fußrundung an einem Zapfen, der halb über die Plattenkante steht: Der Rundungskern kann eine Kante nicht, die an der Körperkante endet. Das gilt auch ohne Anordnung.
+- ~~Fußrundung an einem Zapfen, der halb über die Plattenkante steht: Der Rundungskern kann eine Kante nicht, die an der Körperkante endet. Das gilt auch ohne Anordnung.~~ Erledigt (Restpunkte vor dev.10, Aufgabe 4.4; `tests/blend_open_end.rs`). Offen: Endet eine Rundung mit Freiformfläche oder ein Ende mit mehreren konkaven Anschlüssen an einer Ecke mit mehr als drei Flächen, kommt weiter eine Meldung.
 - Nicht nachgemessen: eine Grenze an einer Konstruktionsebene, die auf einem mit angeordneten Körper liegt. „Angepasst“ nimmt sie als fest.
-- Nehmen in einer Anordnung zwei getrennte Kopien je einen anderen Körper auf, folgen Bezüge auf den ersten dem zuletzt verbundenen Körper.
-- Verbindet eine Extrusion zwei Körper zugleich, bleiben am Original zwei Nähte in der gemeinsamen Ebene stehen; die Kopie hat keine. Das Original verhielt sich schon vor TP 12 so.
+- ~~Nehmen in einer Anordnung zwei getrennte Kopien je einen anderen Körper auf, folgen Bezüge auf den ersten dem zuletzt verbundenen Körper.~~ Erledigt (2026-12-28, M-E3): Jeder aufgegangene Körper folgt seinem eigenen Erben (`FeatureResult::heir_of`). Wie Fusion einen späteren Bezug auf den aufgegangenen Körper behandelt, ist nicht messbar; hier folgt er seinem Paar.
+- ~~Verbindet eine Extrusion zwei Körper zugleich, bleiben am Original zwei Nähte in der gemeinsamen Ebene stehen; die Kopie hat keine. Das Original verhielt sich schon vor TP 12 so.~~ Erledigt (2026-12-29, M-E4) für neue Schritte (`merge_whole`, Format 54). Gespeicherte Schritte behalten ihre Flächen.
 
 ## TP 12 Etappe 4 – Flächen und „Optimiert“ (Zweig `feature/tp12-muster`)
 
@@ -5720,11 +5834,11 @@ Bewusst so:
 
 Lücken gegen Fusion:
 
-- Loch mit gerundetem Rand, dessen Kopie halb über die Körperkante ragt (g5b, Fusion 39234,525 mm³): Der Rundungskern kann diese Ecke nicht, der Schritt meldet einen Fehler.
-- Zapfen mit Fußrundung auf einer höheren Stufe, wenn vom Zapfen nur noch genau die Höhe der Rundung übrig bleibt (k2, Fusion 56994,74 mm³): Meldung „Das Maß ist zu groß“.
-- Kegelloch, dessen Spitze an der neuen Stelle im Material läge: Die Kopie fällt ohne Hinweis weg. In Fusion nicht nachgemessen; die Regel stammt von den Zapfen (e5b–d).
-- Browser, älterer Fehler: Ist der Grundkörper unterdrückt, steht eine spätere ausschneidende Extrusion als eigene Zeile unter „Körper“ (Anordnung und Spiegelung nicht mehr).
-- Wird eine gewählte Fläche später geteilt, findet der Schritt nur noch ein Stück davon. In den Proben stimmte das Ergebnis trotzdem.
+- Loch mit gerundetem Rand, dessen Kopie halb über die Körperkante ragt (g5b, Fusion 39234,525 mm³): ~~Der Rundungskern kann diese Ecke nicht~~ erledigt (Restpunkte 4.5, 28.12.2026): 39234,542 mm³, 13 F. Das ist auch der nachgerechnete Wert; Fusion liegt 0,017 mm³ daneben.
+- Zapfen mit Fußrundung auf einer höheren Stufe, wenn vom Zapfen nur noch genau die Höhe der Rundung übrig bleibt (k2, Fusion 56994,74 mm³): ~~Meldung „Das Maß ist zu groß“~~ erledigt (Restpunkte vor dev.10, Aufgabe 4.3; `tests/blend_vanish.rs`).
+- ~~Kegelloch, dessen Spitze an der neuen Stelle im Material läge: Die Kopie fällt ohne Hinweis weg. In Fusion nicht nachgemessen; die Regel stammt von den Zapfen (e5b–d).~~ Erledigt am 29.12.2026 (M-F3, `face_ops/paste.rs` `tipped`): Das Loch läuft in seiner Spitze aus wie in Fusion, 49556,686 mm³. Grenzt mehr als eine Kegelfläche an den Deckel (halbe oder geteilte Kegel), geht es weiter nicht; eine Meldung sagt es. Zapfen bleiben bei ihrer Regel.
+- ~~Browser, älterer Fehler: Ist der Grundkörper unterdrückt, steht eine spätere ausschneidende Extrusion als eigene Zeile unter „Körper“ (Anordnung und Spiegelung nicht mehr).~~ Erledigt (2026-12-28): Ein Ausschneiden ohne Zielkörper bekommt keine eigene Zeile mehr (`tree_ui::a_cut_without_a_target_has_no_row_when_the_base_body_is_suppressed`).
+- ~~Wird eine gewählte Fläche später geteilt, findet der Schritt nur noch ein Stück davon. In den Proben stimmte das Ergebnis trotzdem.~~ Erledigt (2026-12-28): Das Ergebnis stimmte nicht immer (eine geteilte Lochwand ließ den Schritt scheitern). Bilden die gefundenen Flächen keine Form, kommen die übrigen Stücke mit gleicher Marke auf derselben Fläche dazu.
 - Komponenten (TP 17). Bohrung und Gewinde als Arbeitsschritt kamen mit Etappe 5.
 
 ## TP 12 Etappe 5: Bohrungen und Gewinde anordnen und spiegeln
@@ -5740,6 +5854,149 @@ Bewusst so:
 
 Lücken gegen Fusion:
 
-- Kosmetische Gewindebohrung mit einem Skizzenpunkt neben dem Körper: Trifft erst die Kopie dieses Punkts den Körper, ist das Loch da, die Gewindelinie fehlt dort. Modelliert stimmt es.
+- ~~Kosmetische Gewindebohrung mit einem Skizzenpunkt neben dem Körper: Trifft erst die Kopie dieses Punkts den Körper, ist das Loch da, die Gewindelinie fehlt dort. Modelliert stimmt es.~~ Erledigt (2026-12-28, M-G1): Die Linie folgt dort der Wand der Kopie (`cosmetic_thread::hole_threads`).
 - Eine Kopie, deren Bohrloch genau am Ende eines anderen modellierten Gewindes aufhört oder eines derselben Größe nur zum Teil überdeckt: Der Kernel kann die Berührung nicht, es kommt eine Meldung mit dem Grund.
-- Modellierter Schritt „Gewinde“ (statt einer Gewindebohrung), dessen Kopie genau auf dem Original liegt: nicht nachgemessen, das Programm erkennt den Fall nicht und kann einen Fehler melden.
+- ~~Modellierter Schritt „Gewinde“ (statt einer Gewindebohrung), dessen Kopie genau auf dem Original liegt: nicht nachgemessen, das Programm erkennt den Fall nicht und kann einen Fehler melden.~~ Erledigt (2026-12-28, M-G3): Der Zapfen bleibt unverändert, das Loch meldet, dass die Kopie auf dem Original liegt. Bei „Optimiert“ gibt es für beide eine Meldung.
+
+## Noch von Hand zu prüfen (Stand 2026-12-28, Liste für Etappe 7)
+
+Zusammengefasst aus allen älteren Handlisten; dort steht am Punkt, was erledigt ist und wodurch. Fenster 1920 × 1080, `APPDATA`, `LOCALAPPDATA` und `USERPROFILE` auf einen Testordner umgeleitet. „Fern“: geht mit `tools/fern-test.ps1` ohne echte Maus. Fremde Testdateien bleiben außerhalb des Repositorys.
+
+- [x] 1. **Rückgängig in der Zeichnung** (fern): Zeichnung anlegen, Ansicht ziehen, Maß, Positionsnummer, Schnitt, Blattangaben ändern, je Strg+Z und Strg+Y. Das Blatt stimmt sofort und flackert nicht. Nach dem Zurücknehmen der Zeichnung steht der Bereich auf „Modell“. Dazu einmal Strg+Z mit einem sehr großen Netz-Körper: ohne spürbare Pause. **Stand:** ok (2026-12-29, Teil 5; großes Netz in Teil 7: 0,07 bis 0,09 s).
+- [x] 2. **Hell und Dunkel** (fern): Rückgängig-Knöpfe gesperrt und frei, Fenster „Parameter“ mit roter Meldung, STEP-Liste mit Warnung, „Projekte“ mit gewählter Kachel und neu gemalten Miniaturen, Baum bei 0, 40 und 80 % Durchsichtigkeit. Alles lesbar. **Stand:** ok (2026-12-29, Teil 5).
+- [x] 3. **STEP-Import** (fern): `bore_halves.step` und `bore_seam.step` einlesen, Bohrung und Wand ansehen; eine Datei aus einem fremden Programm einlesen; einen importierten Körper wieder ausgeben und neu einlesen (gleiche Flächenzahl); beim Lesen einer Datei mit rund 10 000 Flächen bleibt das Fenster bedienbar und „Abbrechen“ wirkt sofort. **Stand:** ok (2026-12-29, Teil 5; fremde Dateien aus zwei Programmen nach den Korrekturen in Teil 7 und 8).
+- [ ] 4. **Dateiauswahl:** mit getrenntem Netzlaufwerk öffnet die Auswahl sofort (braucht ein echtes Netzlaufwerk); eine ältere `config.json` ohne `favorites` startet mit dem gewählten Projektordner (fern). **Stand:** `config.json` ohne `favorites` ok (Teil 5); offen: echtes Netzlaufwerk.
+- [x] 5. **Miniaturen im Ordner** (fern): `vorschau.png` und `vorschau.json` eines Dokuments löschen, „Projekte“ neu öffnen: Beide werden neu angelegt. **Stand:** ok (2026-12-29, Teil 5).
+- [x] 6. **Zeitleiste, Ziehen** (fern, einmal mit echter Maus): Schritt auf ein erlaubtes und ein verbotenes Ziel ziehen (Linie in Akzentfarbe oder rot mit Grund), ganze Gruppe ziehen, Randmitglied herausziehen, je ein Strg+Z. **Stand:** ok, ferngesteuert (Teil 5 und 7) und mit echter Maus (2026-12-30: erlaubtes und verbotenes Ziel, Strg+Z, Esc im Ziehen; die Gruppe nur ferngesteuert).
+- [x] 7. **Einfügen:** Abbrechen beim Lesen einer sehr großen DXF- oder SVG-Datei; Esc und Rechtsklick mitten im Ziehen eines Griffs (SVG und Leinwand, auch mit offener Skizze, echte Maus); ein Foto über 4096 px stark verkleinert drehen: Flimmert es? **Stand:** ok, ferngesteuert (Teil 5: Abbrechen, Esc, Rechtsklick, großes Foto) und mit echter Maus (2026-12-30: Esc und Rechtsklick im Ziehen, Leinwand im Modell, SVG bei offener Skizze).
+- [x] 8. **Fenster abdocken** (echte Maus, zweiter Monitor): Extrudieren abdocken und Wert ändern, die Vorschau zieht ohne Mausbewegung nach; Esc und Enter direkt nach dem Abdocken; Monitor mit 125 %: Lage und Größe bleiben; Alt+Tab findet das Fenster; Dialog aus abgedocktem Dialog öffnen und schließen; Tab bei der Skizzenbemaßung im Hauptfenster; Hell und Dunkel; unter WSLg abdocken, ziehen, andocken; Rechtsklick „Abdocken“ am Umschalter des Arbeitsbereichs.
+  - **Mit echter Maus geprüft (2026-12-30, 1d9e0024):** Extrudieren und Leinwand abdocken, auf den zweiten Monitor ziehen, Lage gemerkt; Vorschau zieht nach; Esc und Enter direkt nach dem Abdocken und im Feld wie angedockt; Fenster steht für Alt+Tab bereit (Fensterart geprüft, nicht gedrückt); Tab bei Breite und Höhe.
+  - **Gefunden und behoben:** Ein Dialog aus einem abgedockten Dialog („Eigene Farbe …“ aus „Erscheinungsbild“) öffnete unsichtbar hinter ihm. Jetzt kommt das Hauptfenster nach vorn und nach dem Schließen das abgedockte Fenster zurück (`detach/front.rs`).
+  - **Bekannt, bleibt so:** Andocken und an derselben Stelle ohne Mausbewegung sofort wieder „Abdocken“ klicken: Der Klick geht verloren, die kleinste Bewegung genügt.
+  - **Nicht am echten Bildschirm geprüft (Entscheidung 2026-12-30):** Monitor mit 125 %. Der zweite Monitor bietet die Einstellung nicht an; automatische Tests mit anderem Faktor gibt es.
+  - **Mit echter Maus geprüft (2026-12-30, 03289056):** „Eigene Farbe …“ liegt vorn, danach kommt das abgedockte Fenster zurück; Rechtsklick „Abdocken“ am Umschalter; Hell und Dunkel gelten sofort in allen Fenstern.
+  - **Bekannt, bleibt so:** Ein Klick ins Hauptfenster legt es über ein abgedocktes Fenster auf demselben Bildschirm.
+- [x] 9. **3D-Skizzen** (fern bis auf abgedockte Dialoge): Kopie in 3D mit Meldung über entfallene Abhängigkeiten; Pfeil hoch beim Zeichnen; Text in der Ebene YZ; auf einen Zylinder und auf eine Fläche mit Loch projizieren; Schnittkurve aus zwei Skizzen, danach eine Quellskizze löschen (Warnung, Kurve bleibt); Enter und Esc in den abgedockten Dialogen; Kreis und Bogen „Mittelpunkt“; Speichern und Laden; 2D-Griffe in schräger Ansicht. **Stand:** ok (Teil 5); Enter und Esc in abgedockten Dialogen am Beispiel Extrudieren mit echter Maus ok (2026-12-30).
+- [ ] 10. **Skizzen 12 neben Fusion:** die offenen Annahmen aus „Abschluss Skizzen 12 … offene Annahmen für Handtest 3“ durchgehen (Slice, Anzeigeoptionen, fertige Skizzen in 3D, Winkelanzeige). Die Kästchen bleiben dort und werden dort abgehakt. **Stand (2026-12-30):** Slice an Fusion gemessen und angeglichen; Anzeigeoptionen und fertige Skizzen in 3D im Programm ok. Offen bleiben nur Annahmen im direkten Vergleich mit Fusion (Strichstärken, Reihenfolge beim Zeichnen und Anklicken, Winkelanzeige).
+- [ ] 11. **Plug-ins nach den Restpunkten** (fern): Esc und Strg+Z bei laufendem Werkzeug; schmaler Dialog, Einheit bei offenem Dialog umstellen; F6-Leihe; SVG-Symbole in Leiste, Baum, Zeichenfläche und Katalog; Körper löschen und „Rückgängig“ in der Statuszeile vor und nach 5 s; `beispiel-flaeche` mit beiden Flächen und 2000 Elementen; Hallo über den Katalog auf 0.2.0 aktualisieren. Unter Ubuntu mit Wayland: Kopieren und Einfügen. Nach dem Push: `cargo install --git`. **Stand:** ferngesteuert ok (Teil 5 und 7), Ubuntu mit Wayland gestartet und bedient; mit echter Maus ok (2026-12-30): beide Flächen zugleich abgedockt, Zeichnen und Strg+Z im eigenen Fenster, schmaler Dialog „Zahnrad“ abgedockt mit OK. Gefunden und behoben: Die abgedockte Zeichenfläche blieb leer, sobald die Leiste mehrere Gruppen hat (`canvas/window.rs`). Aktualisieren aus dem Katalog ok (2026-12-31, fern; Module aus einer Datei bekommen bewusst keine Update-Suche). Offen: Kopieren und Einfügen unter Wayland, `cargo install --git` nach dem Push. Symbole in Baum, Zeichenfläche und Katalog prüfen automatische Tests.
+- [x] 12. **Messen neben Fusion** (E2-110, 115, 122 bis 124, 136) und die Lage der Einträge „In Fenster suchen“ und „In Zeitachse suchen“ in den Menüs. **Stand:** ok (2026-12-30, Fusion 2707.1.38): gleiche Messwerte; „In Browser suchen“ und „In Fenster suchen“ stehen in Fusion ganz unten.
+- [ ] 13. **Ausgabe ansehen:** PDF-Proben (`zeichnung-proben/pdf` und `schnitt`) in zwei Betrachtern, eine A0-Probe auf A4 drucken, die DXF-Schnittproben in Fusion öffnen (Ebenen „SCHRAFFUR“ und „SCHNITTLINIE“, Strich in „A–A“). **Stand (2026-12-30):** alle 39 PDF-Proben mit Poppler und der PDF-Anzeige von Windows verglichen: gleiches Bild, Seitengrößen, Umlaute und Sonderzeichen richtig. DXF-Schnittproben in Fusion geöffnet: Größe stimmt; Inhalte aus Blöcken landen dort beim Einfügen als Skizze auf Ebene „0“, Texte entfallen. Offen: A0 auf A4 drucken (nach dem Release).
+- [ ] 14. **Installer und Update** (echter Installer): helles Design, „Für alle Benutzer“ mit Admin-Abfrage, Ordnerwahl, englische Fassung; Update aus dem veröffentlichten dev.9 über GitHub. **Stand (2026-12-30):** Update von dev.5 „Nur für mich“, „Für alle Benutzer“ mit Admin-Abfrage, eigener Ordner, „Durchsuchen“ und Entfernen ok; Verknüpfungen stimmen, Nutzerdaten bleiben. Ein helles Design hat der Installer nicht. Mit Parametern startet bewusst der Motor direkt, dessen englischer Dialog ist ok; die englische eigene Oberfläche richtet sich nach Windows und wurde nicht angesehen. Offen: Update aus dem veröffentlichten dev.9 über GitHub, direkt nach dem Release.
+- [x] 15. **Start und Ende:** Programm schließen, während die Analyse zum ersten Mal vorbereitet wird (Windows und WSLg, leerer Zwischenspeicher); Start mit DX12 und mit OpenGL; Start unter WSLg. **Stand:** unter Windows ok (Teil 5: Schließen, DX12; Teil 7: OpenGL); unter WSLg mit Wayland ok (2026-12-30, 620eae71: Start, Speichern, Öffnen, Baum und Dialog abdocken und andocken, Beenden auch während der Vorbereitung); unter X11 ok (2026-12-30, 07c30f6f: Start, STEP einlesen, Baum abdocken und andocken, Beenden mit Rückfrage). Ohne `libxkbcommon-x11-0` bricht der Start dort ab, das Paket steht jetzt in der README. Startet WSLg gerade erst selbst, beendet sich das Programm nach etwa einer Sekunde ohne Meldung („Broken pipe“); ein zweiter Start geht.
+- [x] 16. **Rechnen im Hintergrund** (fern): Gewinde M3 auf 100 mm mit „Modelliert“ bestätigen. Unten steht „Wird berechnet …“, die Ansicht dreht sich weiter; Esc bricht ab, das Fenster bleibt mit seinen Werten offen. Danach fertig rechnen lassen, ein Strg+Z nimmt genau diesen Schritt zurück. Dasselbe Dokument öffnen und das Öffnen einmal abbrechen. **Stand:** ok (2026-12-29, Teil 5).
+- [x] 17. **Miniatur bei Gewinden** (fern): Dieses Dokument speichern, „Projekte“ öffnen: Das Bild ist da. **Stand:** ok (2026-12-29, Teil 5).
+
+## Handtest dev.10, Teil 1 – Nacharbeit (Stand 2026-12-29)
+
+- **Klicken und Halten, zweite Zeile wählt die vordere Fläche:** nicht nachstellbar. In fünf Blickrichtungen, Bild für Bild und mit Drücken und Loslassen in einem Bild, wählt die zweite Zeile die hintere Fläche, und nur sie ist als gewählt gefärbt (Tests in `tests/hold_menu.rs`). Der Klick kommt nicht noch einmal in der Ansicht an. Irreführend war die Anzeige: Die hintere Fläche ist von vorn verdeckt, und sofort nach der Wahl leuchtete die Fläche unter dem ruhenden Zeiger auf. Jetzt liegt der Umriss der gezeigten Zeile über dem Modell, und nach der Wahl leuchtet erst wieder etwas, wenn sich der Zeiger bewegt. Prüfpunkt Handtest.
+- **Zwei Zeilen „Fläche“:** wie in Fusion gemessen (G37), bleibt.
+- **Pfeil an Fase und Rundung** (eigene Festlegung, in Fusion nur an der Rundung gesehen, die Stelle nicht gemessen): Er sitzt in der Mitte der Fläche und steht senkrecht auf ihr. Er zeigt dorthin, wohin die Fläche mit wachsendem Wert wandert: an einer Außenkante in den Körper, in einer Innenecke heraus. Der Pfeil wandert um den Wert, die Fläche selbst etwas weniger (Fase an rechtwinkliger Kante: Faktor 0,71).
+- **Befehlsfenster:** öffnen seit Commit 8a15a73d wie in Fusion rechts unter dem Navigationswürfel, alle übrigen Fenster in der Mitte. Eine verschobene Stelle gilt nur bis zum Programmende.
+- **Startpunkt der Pfad-Anordnung:** Zahl von 0 bis 1 wie in Fusion (F34). Der Hinweis dazu steht schon am Feldnamen.
+
+## Handtest dev.10, Nachprüfung am Gewinde (Stand 2026-12-29)
+
+- **Klick auf einen modellierten Gewindegang:** In „Fläche versetzen“, „Fläche ersetzen“, „Schale“ und „Fläche teilen“ kostet der Klick einmal 0,4 bis 0,7 s (Testprofil, M3x30 mit 486 Flächen). Alle Gänge tragen denselben Namen, darum werden viele Flächen verglichen. Kein Bild danach ist langsam; bleibt so.
+- **Bohrung nach fertiger Vorschau:** „Erzeugen“ rechnet die Bohrung noch einmal, im Hintergrund und abbrechbar (Ø5 quer durch M10x30: rund 9 s im Testprofil). Das Ergebnis der Vorschau zu übernehmen wäre schneller, ist aber nicht gebaut.
+- **„Punkt 2“ in der Probe zu Format 39:** meldet „Kante nicht mehr vorhanden“. Das war in dev.9 genauso und liegt an der Probe: Sie nennt Flächen, die der Quader nicht hat. Der Test `only_the_invented_edge_of_the_probe_is_missing` hält es fest.
+- **Feste Ecke außerhalb des Ursprungs:** *Erledigt 2026-12-30.* Rundung und Fase kürzen dort jetzt wie in Fusion, die neuen Enden sind nicht fest. Bei der Rundung entfällt der feste Eckpunkt. Bei der Fase bleibt er als freier Konstruktionspunkt, weil ihre Maße von dort zählen. Sind beide Enden einer Linie fest (etwa eine projizierte Kante), bleibt sie ganz; das ist in Fusion nicht gemessen.
+
+## Handtest dev.10, Nachprüfung Teil 1 und 2 (Paket 3j, Stand 2026-12-29)
+
+Alle 15 Funde sind behoben. Eigene Festlegungen dabei:
+
+- **Browser beim Skizzieren:** Er bleibt links, die Werkzeugleiste steht rechts daneben. Bleibt dann zu wenig freie Fläche, weicht der Browser wie bisher. Entfernen, Verschieben, Skalieren, Ausrichten von Körpern und eine neue Skizze aus dem Baum stellen die offene Skizze vorher fertig. Augen, Namen und Auswahl lassen sie offen.
+- **Abgedockter Baum:** Er bleibt auch beim Skizzieren in seinem Fenster. Ob es noch auf einem Monitor liegt, prüft das Programm weiter bei jedem Wechsel zwischen Modell und Skizze.
+- **Unterdrückter Grundkörper:** Die Zeile des Körpers bleibt bei Extrudieren und Drehen auf dem unterdrückten Schritt. Eine Bohrung trägt ohnehin den Namen ihres Körpers, ihre Zeile bleibt wie bisher (H3).
+- **Kurzmeldungen:** zehn Sekunden wie die Meldungen der Plug-ins, lange Texte 0,08 s je Zeichen, unter dem Zeiger bleiben sie stehen. Fehlermeldungen bleiben, bis etwas Neues geschieht.
+- **F6 bei offenem Fenster:** Während ein Feld tippt, gilt nur eine Funktionstaste. Ist „Einpassen“ auf einen Buchstaben gelegt, gehört er dem Feld.
+- **Bündiges Werkzeug:** Es liegt nur an gemeinsamen Flächen vorn. Liegt es ganz im Zielkörper, bleibt es verdeckt.
+
+## Handtest dev.10, Teil 3 (Paket 3k, Stand 2026-12-30)
+
+Eigene Festlegungen:
+
+- **Esc in Rückfragen:** wirkt wie „Abbrechen“, beim Hinweis wie „OK“. Das Angebot, eine Autosicherung wiederherzustellen, hat kein „Abbrechen“: Esc lässt es stehen, erreicht aber auch nichts dahinter. Tippt gerade ein Feld, verlässt das erste Esc nur das Feld.
+- **Rückgängig bei offener Skizze:** Schritte am Dokument, die das Modell nicht ändern (Umbenennen, Augen, Ordner), reihen sich unter die Schritte der Skizze ein. Ein Schritt, der das Modell ändert (etwa ein Parameter), bleibt wie bisher bis zum Fertigstellen stehen. In Fusion gemessen (2026-12-30): Dort ist auch er zurücknehmbar, und die Skizze bleibt offen. Bewusst nicht umgesetzt, siehe „Messung gegen Fusion“.
+- **Entfernen bei offener Skizze:** Das Fertigstellen der Skizze ist ein eigener Schritt vor dem Entfernen.
+- **Lange Meldung im Modell:** Die Knopfleiste bleibt ganz, solange daneben 360 Punkte für den Text bleiben. Dann kürzt die Meldung, der volle Text steht beim Überfahren. In einem schmaleren Fenster und beim Skizzieren gilt die alte Aufteilung.
+- **Punkt und Achsen im Ordner „Ursprung“:** anfangs aus wie die Ebenen, so lang gezeichnet wie Konstruktionsachsen. „Objektsichtbarkeit“ behandelt sie wie Konstruktionspunkte und Konstruktionsachsen. Sind sie eingeblendet, wird das Dokument als Format 54 gespeichert, sonst bleibt die Datei unverändert.
+- **Offen dazu:** kein Rechtsklickmenü an diesen Zeilen. „Bohrung“ und „Auf Fläche projizieren“ nehmen den Ursprungspunkt nicht.
+
+## Handtest dev.10, Nachprüfung Teil 3 (Paket 3l, Stand 2026-12-30)
+
+- **Modelliertes Gewinde auf dem Blatt bei 1:1:** M10x1,5 mit 50 Gängen, 30° gekippt, ist fast schwarz. Die Linienbreiten stimmen (sichtbar 0,5 mm, verdeckt 0,25 mm, auf dem Bildschirm mit dem Blatt skaliert, mindestens ein Bildpunkt; im PDF dieselben Werte). Je Steigung liegen einfach mehrere Linien dicht nebeneinander. Bleibt so; größerer Maßstab und ausgeschaltete verdeckte Kanten helfen.
+- **„Mitte“ der Stirnfläche am modellierten Gewinde:** liegt 0,14 mm neben der Bolzenachse, weil der Gangauslauf die Fläche anschneidet und die Mitte aus ihrem Umriss kommt. Der Rand besteht dort aus offenen Bögen; einen Mittelpunkt als Fangpunkt gibt es nur an geschlossenen Kreisen. Ein Punkt in der Mitte offener Bögen käme an jeder Fläche mit gerundeten Ecken dazu und wäre auch ein neuer Bezug für Koordinatensysteme. Erst in Fusion nachmessen, ob es ihn dort gibt.
+
+## Handtest dev.10, Nachprüfung Teil 5 (Paket 3o, Stand 2026-12-30)
+
+Festlegungen:
+
+- **STEP heilen (`planora-step/src/read/heal.rs`):** Liegt mindestens eine Kante eines Körpers weiter neben ihren Flächen, als der Kern erlaubt, bestimmt das Einlesen Ecken und Kanten neu aus den Flächen. Kein Punkt wandert weiter als die Genauigkeit, die die Datei nennt (fehlt sie: 0,001 mm), höchstens 0,01 mm. Körper, die schon genau genug sind, bleiben unverändert. Die Prüfung im Kern bleibt gleich streng. Der Import nennt die Zahl der Kanten und die größte Abweichung.
+- **Nicht heilbar, weiter mit Meldung abgelehnt:** Kanten, die weiter danebenliegen als die genannte Genauigkeit (seit Paket 3q: mindestens 0,001 mm), und Freiform-Verrundungen, die ihre Nachbarfläche selbst um mehr als 0,00001 mm verfehlen. Dort müsste die Fläche geändert werden.
+- **Netz schmaler Streifen:** Flächen mit Seitenverhältnis ab 25 und mehr als 1000 Rasterpunkten bekommen längs gestreckte Zellen, soweit die Sehne es erlaubt. Alle anderen Netze bleiben gleich.
+- **Grundebene vor einem Körper:** Nur bei der Wahl der Skizzenebene gewinnt eine Grundebene, die vor der Fläche liegt. Liegt eine Fläche genau in der Ebene, gewinnt die Fläche.
+- **Überzählig in 3D-Skizzen:** Eine 3D-Abhängigkeit mit mehreren Richtungen gilt erst als überzählig, wenn keine ihrer Richtungen mehr etwas bestimmt.
+- **Esc in „Projekte“, „Einstellungen“ und den Import-Fenstern:** Das Fenster bekommt Esc vor einem laufenden Werkzeug. Reihenfolge: Eingabefeld, dann inneres Fenster, laufendes Lesen oder Ordnerauswahl, dann das Fenster.
+- **Unbekannte Teile eines Dokuments:** Geprüft werden die Bereiche der obersten Ebene der Versionsdatei. Unbekannte Felder tiefer in bekannten Bereichen fallen weiter ohne Hinweis weg.
+- **OpenGL ohne Kantenglättung (`planora-app/src/gl_start.rs`):** egui-wgpu 0.37 und wgpu-hal 30.0.2 können zusammen keine mehrfach abgetastete, lesbare Tiefe anlegen; jeder Zeichenbefehl scheiterte, das Fenster blieb schwarz. Wählt eframe OpenGL, startet das Fenster deshalb noch einmal mit einer Abtastung je Bildpunkt. Bei jedem Update von wgpu oder egui prüfen, ob das noch nötig ist.
+
+Offen:
+
+- **OpenGL:** Fehler von wgpu bei OpenGL landen nicht im Protokoll, weil PlanoraCAD die Meldungen der Bibliotheken nicht mitschreibt. Sichtbar prüfen: Start auf einem Rechner ohne Vulkan und DirectX 12.
+- **Rückgängig mit großem Netz:** erledigt in Paket 3q (siehe dort).
+
+## Handtest dev.10, Teil 4 und 5 (Paket 3m, Stand 2026-12-30)
+
+- **Vorschau, solange gerechnet wird:** Dauert eine Rechnung in „Extrudieren“, „Drehen“ oder „Bohrung“ länger als 0,1 s, zeigt die Ansicht das neue Werkzeug allein, in der Farbe der Operation, bis das Ergebnis da ist. War schon die letzte Rechnung so lang, kommt es ohne diese Wartezeit. Schale und die Flächenbefehle zeigen weiter den letzten Stand.
+- **Beim Bearbeiten eines Schritts** steht unter dem neuen Werkzeug so lange der Körper mit dem alten Ergebnis. Der Körper vor dem Schritt müsste erst vernetzt werden.
+- **Berührte Körper und Vorschau** rechnen gleichzeitig, die Vorschau mit der bisherigen Körperliste (beim ersten Mal mit allen sichtbaren Körpern). Ändert sich die Liste, beginnt nur die Vorschau neu. Bei sehr vielen Körpern ist die erste Vermutung dann umsonst gerechnet; sie bricht ab, sobald die Liste steht.
+- **Rückgängig und Wiederholen** übernehmen die Ergebnisse unveränderter Schritte; ob sie noch gelten, entscheidet derselbe Schlüssel wie nach jeder Änderung. Haben sich die Parameter geändert, rechnen Schritte mit Formeln neu. Haben sich eingefügte Netze oder STEP-Formen geändert, rechnet alles neu. „Version wiederherstellen“ und Öffnen rechnen wie bisher alles.
+- **Kennungen nach einer Neuberechnung:** Die Ansicht übernimmt immer den Körper des Dokuments; vom alten bleibt nur das Netz. Zwischenspeicher am Körper selbst (Messen, Masse) rechnen nach einer echten Neuberechnung einmal neu.
+- **Knöpfe unten fest:** gilt für die Befehlsfenster. Kurze Rückfragen (Speichern, Löschen, Versionen, Plug-ins) sind unverändert.
+
+## Restpunkte Paket 3q: STEP aus OpenCASCADE, Netze nach Rückgängig, Esc (Stand 2026-12-30)
+
+Festlegungen:
+
+- **STEP heilen, feinere Angabe als eingehalten:** OpenCASCADE und FreeCAD nennen meist 1.E-07. Geheilt wird jetzt immer bis 0,001 mm (`MIN_HEAL_TOL_MM`), höchstens weiter bis 0,01 mm, wenn die Datei das nennt. Über die genannte Genauigkeit hinaus wandert ein Punkt höchstens um ein Zehntel der Ausdehnung seiner kürzesten Kante (`SHARE` in `heal.rs`); so behalten kurze Kanten und kleine Teile ihre Form. Die Grenzen gelten in mm, auch bei Dateien in Zoll oder Meter.
+- **Was außerdem heilt:** Ecken, die neben einer genauen Kante liegen, und geschlossene Freiformkurven, deren Enden bis zur selben Grenze klaffen. Beides lehnte das Einlesen bei fein angegebener Genauigkeit vorher ab. Die Prüfung im Kern ist unverändert.
+- **Netz-Körper weiterverwenden:** Ein Netz-Körper der Ansicht merkt sich, woraus er gebaut ist (`MeshOrigin`: geteiltes Netz, Lage, Obergrenze der Dreiecke). Stimmt alles überein, wird er übernommen, sonst der im Hintergrund gebaute.
+- **Esc in den eigenständigen Fenstern:** „Exportieren“, „Zusatzmodule“, „Protokoll“ und „Über PlanoraCAD“ schließen jetzt auch mit Esc. Sind mehrere offen, gilt Esc dem obersten. In „Exportieren“ zuerst die Dateiauswahl, dann laufendes Rechnen oder Schreiben, dann das Fenster.
+
+Offen:
+
+- **Echte Dateien aus FreeCAD oder OpenCASCADE:** Auf dem Rechner lag keine. Geprüft ist mit selbst geschriebenen Texten in deren Schreibweise. Nachholen, sobald echte Dateien da sind.
+- **Freiform-Verrundungen, die ihre Nachbarfläche um mehr als 0,00001 mm verfehlen:** weiter abgelehnt. Eine Schätzung, keine Messung: Verrundungen konstanter Größe an Ebenen, Zylindern und Kegeln schreiben die Programme meist als genaue Zylinder und Ringflächen; betroffen sind Verrundungen mit veränderlichem Radius, an Freiformflächen und an schrägen Durchdringungen, die OpenCASCADE nur auf etwa 0,0001 mm annähert. In den beiden Orca-Dateien kommt der Fall nicht vor. Eine saubere Lösung braucht eine eigene Toleranz je Kante im Kern (Prüfung, Vernetzen, Boolesche Operationen, Verrunden, Export und Dateiformat). Das ist ein eigenes Teilprojekt. Die Alternative, die Fläche beim Einlesen neu anzunähern, ist kleiner, ändert aber die Form und kann die glatten Übergänge verderben.
+- **Fenster ohne Esc (im Code nachgesehen, nicht bedient):** „Neue Zeichnung“, „Maß bearbeiten“, „Blattangaben“, „Parameter“ und die Rückfrage nach einem Absturz. Die Zeichnungsfenster blieben liegen, weil dort gerade ein anderes Paket arbeitet. „Parameter“ und „Blattangaben“ halten getippte Entwürfe; dort zuerst klären, was Esc mit ihnen macht.
+
+## Handtest dev.10, Teil 6 (Paket 3p, Stand 2026-12-30)
+
+- **Platz einer neuen Ansicht:** Abgeleitete Ansichten bleiben auf ihrer Ausrichtungsachse und rücken dort hinter vorhandene. „Hinten“ lässt den Platz der Seitenansicht frei, auch wenn sie noch fehlt; so ergibt jede Reihenfolge dieselbe Anordnung. Reicht der Platz dort nicht, wird die Lücke halb so breit, oder „Hinten“ kommt auf die andere Seite.
+- **Volles Blatt:** Passt eine abgeleitete Ansicht auch so nicht, ragt sie über den freien Bereich hinaus (auch auf das Schriftfeld oder über den Blattrand), statt eine Ansicht zu verdecken oder ihre Achse zu verlassen. Dann hilft ein kleinerer Maßstab oder ein größeres Blatt. Eine Isometrie sucht sich die nächste freie Stelle und wird, wenn nötig, kleiner.
+- **Schon vorhandene Zeichnungen** behalten ihre Lage; auch eine von Hand verschobene Ansicht darf weiter auf einer anderen liegen. Gemessen wird mit der geschätzten Größe der Ansichten, ohne Maße und Texte.
+- **Kleine rechnende Ansichten:** Lägen Text und Knopf benachbarter Ansichten übereinander, teilen sie sich einen Hinweis ohne Namen. „Abbrechen“ und „Neu berechnen“ gelten dann für alle diese Ansichten; einzeln geht es nach dem Vergrößern.
+- **Verschieben, Maßstab und Ausrichten bei Innenhöhe 521:** kein Fehler der App. Die Einträge stehen im Menü „Bearbeiten“ dort unter dem sichtbaren Teil, das Menü rollt mit dem Mausrad. Das Prüfskript muss vor dem Klick rollen.
+
+## Handtest dev.10, Teil 7 (Stand 2026-12-30)
+
+- **Große STEP-Körper in der Zeichnung:** Ansichten brauchen je nach Körper lange. Gemessen an einer fremden Datei mit 494 Flächen: „Oben“ rund 4 Minuten, „Unten“ knapp 3 (vorher Abbruch nach über 10), an einer mit 572 Flächen je knapp 1 Minute. Die Zeit liegt in der Sichtprüfung, dem Teilen und der Umrissbildung.
+- **Vorschauen** liegen absichtlich ohne Tiefentest über dem Modell und scheinen durch davor liegende Körper.
+- **„Verrunden“ und „Fase“:** keine Vorschau und kein Pfeil am Maß (neue Funktion).
+- **Verrunden:** ~~Vorab gewählte Flächen werden nicht als ihre Kanten übernommen (in Fusion nachmessen).~~ *Erledigt 2026-12-30:* Eine vorab gewählte Fläche bringt ihre Kanten mit, das Fenster nennt sie „1 Fläche“. Gespeichert werden die Kanten.
+- **Ausgeblendete Ebenen,** die im Browser gewählt sind, zeigen nur „Körper teilen“ und „Fläche teilen“, nicht etwa „Spiegeln“.
+
+## Handtest dev.10, Teil 8 (Stand 2026-12-30)
+
+- **Abgebrochene Ansicht:** Ansichten mit gleicher Blickrichtung und gleichem Modell teilen sich die Rechnung über Zeichnungen hinweg. Nach „Abbrechen“ steht dieselbe Ansicht in einer neuen Zeichnung deshalb auch auf „Abgebrochen“, mit „Neu berechnen“.
+- **„Körper teilen“:** Das rote Feld einer Ursprungsebene ist klein und steckt ohne gewählten Körper im Modell.
+- **„Verrunden“ und „Fase“:** ~~Ein Klick ohne Umschalt ersetzt die Vorauswahl (Verhalten in Fusion nachmessen).~~ *Erledigt 2026-12-30:* Ein einfacher Klick nimmt die Kante samt Tangentenkette dazu oder wieder heraus, ein Klick ins Leere ändert nichts.
+- **Sehr kleine Ansichten (1:50):** „Abbrechen“ kann auf der Ecke eines Nachbarrahmens liegen; überstehende Mittellinien füllen schmale Ansichten schwarz.
+- **„Maße vorschlagen“:** Bei eng stehenden Ansichten kann ein Maß auf der Kante der Nachbaransicht liegen.
+
+## Messung gegen Fusion (Stand 2026-12-30)
+
+- **Slice, Umriss:** Die Füllung kommt aus dem Bild und steht sofort, der dunkle Umriss aus dem Kernel im Hintergrund. Lässt sich ein Körper dort nicht schneiden, fehlt wie bei der Querschnittanalyse nur sein Umriss. Farbe und Abstand der Schraffur sind nach Augenmaß gewählt.
+- **„Verrunden“ und „Fase“, noch nicht gemessen:** Was ein Klick auf eine Fläche bei schon offenem Fenster tut und ob ein Auswahlrahmen ohne Taste die Auswahl ersetzt (bei uns ja). Gemessen ist „Verrunden“, „Fase“ verhält sich bei uns gleich.
+- **Rückgängig einer Modelländerung bei offener Skizze:** Fusion nimmt sie zurück und lässt die Skizze offen. Bei uns sperrt die offene Skizze das Parameterfenster und die Zeitleiste, solche Schritte entstehen dort also kaum. Zwei Stellen stünden im Weg: Das Zurückholen eines Stands verwirft den Entwurf der offenen Skizze samt ihrem Verlauf, und beim Bearbeiten einer Skizze mitten in der Zeitleiste steht der Marker verschoben, das Bild des alten Stands passt also nicht dazu. Ebene, Projektionen und Formeln im Entwurf müssten außerdem nachgeführt werden. Das ist ein Umbau des Rückgängig-Kerns, deshalb offen. Zusammen damit wäre zu klären, ob Parameter bei offener Skizze wie in Fusion änderbar sein sollen.
+- **Schnittkurve, alle Äste:** Trifft die Kurve mehrfach, entstehen alle Schnittkurven in einem Schritt. Skizzen aus älteren Dateien, die nur einen Ast haben, folgen diesem weiter; neue Äste kommen dort erst mit einer neuen Schnittkurve. Berühren sich zwei Äste (die Richtung streift das Ziel), entstehen getrennte Kurven mit gemeinsamen Enden; wie Fusion sie dort aufteilt, ist nicht gemessen. Kreuzen sich Äste (zwei gleich große Kreise), können mehrere Teilstücke mit winzigen Lücken an der Kreuzung entstehen (unter 0,01 mm). Reicht die Zeitgrenze von 2 Sekunden nur für einen Ast oder lassen sich nicht alle annähern, entsteht ohne Hinweis wie früher nur der nächste.

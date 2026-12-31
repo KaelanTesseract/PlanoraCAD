@@ -63,7 +63,7 @@ Will ein Plug-in eine Datei lesen oder schreiben (Import, Export), öffnet es de
 
 ## Tastenkürzel
 
-Jeder Plug-in-Befehl lässt sich wie ein eingebauter Befehl mit einer Taste belegen: „Datei → Einstellungen …“, Abschnitt „Tastenkürzel“; dort hat jedes Plug-in eine eigene Gruppe. Ein Plug-in kann ein Kürzel vorschlagen; PlanoraCAD übernimmt es nur, wenn die Taste frei ist. Deine Belegung bleibt gespeichert, auch wenn das Plug-in eine Zeit lang fehlt oder ausgeschaltet ist; solche Befehle stehen in der Gruppe „Plug-ins, die gerade nicht laufen“, und die Taste gilt wieder, sobald das Plug-in läuft. Plug-in-Befehle gelten überall, im Modell wie in der Skizze; gehört ein Befehl zu einem Arbeitsbereich des Plug-ins, gilt seine Taste nur dort (zwei Arbeitsbereiche dürfen dieselbe Taste für verschiedene Befehle nutzen).
+Jeder Plug-in-Befehl lässt sich wie ein eingebauter Befehl mit einer Taste belegen: „Datei → Einstellungen …“, Abschnitt „Tastenkürzel“; dort hat jedes Plug-in eine eigene Gruppe. Ein Plug-in kann ein Kürzel vorschlagen; PlanoraCAD übernimmt es nur, wenn die Taste frei ist. Nimmt ein Plug-in dem Programm eine Taste ab, steht dieser Hinweis in den Einstellungen vor den bloßen Vorschlägen. Deine Belegung bleibt gespeichert, auch wenn das Plug-in eine Zeit lang fehlt oder ausgeschaltet ist; solche Befehle stehen in der Gruppe „Plug-ins, die gerade nicht laufen“, und die Taste gilt wieder, sobald das Plug-in läuft. Plug-in-Befehle gelten überall, im Modell wie in der Skizze; gehört ein Befehl zu einem Arbeitsbereich des Plug-ins, gilt seine Taste nur dort (zwei Arbeitsbereiche dürfen dieselbe Taste für verschiedene Befehle nutzen).
 
 ## Arbeitsbereiche von Plug-ins
 
@@ -105,8 +105,8 @@ Mit dem Recht „Modell ändern“ kann ein Plug-in Körper ins Modell setzen, z
 - **Netzkörper verschieben:** Einen Netzkörper eines Plug-ins verschiebst und drehst du wie einen gewöhnlichen Netz-Körper (Ziehen, Position und Drehung in den Eigenschaften); jede Änderung ist ein Rückgängig-Schritt. Den Maßstab gibt es bei ihm nicht, er bleibt 1. Bearbeitest du ihn danach mit dem Plug-in, bleibt er, wo du ihn hingestellt hast.
 - **Deine Änderungen gewinnen:** Hast du den Namen, die Farbe, den Ordner oder die Bemerkung eines Plug-in-Körpers selbst geändert, lässt das Plug-in sie beim Bearbeiten stehen. „Vorgabe“ bei der Farbe gibt dem Plug-in den Wert zurück. Farbe, Ordner und Bemerkung (sie erscheint in der Stückliste, gekürzt auf 80 Zeichen) gibt es nur bei Körpern von Plug-ins.
 - **Ohne Plug-in:** Ist das Plug-in nicht installiert, abgeschaltet oder ausgefallen, bleibt der Körper, wie er ist: Du kannst ihn weiter benutzen, speichern und exportieren, und PlanoraCAD behält die Werte des Plug-ins. Am Körper steht ein Hinweis-Zeichen (das Warnzeichen; die endgültige Form ist noch offen) mit einem Tooltip, und „Bearbeiten“ meldet: „Der Körper stammt vom Plug-in „…“, das nicht läuft – Bearbeiten geht erst wieder mit dem Plug-in.“ Kommt das Plug-in zurück, lässt sich der Körper wieder bearbeiten.
-- **Löschen:** Löschst du den Körper im Baum, erfährt es das Plug-in über `on-model` – aber nur, wenn es das Recht „Modell lesen“ hat.
-- **Dateien:** Ein Dokument mit Plug-in-Körpern wird im Dateiformat 26 gespeichert; ältere PlanoraCAD-Versionen öffnen es nicht. Dokumente ohne Plug-in-Körper bleiben im bisherigen Format, Byte für Byte.
+- **Löschen:** Löschst du den Körper im Baum, verschwindet er sofort auch aus dem Baum des Plug-ins. Das Plug-in erfährt es nur mit dem Recht „Modell lesen“ (über `on-model`).
+- **Dateien:** Ein Dokument mit Plug-in-Körpern wird mindestens im Dateiformat 26 gespeichert, mit neueren Funktionen in einem höheren; ältere PlanoraCAD-Versionen öffnen es nicht. Dokumente ohne Plug-in-Körper bleiben im bisherigen Format, Byte für Byte.
 
 ## Daten im Dokument
 
@@ -152,7 +152,7 @@ Ein neu installiertes Plug-in darf nichts. Braucht es ein Recht, fragt PlanoraCA
 
 ## Lizenzen eines Plug-ins
 
-Im Fenster **Zusatzmodule** zeigt der Abschnitt **Lizenzen** beim gewählten Plug-in zuerst dessen eigene Lizenz und dann die Bibliotheken, die es enthält: je Bibliothek eine Zeile mit Name, Version und Lizenz (SPDX-Ausdruck), aufklappbar mit dem Lizenztext. Passt eine Lizenz nicht zur GPL-3.0 von PlanoraCAD oder ist sie unbekannt, steht an der Zeile ein Hinweis; verboten wird nichts. Pakete, die ohne Lizenzliste gebaut wurden (ältere Pakete), und Pakete mit einer unlesbaren Liste zeigen „keine Angaben“; installieren und benutzen lassen sie sich trotzdem.
+Im Fenster **Zusatzmodule** zeigt der Abschnitt **Lizenzen** beim gewählten Plug-in zuerst dessen eigene Lizenz und dann die Bibliotheken, die es enthält: je Bibliothek eine Zeile mit Name, Version und Lizenz (SPDX-Ausdruck), aufklappbar mit dem Lizenztext. Die ältere Schreibweise „MIT/Apache-2.0“ gilt wie „MIT OR Apache-2.0“. Passt eine Lizenz nicht zur GPL-3.0 von PlanoraCAD oder ist sie unbekannt, steht an der Zeile ein Hinweis; verboten wird nichts. Pakete, die ohne Lizenzliste gebaut wurden (ältere Pakete), und Pakete mit einer unlesbaren Liste zeigen „keine Angaben“; installieren und benutzen lassen sie sich trotzdem.
 
 ## Protokoll eines Plug-ins
 
@@ -168,7 +168,7 @@ Für Plug-ins, die du über einen Repo-Link installiert hast, sucht PlanoraCAD b
 
 ## Ältere Plug-ins
 
-Diese Version von PlanoraCAD lädt Plug-ins für die Schnittstelle 1.0 (spätere Versionen von PlanoraCAD laden auch alle früheren 1.x, nie ein 0.x; ein Plug-in für eine neuere Nebenversion als die des Programms lädt nicht). Ein älteres Plug-in bleibt im Fenster **Zusatzmodule** sichtbar, ist aber aus und zeigt zum Beispiel: „Dieses Plug-in ist für die Schnittstelle 0.4 gebaut; PlanoraCAD braucht 1.0. Bitte eine neue Fassung des Plug-ins installieren.“ Der Katalog zeigt dieselbe Meldung statt **Installieren**. Seine Daten in deinen Dokumenten bleiben erhalten.
+Diese Version von PlanoraCAD lädt Plug-ins für die Schnittstellen 1.0 und 1.1 (spätere Versionen von PlanoraCAD laden auch alle früheren 1.x, nie ein 0.x; ein Plug-in für eine neuere Nebenversion als die des Programms lädt nicht). Ein älteres Plug-in bleibt im Fenster **Zusatzmodule** sichtbar, ist aber aus und zeigt zum Beispiel: „Dieses Plug-in ist für die Schnittstelle 0.4 gebaut; PlanoraCAD braucht 1.1. Bitte eine neue Fassung des Plug-ins installieren.“ Der Katalog zeigt dieselbe Meldung statt **Installieren**. Seine Daten in deinen Dokumenten bleiben erhalten.
 
 ## Wenn ein Plug-in ausfällt
 

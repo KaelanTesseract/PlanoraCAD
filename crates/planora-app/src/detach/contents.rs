@@ -199,6 +199,9 @@ pub(super) fn window_contents<R>(
     // ([`take_child_keys`]); danach merkt sich das Fenster seinen Tastaturfokus für das nächste
     // Bild (Esc nimmt egui den Fokus schon zu Beginn des Bilds).
     let dialog = !spec.place.is_field() || spec.head == Head::TitleOnly;
+    if !spec.place.is_field() {
+        note_dialog_input(&ctx);
+    }
     collect_keys(&ctx, dialog);
     crate::viewport::remember_keyboard_focus(&ctx);
     (r, event)

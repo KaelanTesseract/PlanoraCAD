@@ -46,9 +46,32 @@ impl Seg {
     pub fn sub(&self, f0: f64, f1: f64) -> Seg {
         Seg {
             curve: self.curve.clone(),
-            t0: self.param(f0),
-            t1: self.param(f1),
+            t0: self.param_in_domain(f0),
+            t1: self.param_in_domain(f1),
         }
+    }
+
+    /// Wie [`Seg::param`], bei offenen Freiformkurven aber nie außerhalb ihres Bereichs.
+    ///
+    /// `t0 + (t1 − t0) · f` landet auch bei `f = 1` durch Rundung oft ein ulp hinter dem Ende.
+    /// Eine Kante mit so einem Parameter wiese die Eingangsprüfung der nächsten Rechnung ab. Für
+    /// ein Stück im Bereich und `f` ∈ [0, 1] liegt der genaue Wert im Bereich; ein Überhang ist
+    /// also immer reine Rundung und das Bereichsende der richtige Wert (derselbe Kurvenpunkt).
+    /// Geschlossene Kurven dürfen über die Naht reichen und bleiben unverändert.
+    fn param_in_domain(&self, f: f64) -> f64 {
+        let t = self.param(f);
+        let Some((a, b)) = self.curve.domain() else {
+            return t;
+        };
+        let inside = |t: f64| (a..=b).contains(&t);
+        if inside(t)
+            || !(0.0..=1.0).contains(&f)
+            || !(inside(self.t0) && inside(self.t1))
+            || self.curve.period().is_some()
+        {
+            return t;
+        }
+        t.clamp(a, b)
     }
 
     /// Tangente in Laufrichtung des Stücks (nicht normiert).
@@ -453,7 +476,11 @@ pub(crate) mod testgen {
 
 #[cfg(test)]
 mod tests {
+    use super::Seg;
     use super::testgen::{Lcg, random_points, random_segs};
+    use crate::geometry::Curve;
+    use planora_math::nurbs::NurbsCurve;
+    use planora_math::{DVec3, TAU};
 
     /// Mit vorab berechneten Stützpunkten kommt bitgleich dasselbe heraus.
     #[test]
@@ -467,5 +494,47 @@ mod tests {
                 assert_eq!(s.closest_among(&search, *p), s.closest(*p));
             }
         }
+    }
+
+    /// Teilstücke einer offenen Freiformkurve bleiben in deren Bereich, auch wo
+    /// `t0 + (t1 − t0) · f` durch Rundung dahinter läge; alles andere bleibt bitgleich.
+    #[test]
+    fn pieces_of_an_open_spline_stay_in_its_domain() {
+        let mut rng = Lcg(11);
+        let mut rounded_out = 0;
+        for _ in 0..2000 {
+            let (a, b) = (2.0 * rng.next() - 1.0, 1.5 + 3.0 * rng.next());
+            let pts = [DVec3::ZERO, DVec3::new(1.0, 2.0, 0.0), DVec3::X * 3.0];
+            let c = NurbsCurve::natural_cubic(&pts, &[a, 0.5 * (a + b), b]).unwrap();
+            let whole = Seg::new(Curve::nurbs(c), a, b);
+            let f = rng.next();
+            for s in [whole.reversed(), whole] {
+                for (f0, f1) in [(0.0, 1.0), (0.0, f), (f, 1.0)] {
+                    let piece = s.sub(f0, f1);
+                    for (t, g) in [(piece.t0, f0), (piece.t1, f1)] {
+                        let raw = s.param(g);
+                        assert!((a..=b).contains(&t), "{t:?} außerhalb {a:?} … {b:?}");
+                        if (a..=b).contains(&raw) {
+                            assert_eq!(t.to_bits(), raw.to_bits());
+                        } else {
+                            rounded_out += 1;
+                            assert!((t - raw).abs() <= 4.0 * f64::EPSILON * raw.abs().max(1.0));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            rounded_out > 500,
+            "Rundungsfall kaum getroffen: {rounded_out}"
+        );
+    }
+
+    /// Bei einer geschlossenen Freiformkurve darf ein Teilstück weiter über die Naht reichen.
+    #[test]
+    fn pieces_of_a_closed_spline_may_cross_the_seam() {
+        let c = NurbsCurve::elliptic_arc(DVec3::ZERO, DVec3::X * 3.0, DVec3::Y * 2.0, 0.0, TAU);
+        let s = Seg::new(Curve::nurbs(c.unwrap()), 0.0, 1.0).sub(0.75, 1.25);
+        assert_eq!((s.t0, s.t1), (0.75, 1.25));
     }
 }

@@ -17,13 +17,15 @@ use planora_app::thread_strokes::{
 };
 use planora_app::viewport::stroke_view;
 use planora_app::workspace::Workspace;
-use planora_feature::planes::PlaneBase;
+use planora_feature::planes::{AxisRef, PlaneBase, PlaneDef, PlaneFeature, StdAxis};
 use planora_feature::thread_library::{ThreadLibrary, ThreadStandard};
 use planora_feature::{
-    BodyRef, CosmeticThread, FaceRef, FeatureId, FeatureKind, FeatureStatus, HoleExtent,
-    HoleFeature, HolePlacement, HolePoint, HoleShape, HoleTap, Participants, SketchFeature,
-    SketchPlane, ThreadSpec, cosmetic_threads,
+    BodyRef, CombineSpec, CosmeticThread, Document, FacePick, FaceRef, FeatureId, FeatureKind,
+    FeatureStatus, HoleExtent, HoleFeature, HolePlacement, HolePoint, HoleShape, HoleTap,
+    Participants, SketchFeature, SketchPlane, SplitBodySpec, SplitTool, ThreadFeature, ThreadSpec,
+    cosmetic_threads,
 };
+use planora_kernel::{BoolOp, Surface};
 use planora_math::{DMat4, DVec2, DVec3, Frame, Tolerance};
 use planora_project::config::Config;
 use planora_project::library::Library;
@@ -139,7 +141,7 @@ fn a_tapered_thread_follows_the_shrinking_wall() {
 /// gekürzte Linie läuft weiter von Anfang bis Ende auf der Wand, mit weniger, aber runden Gängen.
 #[test]
 fn a_tiny_pitch_or_a_very_long_thread_stays_within_the_limit() {
-    for (pitch, end) in [(1e-3, 12.0), (0.25, 5_000.0), (1.5, 1_300.0)] {
+    for (pitch, end) in [(1e-3, 12.0), (0.25, 5_000.0), (1.5, 6_500.0)] {
         let mut t = thread(true, 0.0);
         (t.pitch, t.end) = (pitch, end);
         let line = thread_polyline(&t);
@@ -157,6 +159,19 @@ fn a_tiny_pitch_or_a_very_long_thread_stays_within_the_limit() {
     let mut t = thread(true, 0.0);
     t.pitch = 1e-300;
     assert_eq!(thread_polyline(&t).len(), MAX_LINE_STEPS + 1);
+}
+
+/// T-A10: Eine lange Gewindestange (M3, 1 m, 2000 Gänge) zeigt alle Gänge fein, solange das Dokument
+/// Schritte übrig hat.
+#[test]
+fn a_long_rod_keeps_its_fine_line() {
+    let mut t = thread(true, 0.0);
+    (t.pitch, t.start, t.end) = (0.5, 0.0, 1000.0);
+    assert_eq!(thread_polyline(&t).len(), 2000 * POINTS_PER_TURN + 1);
+    let [line] = &thread_polylines(&[t])[..] else {
+        panic!("eine Linie erwartet");
+    };
+    assert_eq!(line.len(), 2000 * POINTS_PER_TURN + 1);
 }
 
 #[test]
@@ -255,6 +270,7 @@ fn scene(n: usize) -> (AppState, FeatureId) {
         extent: HoleExtent::Distance(25.0),
         flip: false,
         participants: Participants::Auto,
+        kept: Vec::new(),
     };
     let h = s
         .document
@@ -615,4 +631,144 @@ fn stretched(internal: bool) {
             assert!((gap - want).abs() < 1e-9, "{scale}: {gap}");
         }
     }
+}
+
+/// Dokument mit einem Außengewinde M10x1,5 an den runden Flächen von `body`, die `wanted` annimmt.
+fn threaded(
+    d: &mut Document,
+    body: BodyRef,
+    wanted: impl Fn(&planora_kernel::Face) -> bool,
+) -> BodyRef {
+    let s = d.body(body).unwrap();
+    let faces = s
+        .faces
+        .iter()
+        .filter(|(_, f)| matches!(f.surface, Surface::Cylinder { .. }) && wanted(f))
+        .map(|(id, _)| FaceRef::from_face(s, id, &Tolerance::default()).unwrap())
+        .collect();
+    let thread = ThreadSpec::from_library(
+        &ThreadLibrary::default(),
+        ThreadStandard::IsoMetric,
+        "M10x1.5",
+        "6g",
+        false,
+        true,
+    )
+    .unwrap();
+    let kind = FeatureKind::Thread(Box::new(ThreadFeature {
+        picks: vec![FacePick { body, faces }],
+        thread,
+        internal: false,
+        part: None,
+        modeled: false,
+    }));
+    added(d, "Gewinde", kind)
+}
+
+#[track_caller]
+fn added(d: &mut Document, name: &str, kind: FeatureKind) -> BodyRef {
+    let feature = d.add_feature(name, kind).unwrap();
+    assert_eq!(d.feature(feature).unwrap().status, FeatureStatus::Ok);
+    BodyRef { feature, index: 0 }
+}
+
+fn pin(d: &mut Document, from: f64, to: f64) -> BodyRef {
+    let kind = FeatureKind::Cylinder {
+        radius: 5.0,
+        height: to - from,
+        origin: DVec3::new(0.0, 0.0, from),
+    };
+    added(d, "Zylinder", kind)
+}
+
+/// Messung A7 (T-B5): Am schrägen Schnitt endet das Gewinde genau an der Schnittkante, an beiden
+/// Hälften, und nach dem Verbinden ist es wieder ein einziges ohne Lücke.
+#[test]
+fn a_slanted_cut_ends_the_line_at_its_edge() {
+    let mut d = Document::new();
+    let bolt = pin(&mut d, -15.0, 15.0);
+    let bolt = threaded(&mut d, bolt, |_| true);
+    let plane = FeatureKind::Plane(PlaneFeature::new(PlaneDef::Angle {
+        axis: AxisRef::Standard(StdAxis::X),
+        angle: 30.0,
+    }));
+    let plane = d.add_feature("Ebene", plane).unwrap();
+    let normal = d.plane_frame(plane).unwrap().z;
+    assert!(normal.z.abs() > 0.3 && normal.z.abs() < 0.95, "{normal}");
+    let kind = FeatureKind::SplitBody(SplitBodySpec {
+        bodies: vec![bolt],
+        tools: vec![SplitTool::Plane(PlaneBase::Plane(plane))],
+        extend: true,
+    });
+    let half = added(&mut d, "Körper teilen", kind);
+    let lines = thread_strokes::thread_lines(&d);
+    let bodies: std::collections::BTreeSet<usize> =
+        lines.iter().map(|l| l.thread.body.index).collect();
+    assert_eq!(bodies.len(), 2);
+    for body in bodies {
+        let own: Vec<_> = lines
+            .iter()
+            .filter(|l| l.thread.body.index == body)
+            .collect();
+        let heights: Vec<f64> = own
+            .iter()
+            .flat_map(|l| &l.points)
+            .map(|p| p.dot(normal))
+            .collect();
+        let above = heights.iter().any(|h| *h > 1.0);
+        let below = heights.iter().any(|h| *h < -1.0);
+        assert!(above != below, "Körper {body}: Linie auf beiden Seiten");
+        // Alle Stücke enden am Schnitt oder am Stirnrand des Bolzens.
+        for l in &own {
+            for p in [l.points[0], *l.points.last().unwrap()] {
+                let at_cut = p.dot(normal).abs() < 0.03;
+                assert!(at_cut || (p.z.abs() - 15.0).abs() < 1e-6, "Ende bei {p}");
+            }
+        }
+        assert!(own.len() > 1, "der schräge Rand schneidet mehrere Gänge");
+    }
+    let other = BodyRef { index: 1, ..half };
+    let kind = FeatureKind::Combine(CombineSpec {
+        target: half,
+        tools: vec![other],
+        op: BoolOp::Union,
+        keep_tools: false,
+    });
+    added(&mut d, "Kombinieren", kind);
+    let lines = thread_strokes::thread_lines(&d);
+    assert_eq!(lines.len(), 1);
+    let z = |p: DVec3| p.z.abs();
+    assert!((z(lines[0].points[0]) - 15.0).abs() < 1e-6);
+    assert!((z(*lines[0].points.last().unwrap()) - 15.0).abs() < 1e-6);
+}
+
+/// Messung A6 (T-B1): Am Langloch trägt nur die gewählte runde Wand das Gewinde, in voller Höhe.
+/// Quer durch die Luft läuft keine Linie.
+#[test]
+fn a_half_round_wall_keeps_the_line_on_itself() {
+    let mut d = Document::new();
+    let bolt = pin(&mut d, 0.0, 20.0);
+    let kind = FeatureKind::Box {
+        size: DVec3::new(20.0, 20.0, 20.0),
+        origin: DVec3::new(0.0, -10.0, 0.0),
+    };
+    let tool = added(&mut d, "Quader", kind);
+    let kind = FeatureKind::Boolean {
+        target: bolt,
+        tool,
+        op: BoolOp::Union,
+    };
+    let body = added(&mut d, "Kombinieren", kind);
+    threaded(&mut d, body, |_| true);
+    let lines = thread_strokes::thread_lines(&d);
+    // 20 mm / 1,5 mm: gut 13 Gänge, je einer ein Stück.
+    assert!((13..=14).contains(&lines.len()), "{}", lines.len());
+    for l in &lines {
+        for p in &l.points {
+            assert!(p.x < 0.01, "neben der Wand: {p}");
+        }
+    }
+    let z =
+        |f: fn(f64, f64) -> f64, s| lines.iter().flat_map(|l| &l.points).map(|p| p.z).fold(s, f);
+    assert!(z(f64::min, 99.0) < 1.5 && z(f64::max, -99.0) > 18.5);
 }

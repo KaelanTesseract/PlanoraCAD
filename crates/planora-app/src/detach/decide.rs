@@ -37,6 +37,12 @@ pub fn is_undocked(ctx: &egui::Context, state: &DetachState, p: Place) -> bool {
     detached
 }
 
+/// Prüft den Monitor des Felds `p` bei der nächsten Frage neu, als wäre der Platz gerade
+/// erschienen: für den Baum, der beim Wechsel zwischen Modell und Skizze stehen bleibt.
+pub fn recheck(ctx: &egui::Context, p: Place) {
+    ctx.data_mut(|d| d.remove::<FieldMemo>(field_memo_id(p)));
+}
+
 /// Gedächtnis von [`is_undocked`] je Feld: Bild der letzten Frage (Hauptfenster), gemerkte Lage
 /// und Antwort.
 #[derive(Clone, Copy, Debug)]

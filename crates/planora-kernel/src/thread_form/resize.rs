@@ -10,13 +10,16 @@
 //! bleibt. Dann heben sich die Schnittflächen beider Stücke beim Vereinigen vollständig auf. Bleibt
 //! etwas von ihnen übrig, oder ragt das Stück aus dem Rohr, gilt der Versuch als gescheitert.
 
+use super::ThreadFormError;
 use super::build::raised;
 use super::rejoin::{rejoin, same_carrier};
 use super::room::LazyFace;
+use super::seams::has_flanks;
 use super::trimmed::{
     OWN, SEAM_ANGLE, mark, origin, own_index, points, prism, provisional, raise_cones,
     without_split_edges,
 };
+use super::under::resized_beside;
 use crate::boolean::{BoolOp, BooleanError, boolean_cancellable, face_probe_point};
 use crate::bounds::{ExactBounds, exact_bounds};
 use crate::face_ops::detail::Details;
@@ -24,7 +27,7 @@ use crate::face_ops::{FaceChange, FaceEdit, FaceOpError, edit_faces};
 use crate::geometry::Surface;
 use crate::ids::Id;
 use crate::lumps::{gather_lumps, split_lumps};
-use crate::topology::{Face, Solid, edge_uses};
+use crate::topology::{Edge, Face, FaceTag, Solid, edge_uses};
 use crate::validate::validate_with;
 use planora_i18n::tr;
 use planora_math::{DVec3, Frame, Tolerance};
@@ -38,6 +41,9 @@ const REACHES: [f64; 3] = [0.3137, 0.1271, 0.7193];
 const SHARES: [f64; 3] = [0.4137, 0.2791, 0.6173];
 /// Kleinerer Abstand (mm) zu einer Freiformfläche lässt dem Rohr keinen Platz.
 const MIN_GAP: f64 = 0.01;
+/// Marke der Stufe neben einem Stück, das stehen bleibt; `STEP` steht dafür, solange gerechnet wird.
+const STEP_ROLE: &str = "Teilung";
+const STEP: u64 = u64::MAX - 16;
 /// Stützpunkte je Kante bei der Suche nach der Ausdehnung einer Fläche.
 const SAMPLES: u32 = 64;
 
@@ -47,6 +53,18 @@ pub fn offset_walls(
     solid: &Solid,
     faces: &[Id<Face>],
     distance: f64,
+    tol: &Tolerance,
+    cancel: Option<&AtomicBool>,
+) -> Result<Vec<Solid>, FaceOpError> {
+    offset_marked(solid, faces, distance, has_flanks(solid), tol, cancel)
+}
+
+/// Wie [`offset_walls`]; `flanks` sagt, ob der Körper Gänge hat, falls seine Marken es nicht mehr tun.
+pub(super) fn offset_marked(
+    solid: &Solid,
+    faces: &[Id<Face>],
+    distance: f64,
+    flanks: bool,
     tol: &Tolerance,
     cancel: Option<&AtomicBool>,
 ) -> Result<Vec<Solid>, FaceOpError> {
@@ -68,13 +86,288 @@ pub fn offset_walls(
     let mut current = solid.clone();
     mark(&mut current, |i, _| Some(provisional(OWN, i)));
     raise_cones(&mut current);
-    let mut current = Shift::new(&current, faces, distance, tol)?.run(&edit, tol, cancel)?;
-    for id in current.faces.iter().map(|(id, _)| id).collect::<Vec<_>>() {
-        let i = own_index(&current.faces[id]).ok_or_else(out_of_reach)?;
-        current.faces[id].tag = solid.faces[Id::from_index(i)].tag.clone();
+    let mut current = match Shift::new(&current, faces, distance, tol)?.run(&edit, tol, cancel) {
+        Err(FaceOpError::Cancelled) => return Err(FaceOpError::Cancelled),
+        // Mündet die Wand selbst in eine Freiformfläche, hilft kein Rohr. An Körpern ohne Gänge baut
+        // [`edit_faces`] solche Nachbarn mit um.
+        Err(e) if !flanks => {
+            return edit(solid, faces.to_vec()).map_err(|whole| match whole {
+                FaceOpError::Cancelled => whole,
+                _ => e,
+            });
+        }
+        // Grenzt die Wand an Gänge, bleiben die stehen, und sie bekommt eine Stufe.
+        Err(e) => match resized_beside(&current, faces, distance, tol, cancel) {
+            Err(ThreadFormError::Cancelled) => return Err(FaceOpError::Cancelled),
+            done => done.map_err(|_| e)?,
+        },
+        moved => moved?,
+    };
+    finished(solid, &mut current, tol)
+}
+
+/// Gibt den Flächen von `done` die Marken ihrer Quellen in `solid` zurück, prüft und trennt den Körper.
+fn finished(solid: &Solid, done: &mut Solid, tol: &Tolerance) -> Result<Vec<Solid>, FaceOpError> {
+    for id in done.faces.iter().map(|(id, _)| id).collect::<Vec<_>>() {
+        let i = own_index(&done.faces[id]).ok_or_else(out_of_reach)?;
+        done.faces[id].tag = solid.faces[solid.faces.nth(i)].tag.clone();
     }
-    validate_with(&current, tol).map_err(|e| FaceOpError::Unsupported(e.to_string()))?;
-    Ok(split_lumps(&current, tol))
+    validate_with(done, tol).map_err(|e| FaceOpError::Unsupported(e.to_string()))?;
+    Ok(split_lumps(done, tol))
+}
+
+/// Wie [`offset_walls`], aber ein nicht gewähltes Stück einer quer geteilten Wand bleibt, wie es ist
+/// (in Fusion gemessen, T-D5). [`edit_faces`] führt solche Stücke zusammen und versetzt sie gemeinsam;
+/// deshalb kommt dort, wo das Stück liegt, danach der alte Körper wieder hinein. Dazwischen bleibt
+/// eine Stufe. Schräg geteilte Wände wandern weiter ganz. Am glatten Rest neben Gängen ist deren Spitze
+/// das andere Stück; geht es dort so nicht, hilft [`resized_beside`].
+pub fn offset_wall_parts(
+    solid: &Solid,
+    faces: &[Id<Face>],
+    distance: f64,
+    tol: &Tolerance,
+    cancel: Option<&AtomicBool>,
+) -> Result<Vec<Solid>, FaceOpError> {
+    let failed = match offset_parts(solid, faces, distance, tol, cancel) {
+        Err(e) if e != FaceOpError::Cancelled && has_flanks(solid) => e,
+        done => return done,
+    };
+    let never = AtomicBool::new(false);
+    let mut body = solid.clone();
+    mark(&mut body, |i, _| Some(provisional(OWN, i)));
+    raise_cones(&mut body);
+    match resized_beside(&body, faces, distance, tol, cancel.unwrap_or(&never)) {
+        Err(ThreadFormError::Cancelled) => Err(FaceOpError::Cancelled),
+        Err(_) => Err(failed),
+        Ok(mut done) => finished(solid, &mut done, tol),
+    }
+}
+
+fn offset_parts(
+    solid: &Solid,
+    faces: &[Id<Face>],
+    distance: f64,
+    tol: &Tolerance,
+    cancel: Option<&AtomicBool>,
+) -> Result<Vec<Solid>, FaceOpError> {
+    let moves = distance.is_finite() && distance.abs() > tol.linear;
+    let kept = if moves {
+        kept_parts(solid, faces, tol)
+    } else {
+        Vec::new()
+    };
+    if kept.is_empty() {
+        return offset_walls(solid, faces, distance, tol, cancel);
+    }
+    let never = AtomicBool::new(false);
+    let stop = cancel.unwrap_or(&never);
+    let mut before = solid.clone();
+    mark(&mut before, |i, _| Some(provisional(OWN, i)));
+    raise_cones(&mut before);
+    let moved = gather_lumps(&offset_walls(&before, faces, distance, tol, cancel)?);
+    let mut first = None;
+    for (reach, share) in REACHES.into_iter().zip(SHARES) {
+        if stop.load(Ordering::Relaxed) {
+            return Err(FaceOpError::Cancelled);
+        }
+        let with =
+            |moved, part: &KeptPart| part.restore(&before, &moved, [reach, share], tol, stop);
+        match kept.iter().try_fold(moved.clone(), with) {
+            Ok(mut done) => {
+                for id in done.faces.iter().map(|(id, _)| id).collect::<Vec<_>>() {
+                    done.faces[id].tag = match own_index(&done.faces[id]) {
+                        Some(i) => solid.faces[solid.faces.nth(i)].tag.clone(),
+                        None => Some(FaceTag {
+                            origin: 0,
+                            role: STEP_ROLE.into(),
+                        }),
+                    };
+                }
+                validate_with(&done, tol).map_err(|e| FaceOpError::Unsupported(e.to_string()))?;
+                return Ok(split_lumps(&done, tol));
+            }
+            Err(FaceOpError::Cancelled) => return Err(FaceOpError::Cancelled),
+            Err(e) => first = first.or(Some(e)),
+        }
+    }
+    Err(first.unwrap_or_else(out_of_reach))
+}
+
+/// Zwei Nachbarn und die Kanten zwischen ihnen.
+type Border = ([Id<Face>; 2], Vec<Id<Edge>>);
+
+/// Nicht gewählte Stücke einer Wand, die aneinanderstoßen und stehen bleiben.
+struct KeptPart {
+    faces: Vec<Id<Face>>,
+    /// Das gewählte Stück daneben; seine Marke bekommt, was nach dem Versetzen übrig bleibt.
+    beside: Id<Face>,
+    tube: Tube,
+    /// Höhen (im Rahmen des Rohrs), an denen das gewählte Stück anschließt.
+    cuts: [Option<f64>; 2],
+}
+
+/// Die stehen bleibenden Stücke der Wände `chosen`: gleicher Zylinder, gleiche Seite, durch einen
+/// Kreis quer zur Achse von einem gewählten getrennt.
+fn kept_parts(solid: &Solid, chosen: &[Id<Face>], tol: &Tolerance) -> Vec<KeptPart> {
+    let same_wall = |a: Id<Face>, b: Id<Face>| {
+        let (a, b) = (&solid.faces[a], &solid.faces[b]);
+        let (Surface::Cylinder { frame, radius: r }, Surface::Cylinder { radius: s, .. }) =
+            (&a.surface, &b.surface)
+        else {
+            return false;
+        };
+        a.same_sense == b.same_sense
+            && (r - s).abs() <= tol.linear
+            && around(&b.surface, frame, tol)
+    };
+    // Grenzen zwischen Stücken derselben Wand: beide Flächen und die Kanten dazwischen.
+    let mut borders: Vec<Border> = Vec::new();
+    for ((edge, _), used) in solid.edges.iter().zip(edge_uses(solid).iter()) {
+        let [a, b] = used[..] else { continue };
+        if a.0 == b.0 || !same_wall(a.0, b.0) {
+            continue;
+        }
+        let pair = [a.0.min(b.0), a.0.max(b.0)];
+        match borders.iter_mut().find(|(p, _)| *p == pair) {
+            Some((_, edges)) => edges.push(edge),
+            None => borders.push((pair, vec![edge])),
+        }
+    }
+    // Höhe der Grenze im Rahmen von `axis`, wenn sie quer zur Achse läuft und die Stücke auf
+    // verschiedenen Seiten liegen.
+    let height = |pair: &[Id<Face>; 2], edges: &[Id<Edge>], axis: &Frame| {
+        let all = edges.iter().flat_map(|e| points(&solid.edges[*e], 4));
+        let z: Vec<f64> = all.map(|p| axis.to_local(p).z).collect();
+        let level = z.iter().all(|x| (x - z[0]).abs() <= tol.linear);
+        let [a, b] = pair.map(|f| Zone::of(solid, f, axis, tol).z);
+        let near = |x: f64| (x - z[0]).abs() <= tol.linear;
+        (level && (near(a[1]) && near(b[0]) || near(b[1]) && near(a[0]))).then_some(z[0])
+    };
+    let details = Details::find(solid, tol);
+    let mut out: Vec<KeptPart> = Vec::new();
+    let mut seen: HashSet<Id<Face>> = chosen.iter().copied().collect();
+    for beside in chosen {
+        let Surface::Cylinder { frame: axis, .. } = solid.faces[*beside].surface else {
+            continue;
+        };
+        for start in neighbours(&borders, *beside) {
+            if seen.contains(&start) {
+                continue;
+            }
+            // Alles, was ohne ein gewähltes Stück dazwischen zusammenhängt.
+            let mut part = vec![start];
+            let mut level = true;
+            let mut at = 0;
+            while at < part.len() {
+                for next in neighbours(&borders, part[at]) {
+                    if !chosen.contains(&next) && !part.contains(&next) {
+                        part.push(next);
+                    }
+                }
+                at += 1;
+            }
+            seen.extend(&part);
+            let range = part.iter().map(|f| Zone::of(solid, *f, &axis, tol));
+            let Some(range) = range.reduce(Zone::joined) else {
+                continue;
+            };
+            let mut cuts = [None; 2];
+            for (pair, edges) in &borders {
+                let mixed = pair.iter().filter(|f| chosen.contains(f)).count() == 1
+                    && pair.iter().any(|f| part.contains(f));
+                if !mixed {
+                    continue;
+                }
+                match height(pair, edges, &axis) {
+                    Some(z) if (z - range.z[0]).abs() <= tol.linear => cuts[0] = Some(z),
+                    Some(z) if (z - range.z[1]).abs() <= tol.linear => cuts[1] = Some(z),
+                    _ => level = false,
+                }
+            }
+            if !level {
+                continue;
+            }
+            let tube = Tube::new(solid, &details, start, &mut Vec::new(), 0.0, tol);
+            let Some(mut tube) = tube else { continue };
+            tube.moving = part
+                .iter()
+                .filter_map(|f| Tube::new(solid, &details, *f, &mut Vec::new(), 0.0, tol))
+                .map(|t| t.moving)
+                .fold(tube.moving, Zone::joined);
+            // Höhen zählen ab jetzt im Rahmen des Rohrs.
+            let cuts = cuts.map(|z| Some(tube.axis.to_local(axis.point(0.0, 0.0, z?)).z));
+            let flipped = tube.axis.z.dot(axis.z) < 0.0;
+            out.push(KeptPart {
+                faces: part,
+                beside: *beside,
+                tube,
+                cuts: if flipped { [cuts[1], cuts[0]] } else { cuts },
+            });
+        }
+    }
+    out
+}
+
+/// Die Stücke, die an `face` grenzen.
+fn neighbours(borders: &[Border], face: Id<Face>) -> impl Iterator<Item = Id<Face>> {
+    borders.iter().filter_map(move |([a, b], _)| {
+        if *a == face {
+            Some(*b)
+        } else {
+            (*b == face).then_some(*a)
+        }
+    })
+}
+
+impl KeptPart {
+    /// `moved` mit dem alten Stück aus `before`.
+    fn restore(
+        &self,
+        before: &Solid,
+        moved: &Solid,
+        [reach, share]: [f64; 2],
+        tol: &Tolerance,
+        cancel: &AtomicBool,
+    ) -> Result<Solid, FaceOpError> {
+        let mut zone = self.tube.zone(reach * self.tube.radius, share)?;
+        zone.r[0] = 0.0;
+        for i in 0..2 {
+            zone.z[i] = self.cuts[i].unwrap_or(zone.z[i]);
+        }
+        let region = self.tube.body(&zone, tol)?;
+        let mut rest = boolean_cancellable(moved, &region, BoolOp::Difference, tol, cancel)?;
+        // Beim Versetzen sind beide Stücke eine Fläche geworden; der Rest gehört zum gewählten.
+        let own = |i: usize| self.faces.iter().any(|f| f.index() == i);
+        for id in rest.faces.iter().map(|(id, _)| id).collect::<Vec<_>>() {
+            if own_index(&rest.faces[id]).is_some_and(own) {
+                rest.faces[id].tag = Some(provisional(OWN, self.beside.index()));
+            }
+        }
+        let part = boolean_cancellable(before, &region, BoolOp::Intersection, tol, cancel)?;
+        let mut united = boolean_cancellable(&rest, &part, BoolOp::Union, tol, cancel)?;
+        // Neu ist nur die Stufe.
+        let axis = &self.tube.axis;
+        let at_cut = |f: &Face| {
+            matches!(&f.surface, Surface::Plane { frame }
+            if frame.z.cross(axis.z).length() <= 1e-9
+                && self.cuts.iter().flatten().any(|z| {
+                    (axis.to_local(frame.origin).z - z).abs() <= tol.linear
+                }))
+        };
+        for id in united.faces.iter().map(|(id, _)| id).collect::<Vec<_>>() {
+            if own_index(&united.faces[id]).is_some() || origin(&united, id) == Some(STEP) {
+                continue;
+            }
+            if !at_cut(&united.faces[id]) {
+                return Err(out_of_reach());
+            }
+            united.faces[id].tag = Some(provisional(STEP, 0));
+        }
+        let whole = rejoin(united, tol, &|a, b| {
+            own_index(a).is_some() && own_index(a) == own_index(b)
+        });
+        Ok(without_split_edges(whole, before, tol))
+    }
 }
 
 /// Flächen, die kein abgetrenntes Stück haben darf.

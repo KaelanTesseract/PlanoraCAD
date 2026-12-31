@@ -964,6 +964,23 @@ pub fn expected_panics<R>(f: impl FnOnce() -> R) -> R {
     f()
 }
 
+/// Eigene Rechenfäden (rayon) für den laufenden Faden; Paniken darin gelten wie in
+/// [`expected_panics`]. Rechnet der Kernel parallel, panikt er sonst in einem gemeinsamen Faden, der
+/// den Merker nicht trägt, und schriebe einen Bericht. Für Fäden, die nur Arbeit tun, deren Panik
+/// abgefangen wird; der Rückgabewert muss so lange leben wie der Faden. `None`: Es ging nicht, dann
+/// rechnet er mit den gemeinsamen Fäden weiter.
+#[must_use]
+pub fn expected_panic_threads() -> Option<rayon::ThreadPool> {
+    rayon::ThreadPoolBuilder::new()
+        .use_current_thread()
+        .thread_name(|i| format!("planora-expected-{i}"))
+        .start_handler(|_| {
+            let _ = EXPECTED.try_with(|c| c.set(1));
+        })
+        .build()
+        .ok()
+}
+
 /// Steckt dieser Faden gerade in [`expected_panics`] oder im abgefangenen Bau der
 /// Analyse-Pipeline ([`planora_render::gpu::catch_analysis_panic`])?
 fn panic_expected() -> bool {

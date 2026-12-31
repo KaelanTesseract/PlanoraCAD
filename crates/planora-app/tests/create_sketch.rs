@@ -293,6 +293,50 @@ fn create_sketch_pick_curved_face_keeps_mode() {
     assert_eq!(feature_count(&s), before);
 }
 
+/// Die Absage zu einer gekrümmten Fläche gilt nur dem Wahlmodus: Wählt der nächste Klick eine Ebene
+/// oder endet der Modus mit Esc, verschwindet sie.
+#[test]
+fn refused_face_message_goes_with_the_pick_mode() {
+    use planora_app::plane_dialog::PlaneClick;
+    let mut s = AppState::new();
+    s.create_cylinder(10.0, 20.0).unwrap();
+    let side = {
+        let b = &s.bodies[0].solid;
+        let curved = |f: &Face| !matches!(f.surface, planora_kernel::Surface::Plane { .. });
+        b.faces.iter().find(|(_, f)| curved(f)).unwrap().0
+    };
+    let refused = PlaneClick::View(Pick::Face(FaceRef {
+        body: 0,
+        face: side,
+    }));
+    let planar_only = Some(planora_i18n::t("state-sketch-planar-only"));
+
+    s.start_create_sketch().unwrap();
+    s.pick_sketch_plane(refused);
+    assert_eq!(s.message, planar_only);
+    s.pick_sketch_plane(PlaneClick::Standard(StandardPlane::XZ));
+    assert!(s.sketch_session.is_some(), "Skizze offen");
+    assert_eq!(s.message, None);
+    let sketch = s.sketch_features()[0].0;
+    s.try_close_sketch().unwrap();
+
+    s.start_create_sketch().unwrap();
+    s.pick_sketch_plane(refused);
+    assert_eq!(s.message, planar_only);
+    s.cancel_pending_pick();
+    assert_eq!(s.message, None, "Esc");
+
+    s.start_redefine_sketch_plane(sketch).unwrap();
+    s.pick_sketch_plane(refused);
+    assert_eq!(s.message, planar_only);
+    s.cancel_pending_pick();
+    assert_eq!(s.message, None, "Esc beim Neufestlegen");
+    // Ohne Wahlmodus bleibt eine fremde Meldung stehen.
+    s.message = Some("andere".into());
+    s.cancel_pending_pick();
+    assert_eq!(s.message.as_deref(), Some("andere"));
+}
+
 #[test]
 fn create_sketch_cancel_leaves_nothing() {
     let mut s = AppState::new();
@@ -619,4 +663,44 @@ fn cube_mesh() -> ExchangeMesh {
             3, 1, 2, 6, 1, 6, 5,
         ],
     }
+}
+
+/// Handtest dev.10, Teil 5: Beim Wählen der Skizzenebene gewinnt eine Grundebene, die vor einem
+/// Körper liegt; dahinter und in seiner Fläche gewinnt der Körper.
+#[test]
+fn an_origin_plane_in_front_of_a_body_is_picked_for_the_sketch() {
+    use planora_app::plane_dialog::PlaneClick;
+    use planora_app::state::PickFilter;
+    let mut s = AppState::new();
+    s.create_cylinder(15.0, 10.0).unwrap();
+    hide_origin(&mut s);
+    s.camera_mut().set_viewport(VIEWPORT.x, VIEWPORT.y);
+    s.camera_mut()
+        .look_along(glam::Vec3::new(0.0, 1.0, 0.0), glam::Vec3::Z);
+    s.camera_mut().distance = 200.0;
+    s.start_create_sketch().unwrap();
+    // XZ geht durch die Zylinderachse: Von schräg oben liegt sein Rand über dem Deckel vorn.
+    s.camera_mut()
+        .look_along(glam::Vec3::new(0.0, -1.0, 1.0), glam::Vec3::Z);
+    let rects = s.origin_plane_rects();
+    let xz = rects
+        .iter()
+        .find(|(p, _)| *p == StandardPlane::XZ)
+        .unwrap()
+        .1;
+    let top = xz.corners().into_iter().map(|c| c.z).fold(0.0, f64::max);
+    assert!(top > 14.0, "XZ ragt über den Zylinder: {top}");
+    let at = |s: &AppState, p: glam::Vec3| {
+        let p = screen(s, p);
+        s.plane_click_at(glam::Vec2::new(p.x, p.y), VIEWPORT, PickFilter::BASES)
+    };
+    // Dieser Punkt der Ebene liegt vor der hinteren Hälfte des Deckels.
+    let front = glam::Vec3::new(5.0, 0.0, 13.0);
+    assert_eq!(at(&s, front), Some(PlaneClick::Standard(StandardPlane::XZ)));
+    // Auf der vorderen Hälfte des Deckels liegt die Ebene dahinter.
+    let lid = at(&s, glam::Vec3::new(5.0, -8.0, 10.0));
+    assert!(
+        matches!(lid, Some(PlaneClick::View(Pick::Face(_)))),
+        "{lid:?}"
+    );
 }

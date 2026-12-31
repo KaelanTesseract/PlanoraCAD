@@ -60,15 +60,22 @@ pub fn license_line() -> String {
     tr!("about-license", license = LICENSE)
 }
 
-/// Zeigt den Dialog, solange `*open` gilt; das Schließen-Symbol setzt `*open = false`.
+/// Kennung des Fensters: wie bei [`Dialog::new`] aus dem Titel.
+pub(crate) fn window_id() -> egui::Id {
+    egui::Id::unique(title().as_str())
+}
+
+/// Zeigt den Dialog, solange `*open` gilt; das Schließen-Symbol und Esc setzen `*open = false`.
 pub fn show(ctx: &egui::Context, open: &mut bool) {
     if !*open {
         return;
     }
+    let mut esc = false;
     Dialog::new(title(), DialogSize::Normal)
         .dock_key("about")
         .open(open)
         .show(ctx, |ui| {
+            esc |= crate::window_escape::pressed_for(ui, window_id());
             ui.horizontal(|ui| {
                 if let Some(image) =
                     logo::image(ctx, "about-256", logo::ICON_256, logo::DIALOG_SIZE)
@@ -91,4 +98,5 @@ pub fn show(ctx: &egui::Context, open: &mut bool) {
                 ui.label(line);
             }
         });
+    *open &= !esc;
 }

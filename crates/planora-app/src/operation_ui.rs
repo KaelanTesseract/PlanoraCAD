@@ -112,7 +112,9 @@ impl OpChoice {
 
     /// Alle Körper der Liste mit Häkchen: beim Bearbeiten die gespeicherten (`stored`) in ihrer
     /// Reihenfolge vorn, dazu die berührten (`touched`). Anfangs angehakt: beim Anlegen die mit
-    /// dem Auge eingeblendeten (mit Isolierung), beim Bearbeiten die gespeicherten.
+    /// dem Auge eingeblendeten (mit Isolierung), beim Bearbeiten die gespeicherten. Beim Bearbeiten
+    /// fehlen berührte, aber ausgeblendete Körper, und ein inzwischen eingeblendeter steht ohne
+    /// Häkchen da (4444, in Fusion gemessen).
     pub fn list(
         &self,
         state: &AppState,
@@ -132,7 +134,9 @@ impl OpChoice {
     ) -> Vec<(BodyRef, bool)> {
         let mut list: Vec<BodyRef> = stored.map(<[BodyRef]>::to_vec).unwrap_or_default();
         for r in touched {
-            if !list.contains(r) {
+            let ticked = self.overrides.iter().any(|(b, _)| b == r);
+            let listed = stored.is_none() || ticked || shown(*r);
+            if listed && !list.contains(r) {
                 list.push(*r);
             }
         }
@@ -229,13 +233,15 @@ pub fn operation_row(ui: &mut egui::Ui, choice: &mut OpChoice) -> bool {
 }
 
 /// Objekte zum Verbinden, Ausschneiden bzw. für die Schnittmenge: beim Bearbeiten (`editing`) der Umschalter, dann die Körper mit
-/// Häkchen (`salt` trennt die Liste je Fenster).
+/// Häkchen (`salt` trennt die Liste je Fenster). `pending`: Welche Körper es sind, wird noch
+/// gerechnet.
 pub fn body_rows(
     ui: &mut egui::Ui,
     salt: impl std::hash::Hash + std::fmt::Debug,
     editing: bool,
     choice: &mut OpChoice,
     bodies: &[(BodyRef, String, bool)],
+    pending: bool,
 ) {
     ui.add_space(4.0);
     // Die Überschrift nennt die gewählte Operation (wie in Fusion).
@@ -252,6 +258,10 @@ pub fn body_rows(
         if choice.auto {
             return;
         }
+    }
+    if bodies.is_empty() && pending {
+        ui.weak(tr!("background-running"));
+        return;
     }
     // Verbinden ohne Körper ergibt wie in Fusion einen neuen Körper: sagen (Handtest A7).
     if choice.op == BodyOp::Join && !bodies.iter().any(|(_, _, on)| *on) {
@@ -275,6 +285,15 @@ pub fn body_rows(
         });
     if let Some((r, v)) = toggled {
         choice.set_checked(r, v);
+    }
+}
+
+/// „Wird berechnet …“ neben „Abbrechen“, solange die Ansicht statt des Ergebnisses nur das Werkzeug
+/// zeigt.
+pub fn computing_note(ui: &mut egui::Ui, state: &AppState) {
+    let preview = state.extrude_preview.as_ref();
+    if preview.is_some_and(crate::extrude_preview::ExtrudePreview::drafted) {
+        ui.weak(tr!("background-running"));
     }
 }
 
@@ -339,6 +358,15 @@ pub fn later_steps_note(ui: &mut egui::Ui, n: usize) {
     if n > 0 {
         ui.add_space(4.0);
         ui.label(tr!("extrude-later-steps-affected", n = n));
+    }
+}
+
+/// Wie [`later_steps_note`], mit dem Text `text` (für Fenster, deren Schritt nicht „Extrusion“
+/// heißt).
+pub fn later_steps_note_text(ui: &mut egui::Ui, n: usize, text: impl FnOnce(usize) -> String) {
+    if n > 0 {
+        ui.add_space(4.0);
+        ui.label(text(n));
     }
 }
 

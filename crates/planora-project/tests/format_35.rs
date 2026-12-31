@@ -125,7 +125,7 @@ fn arts(v: &serde_json::Value) -> Vec<&serde_json::Value> {
 
 #[test]
 fn newest_format_is_35() {
-    assert_eq!(FORMAT_VERSION, 53);
+    assert_eq!(FORMAT_VERSION, 54);
 }
 
 #[test]
@@ -281,6 +281,7 @@ fn every_variant() -> Base {
             op: BodyOp::Cut,
             participants: Participants::Auto,
             merge_faces: false,
+            merge_whole: false,
         }),
     );
     b.extrude(
@@ -304,6 +305,7 @@ fn every_variant() -> Base {
                 },
             ]),
             merge_faces: false,
+            merge_whole: false,
         }),
     );
     b.extrude(

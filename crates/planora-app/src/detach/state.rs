@@ -93,6 +93,7 @@ pub fn install(ctx: &egui::Context, state: &mut DetachState) {
     let s = std::mem::take(state);
     state.lent = true;
     ctx.data_mut(|d| d.insert_temp(state_id(), s));
+    return_to_opener(ctx);
 }
 
 /// Holt den mit [`install`] abgelegten Zustand nach `state` zurück. Wurde der Platzhalter

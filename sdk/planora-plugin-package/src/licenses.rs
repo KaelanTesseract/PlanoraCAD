@@ -30,9 +30,13 @@ pub const GPL_COMPATIBLE: &[&str] = &[
 /// Ob der SPDX-Ausdruck `spdx` GPL-verträglich ist: bei `OR` genügt eine verträgliche Seite,
 /// bei `AND` müssen alle verträglich sein (`AND` bindet stärker, Klammern gehen vor). `A WITH B`
 /// gilt nur, wenn genau diese Form in [`GPL_COMPATIBLE`] steht. Kennungen zählen ohne Rücksicht
-/// auf Groß- und Kleinschreibung. Ein leerer oder nicht lesbarer Ausdruck ist nicht verträglich.
+/// auf Groß- und Kleinschreibung. `/` zählt wie `OR` (alte Schreibweise von Cargo,
+/// „MIT/Apache-2.0“). Ein leerer oder nicht lesbarer Ausdruck ist nicht verträglich.
 pub fn license_ok(spdx: &str) -> bool {
-    let spaced = spdx.replace('(', " ( ").replace(')', " ) ");
+    let spaced = spdx
+        .replace('(', " ( ")
+        .replace(')', " ) ")
+        .replace('/', " OR ");
     let tokens: Vec<&str> = spaced.split_whitespace().collect();
     let mut pos = 0;
     match parse_or(&tokens, &mut pos) {
@@ -100,6 +104,12 @@ mod tests {
     #[test]
     fn license_expressions() {
         assert!(license_ok("MIT OR Proprietary"));
+        // Alte Schreibweise von Cargo.
+        assert!(license_ok("MIT/Apache-2.0"));
+        assert!(license_ok("MIT / Apache-2.0"));
+        assert!(license_ok("Proprietary/MIT"));
+        assert!(!license_ok("Proprietary/GPL-2.0-only"));
+        assert!(!license_ok("MIT/"));
         assert!(!license_ok("MIT AND Proprietary"));
         assert!(license_ok("Apache-2.0 WITH LLVM-exception"));
         assert!(!license_ok("GPL-2.0-only"));

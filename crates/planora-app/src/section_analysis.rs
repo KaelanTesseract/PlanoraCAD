@@ -52,6 +52,15 @@ pub struct ActiveSection {
     pub def: SectionDef,
 }
 
+/// Der wirksame Schnitt der offenen Skizze ([`AppState::active_slice`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ActiveSlice {
+    /// Skizzenebene; ihre Normale zeigt zur ausgeblendeten Seite.
+    pub frame: Frame,
+    /// [`planora_render::slice_plane`].
+    pub plane: [f32; 4],
+}
+
 /// Gemerkte Bezugsrahmen: gültig für einen Stand (`bodies_revision`, `edit_count`), je Bezug.
 /// Die teure Flächenmitte ([`planora_feature::section_face_anchor`], zerlegt den Körper) hängt
 /// nur an den Körpern und am Flächenverweis: Sie gilt je `bodies_revision` und überlebt
@@ -180,16 +189,10 @@ impl AppState {
     }
 
     /// Beide Schnitte der Ansicht ([`AppState::active_slice`] und [`AppState::active_section`])
-    /// im aktiven Fenster: die eine Quelle für Anzeige und alle Pick-Wege.
+    /// in allen Fenstern: die eine Quelle für Anzeige und alle Pick-Wege.
     pub fn active_cuts(&self) -> Cuts {
-        self.active_cuts_for(self.camera())
-    }
-
-    /// Wie [`Self::active_cuts`] für die Kamera `cam` eines Ansichtsfensters: Slice schneidet je
-    /// Fenster dessen Kameraseite weg (Spec §5.8).
-    pub fn active_cuts_for(&self, cam: &planora_render::OrbitCamera) -> Cuts {
         Cuts {
-            slice: self.active_slice(cam),
+            slice: self.active_slice().map(|s| s.plane),
             section: self.active_section().map(|a| a.plane),
         }
     }
@@ -244,6 +247,18 @@ pub fn section_draw(state: &AppState) -> Option<SectionDraw> {
         origin: a.frame.origin,
         fill,
         hatch: a.def.hatch,
+    })
+}
+
+/// Was die Ansicht für Slice zeichnet: Ebene und Schnittflächen in Hellgelb mit schwarzer
+/// Schraffur, wie in Fusion auch im Skizzen-Modus ungedämpft.
+pub fn slice_draw(state: &AppState) -> Option<SectionDraw> {
+    let s = state.active_slice()?;
+    Some(SectionDraw {
+        plane: s.plane,
+        origin: s.frame.origin,
+        fill: SectionFill::Custom(planora_render::SLICE_FILL),
+        hatch: true,
     })
 }
 
@@ -428,11 +443,11 @@ impl SectionDialog {
     }
 
     /// Übernimmt den gezogenen Wert `v` (Millimeter oder Grad) als Zahl ins Feld `field`; er
-    /// springt auf 0,01 mm bzw. 0,1° (wie Fusion).
+    /// steht schon auf dem Schritt des Zooms (Länge) bzw. springt auf 0,1°.
     fn set_dragged(&mut self, state: &AppState, field: SectionField, v: f64) {
         let scope = state.document.param_scope();
         match field {
-            SectionField::Offset => self.offset.set((v * 100.0).round() / 100.0, &scope),
+            SectionField::Offset => self.offset.set(crate::plane_grip::clean_length(v), &scope),
             SectionField::Angle => {
                 // Über ±180° hinaus dreht der Bogen weiter: derselbe Winkel, andere Schreibweise.
                 let w = (v + 180.0).rem_euclid(360.0) - 180.0;
@@ -586,14 +601,14 @@ impl SectionDialog {
                     ui.add_space(4.0);
                     ui.colored_label(crate::browser::error_color(dark), e.text());
                 }
-                if let Some(h) = &hint {
-                    ui.add_space(4.0);
-                    ui.weak(h);
-                }
+                // Immer eine Zeile Platz: Verschwindet der Hinweis, rutschen OK und Abbrechen sonst
+                // hoch und ein Klick geht daneben.
+                ui.add_space(4.0);
+                ui.weak(hint.as_deref().unwrap_or(" "));
                 ui.add_space(6.0);
                 let ready = result.is_ok();
                 // Rechtsbündig wie im Schwerpunkt-Fenster: OK ganz rechts, Abbrechen links davon.
-                ui.horizontal(|ui| {
+                crate::dialog::button_row(ui, |ui| {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
                             .add_enabled(ready, egui::Button::new(tr!("common-ok")))

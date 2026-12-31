@@ -17,6 +17,7 @@ mod work;
 pub use bezier::{BezierPatch, BezierSegment};
 pub use curve::NurbsCurve;
 pub use degree::uniform_clamped_knots;
+pub use dense::solve_dense;
 pub use error::NurbsError;
 pub use fit::MAX_FIT_CONTROL_POINTS;
 pub use knots::KnotVector;

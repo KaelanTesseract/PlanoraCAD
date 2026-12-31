@@ -9,7 +9,7 @@ use crate::analysis::{
     next_analysis_group, plan_upload,
 };
 use crate::canvas::{CanvasDraw, CanvasGpu, CanvasTexture};
-use crate::cap::{BodyRange, CapVertex, cap_vertices};
+use crate::cap::{BodyRange, CapCut, CapVertex, cap_vertices};
 use crate::moved::{MovedBodies, face_draws, face_range, line_draws, placed_bodies};
 use crate::overlay::OverlayDraw;
 use crate::scene::{FaceVertex, LineVertex, SceneData};
@@ -20,7 +20,7 @@ use bytemuck::{Pod, Zeroable};
 use egui_wgpu::wgpu::util::DeviceExt as _;
 use egui_wgpu::{self, wgpu};
 use std::ops::Range;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -28,6 +28,21 @@ pub use crate::cap::SectionDraw;
 
 /// Muss zu `NativeOptions::multisampling` passen.
 pub const MSAA_SAMPLES: u32 = 4;
+
+/// Abtastungen je Bildpunkt in diesem Lauf: [`MSAA_SAMPLES`], mit OpenGL 1.
+static SAMPLES: AtomicU32 = AtomicU32::new(MSAA_SAMPLES);
+
+/// Mit so vielen Abtastungen zeichnen die Pipelines der Szene.
+pub fn msaa_samples() -> u32 {
+    SAMPLES.load(Ordering::Relaxed)
+}
+
+/// Legt die Abtastungen fest; vor dem Anlegen der Szene ([`GpuScene`]) aufrufen, passend zu
+/// `NativeOptions::multisampling`.
+pub fn set_msaa_samples(n: u32) {
+    SAMPLES.store(n, Ordering::Relaxed);
+}
+
 /// Tiefe mit Stencil: der Stencil zählt die Füllung der Querschnitte ([`crate::cap_bodies`]).
 /// Muss zu `NativeOptions::depth_buffer` = [`DEPTH_BUFFER_BITS`] und
 /// `NativeOptions::stencil_buffer` = [`STENCIL_BUFFER_BITS`] passen (Test in `section_cap.rs`).
@@ -466,6 +481,16 @@ fn face_depth_stencil() -> wgpu::DepthStencilState {
     }
 }
 
+/// Wie [`face_depth_stencil`], aber mit weniger Versatz: Bei bündigen Flächen gewinnt dieser
+/// Körper ([`BodyRange::front`]). Kanten liegen weiter davor: [`crate::stroke::STROKE_DEPTH_BIAS`]
+/// ist ein Vielfaches dieser 32 Schritte der Tiefe.
+fn front_depth_stencil() -> wgpu::DepthStencilState {
+    let mut state = face_depth_stencil();
+    state.bias.constant = -32;
+    state.bias.slope_scale = crate::stroke::FACE_SLOPE_SCALE / 2.0;
+    state
+}
+
 /// Eintrag eines Speicherpuffers der Analyse (nur lesend, im Fragment-Shader).
 fn analysis_storage_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
@@ -581,6 +606,7 @@ fn cap_mark_target(format: wgpu::TextureFormat) -> wgpu::ColorTargetState {
 
 /// Tiefe und Stencil von `cap_fill`: gezeichnet, wo der Stencil nicht 0 ist (Referenz 0), mit
 /// Tiefentest; jeder gezeichnete Bildpunkt setzt den Stencil für den nächsten Körper auf 0.
+/// Versatz wie die Flächen: Skizzenlinien und Raster in der Schnittebene bleiben darüber sichtbar.
 fn cap_fill_depth_stencil() -> wgpu::DepthStencilState {
     let face = wgpu::StencilFaceState {
         compare: wgpu::CompareFunction::NotEqual,
@@ -598,7 +624,7 @@ fn cap_fill_depth_stencil() -> wgpu::DepthStencilState {
             read_mask: 0xff,
             write_mask: 0xff,
         },
-        bias: wgpu::DepthBiasState::default(),
+        bias: face_depth_stencil().bias,
     }
 }
 
@@ -1199,7 +1225,7 @@ pub fn analysis_pipeline_for_timing(
     });
     let layout = analysis_pipeline_layout(device, &viewport, &analysis);
     let multisample = wgpu::MultisampleState {
-        count: MSAA_SAMPLES,
+        count: msaa_samples(),
         ..Default::default()
     };
     create_analysis_pipeline(
@@ -1231,6 +1257,8 @@ struct StylePipelines {
 struct CapPipelines {
     /// Körper im Stencil markieren, dann das Rechteck füllen ([`crate::cap`]).
     cap_mark: wgpu::RenderPipeline,
+    /// Wie `cap_mark` für die Schnittflächen von Slice.
+    cap_mark_slice: wgpu::RenderPipeline,
     cap_fill: wgpu::RenderPipeline,
     /// Wie `cap_fill`, aber nur in die Tiefe (Drahtkörper nach `depth_reset`).
     cap_depth: wgpu::RenderPipeline,
@@ -1283,41 +1311,43 @@ impl LazySource {
         let multisample = self.multisample;
         // Querschnitt: Markieren mit den Flächenecken und `fs_cap_mark` (verwirft nur die
         // Querschnittseite, nicht Slice: sonst zählte die Parität ab der Slice-Ebene), ohne
-        // Farbe; Füllen mit eigenem Rechteck (`vs_cap`/`fs_cap`).
-        let cap_mark_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("planora-cap-mark"),
-            layout: Some(pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: shader,
-                entry_point: Some("vs_face"),
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: std::mem::size_of::<FaceVertex>() as u64,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &wgpu::vertex_attr_array![
-                        0 => Float32x3,
-                        1 => Float32x3,
-                        2 => Float32x4,
-                        3 => Float32
-                    ],
-                })],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: shader,
-                entry_point: Some("fs_cap_mark"),
-                targets: &[Some(cap_mark_target(target_format))],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            }),
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                cull_mode: None,
-                ..Default::default()
-            },
-            depth_stencil: Some(cap_mark_depth_stencil()),
-            multisample,
-            multiview_mask: None,
-            cache: cache_ref,
-        });
+        // Farbe; Füllen mit eigenem Rechteck (`vs_cap`/`fs_cap`). Für Slice umgekehrt.
+        let make_mark = |label: &'static str, fragment: &'static str| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: shader,
+                    entry_point: Some("vs_face"),
+                    buffers: &[Some(wgpu::VertexBufferLayout {
+                        array_stride: std::mem::size_of::<FaceVertex>() as u64,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &wgpu::vertex_attr_array![
+                            0 => Float32x3,
+                            1 => Float32x3,
+                            2 => Float32x4,
+                            3 => Float32
+                        ],
+                    })],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: shader,
+                    entry_point: Some(fragment),
+                    targets: &[Some(cap_mark_target(target_format))],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    cull_mode: None,
+                    ..Default::default()
+                },
+                depth_stencil: Some(cap_mark_depth_stencil()),
+                multisample,
+                multiview_mask: None,
+                cache: cache_ref,
+            })
+        };
         // Füllen und Zurücksetzen zeichnen dasselbe Rechteck (`vs_cap`).
         let make_cap_pipeline =
             |label: &'static str,
@@ -1336,7 +1366,8 @@ impl LazySource {
                             attributes: &wgpu::vertex_attr_array![
                                 0 => Float32x3,
                                 1 => Float32x4,
-                                2 => Float32
+                                2 => Float32,
+                                3 => Float32
                             ],
                         })],
                         compilation_options: wgpu::PipelineCompilationOptions::default(),
@@ -1378,7 +1409,8 @@ impl LazySource {
         );
 
         CapPipelines {
-            cap_mark: cap_mark_pipeline,
+            cap_mark: make_mark("planora-cap-mark", "fs_cap_mark"),
+            cap_mark_slice: make_mark("planora-cap-mark-slice", "fs_cap_mark_slice"),
             cap_fill: cap_fill_pipeline,
             cap_depth: cap_depth_pipeline,
             cap_reset: cap_reset_pipeline,
@@ -1553,8 +1585,9 @@ struct PaneGpu {
     /// Füllrechtecke dieses Bildes, je Körper sechs Ecken; wächst wie der Rasterpuffer.
     cap_vertex_buffer: Option<wgpu::Buffer>,
     cap_capacity: u32,
-    /// Flächenindizes und Instanznummer der Körper mit Füllrechteck, in Pufferreihenfolge.
-    caps: Vec<(Range<u32>, u32)>,
+    /// Flächenindizes, Instanznummer und Schnitt der Körper mit Füllrechteck, in
+    /// Pufferreihenfolge.
+    caps: Vec<(Range<u32>, u32, CapCut)>,
     /// Weltstriche: Uniform und Instanzpuffer.
     world_stroke: WorldStrokePane,
     /// Je Bild neu beschriebene Puffer der Überlagerung samt Eckpunktzahl.
@@ -1643,23 +1676,32 @@ impl PaneGpu {
         }
     }
 
-    /// Schreibt die Füllrechtecke des Querschnitts für dieses Bild ([`cap_vertices`]); ohne
-    /// Querschnitt oder ohne hochgeladene Flächen wird nichts gefüllt.
+    /// Schreibt die Füllrechtecke von Querschnitt und Slice für dieses Bild ([`cap_vertices`]);
+    /// ohne Schnitt oder ohne hochgeladene Flächen wird nichts gefüllt.
     /// `bodies` sind die Körper der hochgeladenen Szene, `faces` sagt, ob ihre Flächen da sind.
     fn upload_caps(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        section: Option<&SectionDraw>,
+        cuts: [(Option<&SectionDraw>, CapCut); 2],
         bodies: &[BodyRange],
         faces: bool,
     ) {
         self.caps.clear();
-        let (Some(section), true) = (section, faces) else {
+        if !faces || cuts.iter().all(|(draw, _)| draw.is_none()) {
             return;
-        };
+        }
         let (bodies, instances) = placed_bodies(bodies, self.moved.as_ref());
-        let (vertices, hit) = cap_vertices(&bodies, section);
+        let (mut vertices, mut caps) = (Vec::new(), Vec::new());
+        for (draw, cut) in cuts {
+            let Some(draw) = draw else { continue };
+            let (quads, hit) = cap_vertices(&bodies, draw, cut);
+            vertices.extend(quads);
+            caps.extend(
+                hit.iter()
+                    .map(|&i| (face_range(&bodies[i]), instances[i], cut)),
+            );
+        }
         let Ok(count) = u32::try_from(vertices.len()) else {
             return;
         };
@@ -1682,10 +1724,7 @@ impl PaneGpu {
         }
         if let Some(buffer) = &self.cap_vertex_buffer {
             queue.write_buffer(buffer, 0, bytemuck::cast_slice(&vertices));
-            self.caps = hit
-                .iter()
-                .map(|&i| (face_range(&bodies[i]), instances[i]))
-                .collect();
+            self.caps = caps;
         }
     }
 
@@ -1772,6 +1811,8 @@ pub struct GpuScene {
     /// erst beim ersten Fenster im Drahtkörper gebaut.
     contour_edges: Option<(u64, Vec<crate::silhouette::ContourEdge>)>,
     face_pipeline: wgpu::RenderPipeline,
+    /// Körper, die bei bündigen Flächen vorn liegen ([`front_depth_stencil`]).
+    front_pipeline: wgpu::RenderPipeline,
     line_pipeline: wgpu::RenderPipeline,
     grid_pipeline: wgpu::RenderPipeline,
     stroke_pipeline: wgpu::RenderPipeline,
@@ -1805,6 +1846,10 @@ pub struct GpuScene {
     cap_pipelines: Option<CapPipelines>,
     /// Pipelines der Darstellungsstile, im ersten Bild mit einem Stil außer der Vorgabe gebaut.
     style_pipelines: Option<StylePipelines>,
+    /// Der Bau der Querschnitts-Pipelines ist gescheitert: Schnitte bleiben ohne Deckfläche.
+    caps_failed: bool,
+    /// Der Bau der Stil-Pipelines ist gescheitert: Es gilt die Vorgabe.
+    style_failed: bool,
     /// Pipeline-Cache auf der Platte (nur Vulkan, [`PipelineCacheFile`]).
     pipeline_cache: Option<PipelineCacheFile>,
     /// Gruppe 0 (Kamera-Uniform) aller Pipelines; daraus die Bind-Gruppe jedes Fensters.
@@ -1961,9 +2006,7 @@ pub fn analysis_waiting(wants: bool, have: bool, ready: bool, failed: bool) -> b
     wants && !have && !ready && !failed
 }
 
-/// Baut die Analyse-Pipelines im Hintergrund-Faden. Fehler der Grafikkarte fängt ein eigener
-/// Fehlerbereich (sonst bräche der Standard-Fehlerhandler das Programm ab), eine Panik fängt
-/// `catch_unwind`; beides kommt als englischer Text zurück.
+/// Baut die Analyse-Pipelines im Hintergrund-Faden, Fehler wie [`guarded_build`].
 fn build_analysis_guarded(
     source: &LazySource,
     device: &wgpu::Device,
@@ -1976,6 +2019,17 @@ fn build_analysis_guarded(
     if let Some(hold) = hold_for_tests {
         let _ = hold.recv();
     }
+    guarded_build(device, || {
+        if panic_for_tests {
+            panic!("injected analysis build panic (test)");
+        }
+        source.build_analysis_group(device, group, file.map(|c| &c.cache))
+    })
+}
+
+/// Baut Pipelines mit `build` und gibt Fehler der Grafikkarte und Paniken als englischen Text
+/// zurück, statt das Programm abzubrechen.
+fn guarded_build<T>(device: &wgpu::Device, build: impl FnOnce() -> T) -> Result<T, String> {
     // Drei Bereiche: Scheitert die Übersetzung im Treiber oder Shader-Compiler (etwa FXC unter
     // DX12), meldet wgpu das als `Error::Internal`, nicht als Validierungsfehler (der Text
     // beginnt trotzdem mit „Validation Error“); ohne eigenen Bereich ginge es an den
@@ -1983,12 +2037,7 @@ fn build_analysis_guarded(
     let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
     let memory = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
-    let built = catch_analysis_panic(|| {
-        if panic_for_tests {
-            panic!("injected analysis build panic (test)");
-        }
-        source.build_analysis_group(device, group, file.map(|c| &c.cache))
-    });
+    let built = catch_analysis_panic(build);
     // Umgekehrte Reihenfolge des Anlegens.
     let memory = pollster::block_on(memory.pop());
     let internal = pollster::block_on(internal.pop());
@@ -2194,44 +2243,48 @@ impl GpuScene {
         let canvases = CanvasGpu::new(device, target_format, &bind_group_layout, cache_ref);
 
         let multisample = wgpu::MultisampleState {
-            count: MSAA_SAMPLES,
+            count: msaa_samples(),
             ..Default::default()
         };
 
-        let face_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("planora-faces"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_face"),
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: std::mem::size_of::<FaceVertex>() as u64,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &wgpu::vertex_attr_array![
-                        0 => Float32x3,
-                        1 => Float32x3,
-                        2 => Float32x4,
-                        3 => Float32
-                    ],
-                })],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_face"),
-                targets: &[Some(target_format.into())],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            }),
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                cull_mode: None,
-                ..Default::default()
-            },
-            depth_stencil: Some(face_depth_stencil()),
-            multisample,
-            multiview_mask: None,
-            cache: cache_ref,
-        });
+        let face_pipeline_with = |label, depth| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs_face"),
+                    buffers: &[Some(wgpu::VertexBufferLayout {
+                        array_stride: std::mem::size_of::<FaceVertex>() as u64,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &wgpu::vertex_attr_array![
+                            0 => Float32x3,
+                            1 => Float32x3,
+                            2 => Float32x4,
+                            3 => Float32
+                        ],
+                    })],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("fs_face"),
+                    targets: &[Some(target_format.into())],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    cull_mode: None,
+                    ..Default::default()
+                },
+                depth_stencil: Some(depth),
+                multisample,
+                multiview_mask: None,
+                cache: cache_ref,
+            })
+        };
+        let face_pipeline = face_pipeline_with("planora-faces", face_depth_stencil());
+        let front_pipeline = face_pipeline_with("planora-front-faces", front_depth_stencil());
 
         // Analyse: Gruppe 1 mit den Parametern, bei `exact` dazu die drei Speicherpuffer der
         // Flächenauswertung, immer die Tiefenkarten der Zugänglichkeit
@@ -2373,6 +2426,7 @@ impl GpuScene {
 
         Self {
             face_pipeline,
+            front_pipeline,
             line_pipeline,
             grid_pipeline,
             stroke_pipeline,
@@ -2395,6 +2449,8 @@ impl GpuScene {
             analysis_panic_group_for_tests: None,
             cap_pipelines: None,
             style_pipelines: None,
+            caps_failed: false,
+            style_failed: false,
             pipeline_cache,
             viewport_layout: bind_group_layout,
             panes: Default::default(),
@@ -2862,7 +2918,7 @@ impl GpuScene {
             self.uploaded_version = Some(cb.scene_version);
             self.scene_uploads += 1;
         }
-        if cb.section.is_some() {
+        if cb.section.is_some() || cb.slice.is_some() {
             self.ensure_caps(device);
         }
         if style_needs_pipelines(cb.style) {
@@ -2933,7 +2989,7 @@ impl GpuScene {
         let uniforms = Uniforms {
             view_proj: cb.view_proj,
             light_dir: [cb.light_dir[0], cb.light_dir[1], cb.light_dir[2], 0.0],
-            slice: cb.slice.unwrap_or([0.0; 4]),
+            slice: cb.slice.map_or([0.0; 4], |s| s.plane),
             eye: [cb.eye[0], cb.eye[1], cb.eye[2], 1.0],
             slice_on: if cb.slice.is_some() { 1.0 } else { 0.0 },
             _pad: [0.0; 3],
@@ -2974,7 +3030,10 @@ impl GpuScene {
         pane.upload_caps(
             device,
             queue,
-            cb.section.as_ref(),
+            [
+                (cb.section.as_ref(), CapCut::Section),
+                (cb.slice.as_ref(), CapCut::Slice),
+            ],
             &self.bodies,
             self.face_index_buffer.is_some(),
         );
@@ -3045,25 +3104,48 @@ impl GpuScene {
         self.cap_pipelines.is_some()
     }
 
+    /// Nur für Tests: Die späten Pipelines (Querschnitt, Darstellungsstile) lassen sich nicht mehr
+    /// bauen (ein Tiefenformat als Farbziel weist wgpu ab).
+    #[doc(hidden)]
+    pub fn break_late_pipelines_for_tests(&mut self) {
+        self.lazy_source.target_format = DEPTH_FORMAT;
+    }
+
     /// Baut die Querschnitts-Pipelines beim ersten Bild mit Schnitt (billig, im Bild). Ein
-    /// Schnitt wartet nie auf die Analyse-Pipeline.
+    /// Schnitt wartet nie auf die Analyse-Pipeline. Scheitert der Bau, steht es einmal im Protokoll
+    /// und Schnitte bleiben ohne Deckfläche.
     #[doc(hidden)]
     pub fn ensure_caps(&mut self, device: &wgpu::Device) {
-        if self.cap_pipelines.is_some() {
+        if self.cap_pipelines.is_some() || self.caps_failed {
             return;
         }
         let cache = self.pipeline_cache.as_ref().map(|c| &c.cache);
-        self.cap_pipelines = Some(self.lazy_source.build_caps(device, cache));
+        match guarded_build(device, || self.lazy_source.build_caps(device, cache)) {
+            Ok(built) => self.cap_pipelines = Some(built),
+            Err(e) => {
+                crate::protokoll::warn(&format!("section cap pipelines failed: {e}"));
+                self.caps_failed = true;
+                return;
+            }
+        }
         self.save_pipeline_cache();
     }
 
-    /// Baut die Pipelines der Darstellungsstile, falls noch nicht da ([`StylePipelines`]).
+    /// Baut die Pipelines der Darstellungsstile, falls noch nicht da ([`StylePipelines`]). Scheitert
+    /// der Bau, gilt die Vorgabe.
     pub fn ensure_style(&mut self, device: &wgpu::Device) {
-        if self.style_pipelines.is_some() {
+        if self.style_pipelines.is_some() || self.style_failed {
             return;
         }
         let cache = self.pipeline_cache.as_ref().map(|c| &c.cache);
-        self.style_pipelines = Some(self.lazy_source.build_style(device, cache));
+        match guarded_build(device, || self.lazy_source.build_style(device, cache)) {
+            Ok(built) => self.style_pipelines = Some(built),
+            Err(e) => {
+                crate::protokoll::warn(&format!("visual style pipelines failed: {e}"));
+                self.style_failed = true;
+                return;
+            }
+        }
         self.save_pipeline_cache();
     }
 
@@ -3331,7 +3413,7 @@ impl GpuScene {
         }
     }
 
-    /// Zeichnet die Deckflächen des Querschnitts; `depth_only` nur in die Tiefe.
+    /// Zeichnet die Deckflächen von Querschnitt und Slice; `depth_only` nur in die Tiefe.
     fn paint_caps(&self, pane: &PaneGpu, render_pass: &mut wgpu::RenderPass<'_>, depth_only: bool) {
         if let (Some(vb), Some(ib)) = (&self.face_vertex_buffer, &self.face_index_buffer) {
             // Je Körper markieren, füllen, Stencil zurücksetzen ([`cap_steps`]).
@@ -3350,8 +3432,11 @@ impl GpuScene {
                     };
                     match step {
                         CapStep::Mark(k) => {
-                            let (range, instance) = pane.caps[k].clone();
-                            render_pass.set_pipeline(&lazy.cap_mark);
+                            let (range, instance, cut) = pane.caps[k].clone();
+                            render_pass.set_pipeline(match cut {
+                                CapCut::Section => &lazy.cap_mark,
+                                CapCut::Slice => &lazy.cap_mark_slice,
+                            });
                             render_pass.set_vertex_buffer(0, vb.slice(..));
                             render_pass.draw_indexed(range, 0, instance..instance + 1);
                         }
@@ -3391,7 +3476,7 @@ impl GpuScene {
             return;
         };
         render_pass.set_bind_group(0, &pane.bind_group, &[]);
-        // Darstellungsstil (Spec §5.6); fehlen seine Pipelines (nie nach `update`), wie die
+        // Darstellungsstil (Spec §5.6); fehlen seine Pipelines (Bau gescheitert), wie die
         // Vorgabe.
         let style = self.style_pipelines.as_ref();
         let style_kind = if style.is_none() && style_needs_pipelines(pane.style) {
@@ -3425,12 +3510,20 @@ impl GpuScene {
             &self.face_index_buffer,
             style_kind.hidden_edges() != HiddenEdges::Solid,
         ) {
-            render_pass.set_pipeline(face_pipeline);
             render_pass.set_vertex_buffer(0, vb.slice(..));
             render_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
             let skip = analysed.unwrap_or(&[]);
-            for (range, i) in face_draws(&self.bodies, skip, pane.moved.as_ref()) {
-                render_pass.draw_indexed(range, 0, i..i + 1);
+            let front = |b: &BodyRange| b.front && style_kind.faces_colored();
+            let (ahead, others): (Vec<_>, Vec<_>) = self.bodies.iter().partition(|b| front(b));
+            for (bodies, pipeline) in [(others, face_pipeline), (ahead, &self.front_pipeline)] {
+                let draws = face_draws(&bodies, skip, pane.moved.as_ref());
+                if draws.is_empty() {
+                    continue;
+                }
+                render_pass.set_pipeline(pipeline);
+                for (range, i) in draws {
+                    render_pass.draw_indexed(range, 0, i..i + 1);
+                }
             }
         }
         if let (Some(a), Some(bind_group)) = (&self.analysis, analysis_bind)
@@ -3855,9 +3948,10 @@ pub struct ViewportCallback {
     /// Weltstriche mit Breite im Shader (Kämme, Hüllen, Isolinien; N8), vor den `strokes`
     /// gezeichnet. `None` = keine. Der Instanzpuffer wird nur bei neuer `version` beschrieben.
     pub world_strokes: Option<WorldStrokeDraw>,
-    /// Schnittebene von Slice (Skizzen 12, [`crate::slice_plane`]); `None` = kein Schnitt. Wirkt
-    /// nur auf Flächen und Kanten der Körper, nicht auf Raster, Leinwände und Skizzenlinien.
-    pub slice: Option<[f32; 4]>,
+    /// Schnitt von Slice (Skizzen 12, [`crate::slice_plane`]) samt Füllung der Schnittflächen;
+    /// `None` = kein Schnitt. Wirkt nur auf Flächen und Kanten der Körper, nicht auf Raster,
+    /// Leinwände und Skizzenlinien.
+    pub slice: Option<SectionDraw>,
     /// Schnittebene der Querschnittanalyse (10c); `None` = kein Schnitt. Wirkt wie `slice` nur auf
     /// Flächen und Kanten der Körper.
     pub section: Option<SectionDraw>,
@@ -4340,6 +4434,7 @@ mod tests {
             "vs_cap",
             "fs_cap",
             "fs_cap_mark",
+            "fs_cap_mark_slice",
             "fs_cap_reset",
         ] {
             assert!(entries.contains(&name), "Einstiegspunkt {name} fehlt");
@@ -4676,11 +4771,12 @@ mod tests {
 
     #[test]
     fn cap_vertex_matches_vs_cap() {
-        // position (12) + color (16) + hatch (4); Attribute 0 => Float32x3, 1 => Float32x4,
-        // 2 => Float32.
+        // position (12) + color (16) + hatch (4) + slice (4); Attribute 0 => Float32x3,
+        // 1 => Float32x4, 2 und 3 => Float32.
         assert_eq!(std::mem::offset_of!(crate::CapVertex, color), 12);
         assert_eq!(std::mem::offset_of!(crate::CapVertex, hatch), 28);
-        assert_eq!(std::mem::size_of::<crate::CapVertex>(), 32);
+        assert_eq!(std::mem::offset_of!(crate::CapVertex, slice), 32);
+        assert_eq!(std::mem::size_of::<crate::CapVertex>(), 36);
     }
 
     #[test]
@@ -4722,11 +4818,15 @@ mod tests {
     }
 
     #[test]
-    fn cap_mark_discards_only_the_section_side() {
+    fn cap_mark_discards_only_its_own_side() {
         // Slice darf die Zählung nicht beschneiden, sonst stimmt die Parität nicht.
         let mark = wgsl_fn_body("fs_cap_mark");
         assert!(mark.contains("sectioned("), "{mark}");
         assert!(!mark.contains("sliced("), "{mark}");
+        // Die Schnittflächen von Slice umgekehrt.
+        let slice = wgsl_fn_body("fs_cap_mark_slice");
+        assert!(slice.contains("sliced("), "{slice}");
+        assert!(!slice.contains("sectioned("), "{slice}");
         let reset = wgsl_fn_body("fs_cap_reset");
         assert!(!reset.contains("discard"), "{reset}");
     }

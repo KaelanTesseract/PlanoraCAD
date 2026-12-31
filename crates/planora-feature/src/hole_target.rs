@@ -2,19 +2,24 @@
 //! der Bohrung und der Bohrkörper, der genau an ihr endet.
 
 use planora_i18n::tr;
-use planora_kernel::boolean::{Containment, FaceGeom, face_geom, face_polys, point_in_face_at};
-use planora_kernel::{
-    AnalyticKernel, BoolOp, Edge, Face, Id, Kernel, Profile, ProfileLoop, Segment, Solid, Surface,
-    gather_lumps, split_lumps,
+use planora_kernel::boolean::{
+    Containment, CurveSurface, FaceGeom, curve_surface_roots, face_geom, face_polys,
+    point_in_face_at,
 };
-use planora_math::{DVec2, DVec3, Frame, Tolerance};
+use planora_kernel::bounds::face_bounds;
+use planora_kernel::face_ops::{FaceOpError, trim_by_sheet};
+use planora_kernel::{
+    AnalyticKernel, BoolOp, Curve, Edge, Face, FaceTag, Id, Kernel, Profile, ProfileLoop, Segment,
+    Solid, Surface, gather_lumps, split_lumps,
+};
+use planora_math::{DMat4, DVec2, DVec3, Frame, Tolerance};
 use std::collections::HashMap;
 use std::f64::consts::TAU;
 
 use crate::compute::MAX_COORD_MM;
-use crate::error::FeatureError;
+use crate::error::{FeatureError, HoleFault};
 use crate::hole::HoleTarget;
-use crate::hole_build::{SAME_SLOPE, invalid, turned};
+use crate::hole_build::{SAME_SLOPE, fault, turned};
 use crate::model::Document;
 use crate::pattern::home::Home;
 use crate::planes::{PARALLEL_SIN, PlaneBase, resolve_plane_base, resolve_point};
@@ -58,10 +63,6 @@ pub(crate) fn resolve_target(
             match &solid.faces[found.face].surface {
                 Surface::Plane { frame } if !home.is_original() => plane(base, frame),
                 plane @ Surface::Plane { .. } => Target::Surface(plane.clone()),
-                Surface::EllipticCylinder { .. } | Surface::EllipticCone { .. } => {
-                    let face = crate::role_label::role_label(&r.role);
-                    return Err(invalid(tr!("hole-error-target-elliptic", face = face)));
-                }
                 other if home.is_original() => {
                     Target::Patch(other.clone(), Patch::new(solid, found.face, tol))
                 }
@@ -97,6 +98,8 @@ pub(crate) struct Patch {
     faces: Vec<(FaceGeom, Vec<Vec<DVec2>>)>,
     /// Kanten am Rand des ganzen Stücks, ohne die Nähte darin.
     rim: Vec<Edge>,
+    /// Mitte und halbe Diagonale der Hülle.
+    ball: (DVec3, f64),
 }
 
 impl Patch {
@@ -135,6 +138,11 @@ impl Patch {
             .filter(|(_, n)| *n == 1)
             .map(|(e, _)| solid.edges[e].clone())
             .collect();
+        let bounds = faces.iter().map(|f| face_bounds(solid, *f, tol));
+        let (lo, hi) = bounds.fold((DVec3::MAX, DVec3::MIN), |(lo, hi), (a, b)| {
+            (lo.min(a), hi.max(b))
+        });
+        let ball = ((lo + hi) / 2.0, lo.distance(hi) / 2.0 + 1.0);
         let faces = faces
             .into_iter()
             .map(|f| {
@@ -143,7 +151,7 @@ impl Patch {
                 (geom, polys)
             })
             .collect();
-        Patch { faces, rim }
+        Patch { faces, rim, ball }
     }
 
     /// Liegt der Punkt `p` der Trägerfläche auf der gewählten Fläche oder ihrem Rand; mit `joined`
@@ -154,6 +162,17 @@ impl Patch {
             let uv = geom.surface.project(p);
             point_in_face_at(geom, polys, p, uv, tol) != Containment::Outside
         })
+    }
+
+    /// Alle Treffer der Geraden `o + t·d` mit der Trägerfläche `s` im Bereich des Stücks.
+    fn crossings(&self, s: &Surface, o: DVec3, d: DVec3, tol: &Tolerance) -> Vec<f64> {
+        let (center, reach) = self.ball;
+        let mid = (center - o).dot(d);
+        let line = Curve::Line { origin: o, dir: d };
+        match curve_surface_roots(&line, mid - reach, mid + reach, s, tol) {
+            CurveSurface::Roots(roots) => roots.iter().map(|r| r.t).collect(),
+            CurveSurface::Lies => vec![],
+        }
     }
 
     /// Kleinster Wert von `f` auf dem Rand des Stücks: Stützstellen je Kante, dann Dreiteilung an
@@ -187,7 +206,7 @@ impl Patch {
     }
 }
 
-/// Liegen beide Flächen auf demselben Zylinder, Kegel oder derselben Kugel?
+/// Liegen beide Flächen auf demselben Zylinder, Kegel, Torus oder derselben Kugel?
 fn same_carrier(a: &Surface, b: &Surface, tol: &Tolerance) -> bool {
     let (fa, fb) = (a.frame(), b.frame());
     let near = |x: f64, y: f64| (x - y).abs() <= tol.linear;
@@ -216,6 +235,29 @@ fn same_carrier(a: &Surface, b: &Surface, tol: &Tolerance) -> bool {
         }
         (Surface::Sphere { radius: ra, .. }, Surface::Sphere { radius: rb, .. }) => {
             between.length() <= tol.linear && near(*ra, *rb)
+        }
+        (
+            Surface::Torus {
+                major: ra,
+                minor: sa,
+                ..
+            },
+            Surface::Torus {
+                major: rb,
+                minor: sb,
+                ..
+            },
+        ) => coaxial && along.abs() <= tol.linear && near(*ra, *rb) && near(*sa, *sb),
+        // Beide im Raum, in dem die erste rund ist.
+        (a, b) if a.is_elliptic() && b.is_elliptic() => {
+            let across = fa.x.cross(fb.x).length() <= SAME_SLOPE;
+            let ratio = (a.axis_ratio() - b.axis_ratio()).abs() <= SAME_SLOPE;
+            let round = |s: &Surface| s.round_counterpart();
+            across
+                && ratio
+                && round(a)
+                    .zip(round(b))
+                    .is_some_and(|(a, b)| same_carrier(&a, &b, tol))
         }
         _ => false,
     }
@@ -255,6 +297,16 @@ impl Target {
             Target::Point(p) => return Ok(vec![(*p - o).dot(d)]),
             Target::Surface(s) | Target::Patch(s, _) => s,
         };
+        if let (Some(map), Some(round)) = (surface.round_map(), surface.round_counterpart()) {
+            // Rund gestreckt; der Wert von `t` bleibt dabei.
+            let (o, d) = (map.transform_point3(o), map.transform_vector3(d));
+            return Target::Surface(round).hits(o, d, tol);
+        }
+        if let Target::Patch(s, patch) = self
+            && is_sheet(s)
+        {
+            return Ok(patch.crossings(s, o, d, tol));
+        }
         let r = o - surface.frame().origin;
         let axis = surface.frame().z;
         // Anteile quer zur Achse der Fläche.
@@ -272,6 +324,8 @@ impl Target {
                 dq.length_squared(),
                 dq.dot(rq),
                 (rq.length() - radius) * (rq.length() + radius),
+                *radius,
+                tol.linear,
             ),
             Surface::Cone { radius, slope, .. } => {
                 // Radius der Fläche auf der Höhe des Geradenpunkts: r0 + r1·t. Negativ wäre der
@@ -281,19 +335,25 @@ impl Target {
                     dq.length_squared() - r1 * r1,
                     dq.dot(rq) - r0 * r1,
                     (rq.length() - r0) * (rq.length() + r0),
+                    r0.abs(),
+                    tol.linear,
                 );
                 hits.retain(|t| r0 + r1 * t >= -tol.linear);
                 hits
             }
-            Surface::Sphere { radius, .. } => {
-                quadratic(1.0, d.dot(r), (r.length() - radius) * (r.length() + radius))
-            }
-            // Ovale Flächen lehnt [`resolve_target`] schon mit ihrem Namen ab.
+            Surface::Sphere { radius, .. } => quadratic(
+                1.0,
+                d.dot(r),
+                (r.length() - radius) * (r.length() + radius),
+                *radius,
+                tol.linear,
+            ),
+            // Ovale Flächen, Torus und Freiform sind oben schon behandelt.
             Surface::Torus { .. }
             | Surface::EllipticCylinder { .. }
             | Surface::EllipticCone { .. }
             | Surface::Nurbs(_) => {
-                return Err(invalid(tr!("hole-error-target-surface")));
+                return Err(fault(HoleFault::Target, tr!("hole-error-target-surface")));
             }
         };
         Ok(hits)
@@ -301,10 +361,19 @@ impl Target {
 }
 
 /// Reelle Lösungen von a·t² + 2b·t + c = 0 im darstellbaren Bereich. Stabil auch für kleines `a`
-/// (Achse fast parallel zu Mantellinie oder Zylinder); eine Berührung zählt als Treffer.
-fn quadratic(a: f64, b: f64, c: f64) -> Vec<f64> {
+/// (Achse fast parallel zu Mantellinie oder Zylinder); eine Berührung zählt als Treffer. `radius` ist
+/// der Radius der Fläche am Start, `linear` die Genauigkeit der Lage.
+fn quadratic(a: f64, b: f64, c: f64, radius: f64, linear: f64) -> Vec<f64> {
     /// Rundungsfehler der Diskriminante bei Berührung, bezogen auf ihre Summanden.
     const TOUCH: f64 = 1e-12;
+    // Berührung im Start selbst: Er liegt auf der Fläche (c = Abstand · 2r) und die Achse läuft an
+    // ihr entlang. Beide Summanden der Diskriminante sind dann nur noch Rundung.
+    if a.abs() > PARALLEL_SIN
+        && b.abs() <= a.abs() * linear
+        && c.abs() <= linear * (2.0 * radius + linear)
+    {
+        return vec![0.0];
+    }
     let disc = b * b - a * c;
     if disc < -TOUCH * (b * b).max((a * c).abs()) {
         return vec![];
@@ -325,11 +394,14 @@ fn nearest(hits: &[f64], linear: f64) -> Result<f64, FeatureError> {
         .min_by(f64::total_cmp)
         .or_else(|| behind.max_by(f64::total_cmp))
         .ok_or_else(|| {
-            invalid(if hits.is_empty() {
-                tr!("hole-error-target-miss")
-            } else {
-                tr!("hole-error-target-at-start")
-            })
+            fault(
+                HoleFault::Target,
+                if hits.is_empty() {
+                    tr!("hole-error-target-miss")
+                } else {
+                    tr!("hole-error-target-at-start")
+                },
+            )
         })
 }
 
@@ -345,14 +417,24 @@ pub(crate) struct Floor {
     /// Liegt beim Austritt aus dem Körper der Zielfläche ein Teil des Lochs noch vor ihm? Dann ist
     /// das die Tiefe, in der auch der letzte Teil eintritt.
     inside_from: f64,
+    /// Torus und Freiform: die Flächen des Stücks. Sie schneiden das Bohrloch selbst ab.
+    sheet: Vec<FaceGeom>,
+}
+
+/// Flächen, zu denen es keinen einfachen Hilfskörper gibt.
+fn is_sheet(s: &Surface) -> bool {
+    matches!(s, Surface::Torus { .. } | Surface::Nurbs(_))
 }
 
 fn partial() -> FeatureError {
-    invalid(tr!("hole-error-target-partial"))
+    fault(HoleFault::Target, tr!("hole-error-target-partial"))
 }
 
 /// Außennormale (nicht normiert) der unbegrenzten Fläche am Punkt `p`, von ihrem Körper weg.
 fn outward(surface: &Surface, p: DVec3) -> DVec3 {
+    if let (Some(map), Some(round)) = (surface.round_map(), surface.round_counterpart()) {
+        return map.transform_vector3(outward(&round, map.transform_point3(p)));
+    }
     let Frame { origin, z, .. } = *surface.frame();
     let r = p - origin;
     let across = r - z * r.dot(z);
@@ -386,6 +468,9 @@ impl Target {
         const RIM_TOUCH: f64 = 1e-5;
         let (surface, patch) = match self {
             Target::Point(_) => return Ok(None),
+            Target::Patch(s, p) if is_sheet(s) => {
+                return p.floor(s, frame, depth, &radius, tol).map(Some);
+            }
             Target::Surface(s) => (s, None),
             Target::Patch(s, p) => (s, Some(p)),
         };
@@ -397,7 +482,7 @@ impl Target {
                     return Ok(None);
                 }
                 if f.z.dot(d).abs() < TOO_FLAT {
-                    return Err(invalid(tr!("hole-error-target-parallel")));
+                    return Err(fault(HoleFault::Target, tr!("hole-error-target-parallel")));
                 }
                 let away = if f.z.dot(d) > 0.0 { -f.z } else { f.z };
                 Surface::Plane {
@@ -481,7 +566,9 @@ impl Target {
             Surface::Sphere { radius, .. } => {
                 Some(f.origin + d * if entering { -radius } else { *radius })
             }
-            Surface::Cone { radius, slope, .. } if *slope != 0.0 => {
+            Surface::Cone { radius, slope, .. } | Surface::EllipticCone { radius, slope, .. }
+                if *slope != 0.0 =>
+            {
                 let into = f.z * slope.signum();
                 ((into.dot(d) > 0.0) == entering).then(|| f.origin - f.z * (radius / slope))
             }
@@ -507,7 +594,97 @@ impl Target {
             lo,
             hi,
             inside_from,
+            sheet: vec![],
         }))
+    }
+}
+
+impl Patch {
+    /// Wie [`Target::floor`] für Torus und Freiform: vom Treffer der Achse stetig nach außen
+    /// verfolgt. Fehler, wo die Fläche dabei endet oder sich von der Bohrung abwendet.
+    fn floor(
+        &self,
+        surface: &Surface,
+        frame: &Frame,
+        depth: f64,
+        radius: &dyn Fn(f64) -> f64,
+        tol: &Tolerance,
+    ) -> Result<Floor, FeatureError> {
+        /// Strahlen von der Achse nach außen und Schritte auf jedem.
+        const RAYS: usize = 32;
+        const STEPS: usize = 8;
+        /// Kleinster Schritt der Suche nach der flachsten und tiefsten Stelle (Anteil des Radius).
+        const FINE: f64 = 1e-6;
+        let (o, d) = (frame.origin, frame.z);
+        let uv = surface.project(o + d * depth);
+        let entering = surface.normal(uv.0, uv.1).dot(d);
+        if entering.abs() <= SAME_SLOPE {
+            return Err(partial());
+        }
+        // Stelle (x, y) im Einheitskreis des Querschnitts, von der Tiefe und dem Fußpunkt daneben.
+        type Spot = (f64, (f64, f64));
+        let at = |c: DVec2, near: Spot| -> Result<Spot, FeatureError> {
+            let (mut t, mut uv) = near;
+            for _ in 0..40 {
+                let p = o + (frame.x * c.x + frame.y * c.y) * radius(t);
+                let x = p + d * t;
+                uv = surface.project_near(x, uv);
+                let (q, n) = (surface.point(uv.0, uv.1), surface.normal(uv.0, uv.1));
+                let slope = n.dot(d);
+                if slope * entering.signum() <= SAME_SLOPE {
+                    return Err(partial());
+                }
+                let step = (q - x).dot(n) / slope;
+                t += step;
+                if step.abs() <= tol.linear * 1e-3 {
+                    let on = q.distance(x) <= tol.linear && self.contains(q, true, tol);
+                    return if on { Ok((t, uv)) } else { Err(partial()) };
+                }
+            }
+            Err(partial())
+        };
+        let middle = at(DVec2::ZERO, (depth, uv))?;
+        let mut spots = vec![(DVec2::ZERO, middle)];
+        for ray in 0..RAYS {
+            let (s, c) = (TAU * ray as f64 / RAYS as f64).sin_cos();
+            let mut near = middle;
+            for step in 1..=STEPS {
+                let c = DVec2::new(c, s) * (step as f64 / STEPS as f64);
+                near = at(c, near)?;
+                spots.push((c, near));
+            }
+        }
+        // Von der besten Stelle aus in acht Richtungen weiter, mit halbierten Schritten.
+        let extreme = |sign: f64| -> Result<f64, FeatureError> {
+            let value = |s: &(DVec2, Spot)| sign * s.1.0;
+            let best = spots.iter().min_by(|a, b| value(a).total_cmp(&value(b)));
+            let mut best = *best.unwrap_or(&spots[0]);
+            let mut width = 1.0 / STEPS as f64;
+            while width > FINE {
+                let mut next = best;
+                for k in 0..8 {
+                    let turn = DVec2::from_angle(TAU * f64::from(k) / 8.0) * width;
+                    let c = (best.0 + turn).clamp_length_max(1.0);
+                    let spot = (c, at(c, best.1)?);
+                    if value(&spot) < value(&next) {
+                        next = spot;
+                    }
+                }
+                if next.0 == best.0 {
+                    width /= 2.0;
+                }
+                best = next;
+            }
+            Ok(best.1.0)
+        };
+        Ok(Floor {
+            surface: surface.clone(),
+            entering: (entering < 0.0) == self.faces[0].0.same_sense,
+            lo: extreme(1.0)?,
+            hi: extreme(-1.0)?,
+            inside_from: f64::NEG_INFINITY,
+            sheet: self.faces.iter().map(|(g, _)| g.clone()).collect(),
+        })
     }
 }
 
@@ -534,6 +711,9 @@ impl Floor {
         cap: &str,
         role: &str,
     ) -> Result<Solid, FeatureError> {
+        if !self.sheet.is_empty() {
+            return self.trim_at_sheet(kernel, bore, (top, frame), cap, role);
+        }
         let cut = |a: &Solid, b: &Solid, op| kernel.boolean(a, b, op).map_err(kernel_error);
         let solid = if self.entering {
             let target = self.body(kernel, frame, (top, end), radius, role)?;
@@ -572,13 +752,49 @@ impl Floor {
         Ok(solid)
     }
 
+    /// Wie [`Floor::trim`], abgeschnitten am Flächenstück selbst.
+    fn trim_at_sheet(
+        &self,
+        kernel: &AnalyticKernel,
+        bore: &Solid,
+        (top, frame): (f64, &Frame),
+        cap: &str,
+        role: &str,
+    ) -> Result<Solid, FeatureError> {
+        let tags = bore.faces.iter().filter_map(|(_, f)| f.tag.as_ref());
+        let cap = tags.into_iter().find(|t| t.role == cap);
+        let origin = cap.ok_or_else(partial)?.origin;
+        let floor = FaceTag {
+            origin,
+            role: role.to_string(),
+        };
+        let facing = if self.entering { -frame.z } else { frame.z };
+        let start = (frame.origin + frame.z * top, facing);
+        let solid = trim_by_sheet(bore, &self.sheet, start, &floor, &kernel.tolerance).map_err(
+            |e| match e {
+                FaceOpError::NoIntersection | FaceOpError::ToolTooShort => partial(),
+                e => kernel_error(e),
+            },
+        )?;
+        let is_end = |f: &Face| f.tag.as_ref().is_some_and(|t| t.role.starts_with(HELPER));
+        if solid.faces.iter().any(|(_, f)| is_end(f)) {
+            return Err(partial());
+        }
+        Ok(solid)
+    }
+
     /// Berührt der Scheitel der Zielfläche im Loch gerade die Ebene quer zur Bohrachse in der Tiefe
     /// `depth`? Der ganze Körper der Zielfläche liegt dann hinter dieser Ebene.
     pub(crate) fn touches(&self, frame: &Frame, depth: f64, tol: &Tolerance) -> bool {
         let f = self.surface.frame();
         let radius = match &self.surface {
-            Surface::Cylinder { radius, .. } if f.z.dot(frame.z).abs() <= SAME_SLOPE => radius,
-            Surface::Sphere { radius, .. } => radius,
+            Surface::Cylinder { radius, .. } if f.z.dot(frame.z).abs() <= SAME_SLOPE => *radius,
+            Surface::EllipticCylinder { major, minor, .. }
+                if f.z.dot(frame.z).abs() <= SAME_SLOPE =>
+            {
+                (major * f.x.dot(frame.z)).hypot(minor * f.y.dot(frame.z))
+            }
+            Surface::Sphere { radius, .. } => *radius,
             _ => return false,
         };
         let crest = (f.origin - frame.origin).dot(frame.z) - radius;
@@ -596,6 +812,9 @@ impl Floor {
         width: f64,
         role: &str,
     ) -> Result<Solid, FeatureError> {
+        if let Some(round) = self.surface.round_counterpart() {
+            return self.oval_body(round, kernel, frame, (from, to), width, role);
+        }
         let f = self.surface.frame();
         let margin = 1.0 + width;
         // Bereich der Bohrung entlang der Achse der Zielfläche.
@@ -662,13 +881,67 @@ impl Floor {
             Surface::Plane { frame: plane } => {
                 half_space(kernel, frame, (from, to), width, plane, role)
             }
-            _ => Err(invalid(tr!("hole-error-target-surface"))),
+            _ => Err(fault(HoleFault::Target, tr!("hole-error-target-surface"))),
         }
+    }
+
+    /// [`Floor::body`] einer ovalen Fläche: rund in ihren eigenen Koordinaten gebaut und dort entlang
+    /// der kleinen Halbachse gestaucht. `round` ist ihre runde Fläche.
+    fn oval_body(
+        &self,
+        mut round: Surface,
+        kernel: &AnalyticKernel,
+        frame: &Frame,
+        depths: (f64, f64),
+        width: f64,
+        role: &str,
+    ) -> Result<Solid, FeatureError> {
+        let f = *self.surface.frame();
+        let there = DMat4::from_cols(
+            f.x.extend(0.0),
+            f.y.extend(0.0),
+            f.z.extend(0.0),
+            f.origin.extend(1.0),
+        );
+        let back = there.inverse();
+        if let Surface::Cylinder { frame, .. } | Surface::Cone { frame, .. } = &mut round {
+            *frame = Frame {
+                origin: DVec3::ZERO,
+                x: DVec3::X,
+                y: DVec3::Y,
+                z: DVec3::Z,
+            };
+        }
+        let round = Floor {
+            surface: round,
+            sheet: vec![],
+            ..*self
+        };
+        let squeeze = DVec3::new(1.0, self.surface.axis_ratio(), 1.0);
+        round
+            .body(kernel, &frame.transformed(&back), depths, width, role)?
+            .scaled(DVec3::ZERO, squeeze)
+            .and_then(|s| s.transformed(&there))
+            .map_err(kernel_error)
     }
 
     /// Ebene durch den Umriss der runden Fläche in Richtung `d` (Polarebene): Auf der einen Seite
     /// treten Geraden dieser Richtung ein, auf der anderen aus. Die Normale zeigt zur Eintrittsseite.
     fn outline(&self, d: DVec3) -> Frame {
+        if let (Some(map), Some(surface)) =
+            (self.surface.round_map(), self.surface.round_counterpart())
+        {
+            let round = Floor {
+                surface,
+                sheet: vec![],
+                ..*self
+            }
+            .outline(map.transform_vector3(d).normalize());
+            return Frame::from_origin_normal(
+                map.inverse().transform_point3(round.origin),
+                map.transform_vector3(round.z).normalize(),
+            );
+        }
         let f = self.surface.frame();
         let along = d.dot(f.z);
         let (normal, offset) = match &self.surface {
@@ -756,6 +1029,37 @@ mod tests {
         // Die Fläche ist unbegrenzt: schräg weit oberhalb des Körpers.
         let d = DVec3::new(1.0, 0.0, 1.0);
         assert_hit(c(), [-30.0, 0.0, 500.0], d, 20.0 * 2.0_f64.sqrt());
+    }
+
+    /// T-A1: Berührt die Achse eine runde Fläche genau am Start, liegt das Ziel dort; es wird nicht
+    /// verfehlt. Rundung darf daran nichts ändern.
+    #[test]
+    fn a_target_touched_at_the_start_lies_in_the_placement_plane() {
+        let frame = Frame::from_origin_normal(DVec3::new(0.3, -0.7, 1.1), DVec3::Z);
+        let (r, slope) = (7.3, -0.4);
+        for k in 0..60 {
+            let (s, c) = (0.1 + 0.1 * f64::from(k)).sin_cos();
+            let (out, along) = (DVec3::new(c, s, 0.0), DVec3::new(-s, c, 0.0));
+            // Genau darauf und um weniger als die Genauigkeit daneben.
+            for off in [0.0, 4e-7, -4e-7] {
+                let o = (frame.origin + out * (r + off)).to_array();
+                for surface in [
+                    Surface::Cylinder { frame, radius: r },
+                    Surface::Sphere { frame, radius: r },
+                    Surface::Cone {
+                        frame,
+                        radius: r,
+                        slope,
+                    },
+                ] {
+                    assert_miss(surface, o, along, tr!("hole-error-target-at-start"));
+                }
+            }
+            // Deutlich daneben bleibt es verfehlt.
+            let o = (frame.origin + out * (r + 1e-3)).to_array();
+            let surface = Surface::Cylinder { frame, radius: r };
+            assert_miss(surface, o, along, tr!("hole-error-target-miss"));
+        }
     }
 
     #[test]

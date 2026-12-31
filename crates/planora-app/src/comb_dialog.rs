@@ -454,7 +454,7 @@ fn open_with(ws: &mut Workspace, dialog: impl FnOnce(&DocTab) -> Option<CombDial
     tab.comb_dialog = Some(d);
 }
 
-/// Befehl „Krümmungskammanalyse“ (Menü Prüfen): das Fenster, mit der gewählten Kante vorbelegt;
+/// Befehl „Krümmungskammanalyse“ (Menü Prüfen): das Fenster, mit den gewählten Kanten vorbelegt;
 /// ein schon offenes Fenster bleibt, wie es ist.
 pub fn open(ws: &mut Workspace) {
     if ws.active_tab().comb_dialog.is_some() {
@@ -462,15 +462,18 @@ pub fn open(ws: &mut Workspace) {
     }
     open_with(ws, |tab| {
         let s = &tab.state;
-        let edges = match s.primary_pick() {
-            Some(Pick::Edge(e)) if !s.is_mesh(e.body) => s
-                .bodies
-                .get(e.body)
-                .and_then(|b| EdgeRef::from_edge(&b.solid, e.edge, &s.kernel.tolerance).ok())
-                .into_iter()
-                .collect(),
-            _ => Vec::new(),
-        };
+        let mut edges = Vec::new();
+        for p in s.selection.items() {
+            if let Pick::Edge(e) = *p
+                && !s.is_mesh(e.body)
+                && let Some(b) = s.bodies.get(e.body)
+                && let Ok(r) = EdgeRef::from_edge(&b.solid, e.edge, &s.kernel.tolerance)
+                && !edges.contains(&r)
+                && edges.len() < MAX_ANALYSIS_EDGES
+            {
+                edges.push(r);
+            }
+        }
         Some(CombDialog::new(edges))
     });
 }

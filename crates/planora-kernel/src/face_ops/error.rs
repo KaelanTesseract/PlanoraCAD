@@ -1,16 +1,13 @@
 //! Fehler der Flächenbefehle.
 
+use super::offset_fit::OffsetError;
 use crate::boolean::BooleanError;
-use crate::ids::Id;
-use crate::topology::Face;
 use planora_i18n::tr;
 use std::fmt;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum FaceOpError {
-    /// Der Körper hat eine Freiformfläche.
-    Freeform(Id<Face>),
-    /// „Abgerundet“ an einer Kante, die weder gerade noch ein Kreis ist.
+    /// „Abgerundet“ gelingt an einer Kante nicht.
     RoundEdge,
     /// Die Wand lässt keinen Hohlraum.
     TooThick,
@@ -20,6 +17,8 @@ pub enum FaceOpError {
     Vanished,
     /// Eine Rundung neben der Fläche hat an der neuen Lage keinen Platz mehr.
     RoundTooBig,
+    /// Eine angrenzende Rundung lässt sich an der neuen Lage nicht mehr bilden.
+    RoundsMiss,
     /// Die Zielfläche schneidet die Nachbarn nicht, oder die Fläche geht glatt in sie über.
     SmoothNeighbour,
     /// Die neue Fläche ragt über die Zielfläche hinaus.
@@ -44,6 +43,9 @@ pub enum FaceOpError {
     NotPatternable,
     /// Anordnen: Das Werkzeug passt an seiner neuen Lage nicht auf den Körper.
     PasteGap,
+    /// Umbau mit Freiform: Eine Kante oder Fläche verschwände, kehrte sich um oder liefe in eine
+    /// andere.
+    Topology,
     Unsupported(String),
     Boolean(BooleanError),
     Cancelled,
@@ -58,15 +60,24 @@ impl From<BooleanError> for FaceOpError {
     }
 }
 
+impl From<OffsetError> for FaceOpError {
+    fn from(e: OffsetError) -> Self {
+        match e {
+            OffsetError::Cancelled => FaceOpError::Cancelled,
+            e => FaceOpError::Unsupported(e.to_string()),
+        }
+    }
+}
+
 impl fmt::Display for FaceOpError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&match self {
-            FaceOpError::Freeform(_) => tr!("kernel-face-op-freeform"),
             FaceOpError::RoundEdge => tr!("kernel-face-op-round-edge"),
             FaceOpError::TooThick => tr!("kernel-face-op-too-thick"),
             FaceOpError::Cavity => tr!("kernel-face-op-cavity"),
             FaceOpError::Vanished => tr!("kernel-face-op-vanished"),
             FaceOpError::RoundTooBig => tr!("kernel-face-op-round-too-big"),
+            FaceOpError::RoundsMiss => tr!("kernel-face-op-rounds-miss"),
             FaceOpError::SmoothNeighbour => tr!("kernel-face-op-smooth-neighbour"),
             FaceOpError::TargetTooSmall => tr!("kernel-face-op-target-too-small"),
             FaceOpError::NoIntersection => tr!("kernel-face-op-no-intersection"),
@@ -79,6 +90,7 @@ impl fmt::Display for FaceOpError {
             FaceOpError::TaperNotParallel => tr!("kernel-face-op-taper-not-parallel"),
             FaceOpError::NotPatternable => tr!("kernel-face-op-not-patternable"),
             FaceOpError::PasteGap => tr!("kernel-face-op-paste-gap"),
+            FaceOpError::Topology => tr!("kernel-face-op-topology"),
             FaceOpError::Unsupported(msg) => msg.clone(),
             FaceOpError::Boolean(e) => e.to_string(),
             FaceOpError::Cancelled => BooleanError::Cancelled.to_string(),

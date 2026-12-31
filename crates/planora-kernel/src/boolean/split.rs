@@ -13,6 +13,7 @@
 //! zusammengeführt (die Naht liegt dann im Inneren des Stücks); durchläuft ein Umlauf beide
 //! Seiten eines Nahtstücks, bleibt die Naht als Kante erhalten.
 
+use super::around::{Spoke, Turn, places};
 use super::compare::shortcuts;
 use super::error::BooleanError;
 use super::index::{Aabb, BoxIndex};
@@ -26,6 +27,16 @@ use super::{face_is_freeform, pipeline_tol, seg_is_freeform};
 use crate::geometry::{Curve, Surface};
 use planora_i18n::tr;
 use planora_math::{DVec2, DVec3, PI, TAU, Tolerance};
+
+/// Näher am Ende eines Stücks (Bruchteil seiner Länge im Parameter) wird nicht geteilt. Den Abstand im
+/// Raum prüft vorher `tol.linear`; dies fängt nur Rundung.
+const END_FRACTION: f64 = 1e-9;
+/// Teilstellen eines Stücks, die näher beieinander liegen, sind eine.
+const SAME_SPLIT: f64 = 1e-7;
+/// Abstand (rad) zur Nahtebene, unter dem eine Stützstelle auf der Naht liegt.
+const ON_SEAM: f64 = 1e-12;
+/// Kreuzungen näher an den Enden eines Stücks (Bruchteil) sind dessen gemeinsames Ende.
+const CROSSING_FRACTION: f64 = 1e-6;
 
 /// Ein zusammenhängendes Flächenstück: eine äußere Schleife und beliebig viele Löcher.
 #[derive(Clone, Debug)]
@@ -83,9 +94,9 @@ fn split_at_points(
             }
             let (f, d) = s.closest(*p);
             if d <= tol.linear
-                && f > 1e-9
-                && f < 1.0 - 1e-9
-                && !fs.iter().any(|x| (x - f).abs() < 1e-7)
+                && f > END_FRACTION
+                && f < 1.0 - END_FRACTION
+                && !fs.iter().any(|x| (x - f).abs() < SAME_SPLIT)
             {
                 fs.push(f);
             }
@@ -176,7 +187,7 @@ fn seam_crossings(surface: &Surface, s: &Seg, seam: &Seg, tol: &Tolerance) -> Ve
         .collect();
     for i in 0..=n {
         let along = (i > 0 && on[i - 1]) || (i < n && on[i + 1]);
-        if gs[i].abs() < 1e-12 && !along {
+        if gs[i].abs() < ON_SEAM && !along {
             push(s.at(fs[i]));
         }
     }
@@ -259,7 +270,7 @@ fn cusp_side(face: &FaceGeom, pv: f64) -> f64 {
 /// Bogenlänge des Probepunkts hinter dem Abgang am Spitzen-Pol, in `tol.linear`.
 const CUSP_PROBE_FACTOR: f64 = 10.0;
 
-/// Richtung eines am Spitzen-Pol abgehenden Stücks für [`angle`]: von der Achse (`origin`,
+/// Richtung eines am Spitzen-Pol abgehenden Stücks für [`places`]: von der Achse (`origin`,
 /// `axis`) zum Kurvenpunkt in Bogenlänge `CUSP_PROBE_FACTOR · tol.linear` hinter dem Abgang,
 /// senkrecht zur Achse projiziert. Die Tangente liegt dort längs der Achse und ordnet nichts; der
 /// Probepunkt liegt beim Winkel `u` seines Abgangs um die Achse. Von der Achse statt vom Knoten
@@ -277,7 +288,7 @@ fn cusp_dir(s: &Seg, (origin, axis): (DVec3, DVec3), tol: &Tolerance) -> DVec3 {
     q - axis * q.dot(axis)
 }
 
-/// Richtung von `s` am Knoten für [`angle`], die einzige Stelle dafür (Drehsystem von
+/// Richtung von `s` am Knoten für [`places`], die einzige Stelle dafür (Drehsystem von
 /// [`split_face`] und [`order_at_node_for_tests`]). `twin`: `s` endet am Knoten, gemeint ist die
 /// Gegenrichtung (rückwärts über `s` vom Knoten weg); sonst beginnt `s` dort. Ohne Spitzen-Pol
 /// die Tangente, für `twin` als `-s.tangent_at(1.0)` (bitgleich wie bisher; `s.reversed()
@@ -357,40 +368,143 @@ pub fn order_at_node_for_tests(
     outgoing: &[Seg],
     tol: &Tolerance,
 ) -> Vec<usize> {
-    let (n, e1) = node_frame(face, p, tol);
-    let cusp = cusp_axis(face, p, tol);
-    let a: Vec<f64> = outgoing
-        .iter()
-        .map(|s| angle(n, e1, out_dir(s, false, cusp, tol)))
-        .collect();
-    let mut order: Vec<usize> = (0..outgoing.len()).collect();
-    order.sort_by(|&i, &j| {
-        (a[i] - a[0])
-            .rem_euclid(TAU)
-            .total_cmp(&(a[j] - a[0]).rem_euclid(TAU))
-    });
+    let node = Node::new(face, p, tol);
+    let spokes: Vec<Out> = outgoing.iter().map(|s| node.out(s, false)).collect();
+    let place = places(&spokes);
+    let n = place.len();
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by_key(|&i| (place[i] + n - place[0]) % n);
     order
 }
 
-fn angle(n: DVec3, e1: DVec3, t: DVec3) -> f64 {
-    let e2 = n.cross(e1);
-    t.dot(e2).atan2(t.dot(e1))
+/// Knoten auf einer Fläche: Ort, Außennormale und Bezugsrichtungen in der Tangentialebene.
+struct Node<'a> {
+    p: DVec3,
+    n: DVec3,
+    e1: DVec3,
+    e2: DVec3,
+    /// Spitzen-Pol: Dort ersetzt ein Probepunkt die Tangente (siehe [`cusp_dir`]).
+    cusp: Option<(DVec3, DVec3)>,
+    tol: &'a Tolerance,
 }
 
-/// Krümmung eines Stücks an einem Knoten für das Drehsystem.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Turn {
-    /// Krümmung um `n` gemessen: > 0 heißt, das Stück dreht links herum (zu größeren Winkeln
-    /// von [`angle`]). Auf gekrümmten Flächen ist das die geodätische Krümmung (der Anteil
-    /// längs `n` fällt im Spatprodukt weg).
-    k: f64,
-    /// Betrag der ganzen Raumkrümmung (0 nur bei Geraden). Maßstab für die Unsicherheit von
-    /// `k`: `k` ist die Projektion des Krümmungsvektors auf die Querrichtung in der Fläche;
-    /// ist diese Richtung (Flächennormale am Knoten, Tangente) nur auf einen Winkel `δ` genau,
-    /// ist `k` nur auf `δ · full` genau – auch dann, wenn `k` selbst fast 0 ist (Meridian einer
-    /// Kugel: geodätisch 0, berechnet ~1e-16, Raumkrümmung 1/r).
-    full: f64,
+impl<'a> Node<'a> {
+    fn new(face: &FaceGeom, p: DVec3, tol: &'a Tolerance) -> Self {
+        let (n, e1) = node_frame(face, p, tol);
+        Node {
+            p,
+            n,
+            e1,
+            e2: n.cross(e1),
+            cusp: cusp_axis(face, p, tol),
+            tol,
+        }
+    }
+
+    fn flat(&self, d: DVec3) -> DVec2 {
+        DVec2::new(d.dot(self.e1), d.dot(self.e2))
+    }
+
+    /// `seg` als Stück, das hier beginnt; `twin`: Es endet hier, gemeint ist der Weg zurück.
+    fn out<'s>(&'s self, seg: &'s Seg, twin: bool) -> Out<'s> {
+        Out {
+            node: self,
+            seg,
+            twin,
+            dir: self.flat(out_dir(seg, twin, self.cusp, self.tol)),
+        }
+    }
 }
+
+/// Ein Stück am Knoten, vom Knoten weg gesehen.
+struct Out<'a> {
+    node: &'a Node<'a>,
+    seg: &'a Seg,
+    twin: bool,
+    dir: DVec2,
+}
+
+/// So weit darf sich ein Stück bis zur Probe höchstens drehen (Bogenmaß): Darunter ist die
+/// Projektion in die Tangentialebene eindeutig.
+const PROBE_TURN: f64 = 0.3;
+
+impl Out<'_> {
+    /// Vom Anfang des Stücks zum Punkt beim Bruchteil `f`, vom Knoten weg gezählt.
+    fn way(&self, f: f64) -> DVec3 {
+        if self.twin {
+            self.seg.at(1.0 - f) - self.seg.end()
+        } else {
+            self.seg.at(f) - self.seg.start()
+        }
+    }
+}
+
+impl Spoke for Out<'_> {
+    fn dir(&self) -> DVec2 {
+        self.dir
+    }
+
+    fn straight(&self) -> bool {
+        matches!(self.seg.curve, Curve::Line { .. })
+    }
+
+    fn turn(&self) -> Turn {
+        if self.twin {
+            turn(self.node.n, &self.seg.reversed(), 0.0)
+        } else {
+            turn(self.node.n, self.seg, 0.0)
+        }
+    }
+
+    fn reach(&self) -> f64 {
+        if self.node.cusp.is_some() {
+            return 0.0;
+        }
+        let full = self.turn().full;
+        self.way(0.5).length().min(PROBE_TURN / full)
+    }
+
+    /// Knoten fassen Enden zusammen, die nur fast gleich sind; Freiformkurven sind genähert.
+    fn blur(&self) -> f64 {
+        let start = if self.twin {
+            self.seg.end()
+        } else {
+            self.seg.start()
+        };
+        let fit = match self.seg.curve {
+            Curve::Nurbs(_) => self.node.tol.linear,
+            _ => 0.0,
+        };
+        start.distance(self.node.p) + fit
+    }
+
+    fn at(&self, far: f64) -> Option<DVec2> {
+        let (mut low, mut high) = (0.0, 0.5);
+        let (mut under, mut over) = (-far, self.way(high).length() - far);
+        if over < 0.0 {
+            return None;
+        }
+        // Regula falsi, abwechselnd halbiert (Illinois).
+        let mut f = high;
+        for _ in 0..PROBE_STEPS {
+            f = (low * over - high * under) / (over - under);
+            let off = self.way(f).length() - far;
+            if off.abs() <= 1e-12 * far {
+                break;
+            }
+            if off < 0.0 {
+                (low, under) = (f, off);
+                over *= 0.5;
+            } else {
+                (high, over) = (f, off);
+                under *= 0.5;
+            }
+        }
+        Some(self.node.flat(self.way(f)))
+    }
+}
+
+const PROBE_STEPS: usize = 40;
 
 /// Krümmung des Stücks `s` am Bruchteil `f` in Laufrichtung, um `n` gemessen (siehe [`Turn`]).
 /// Zwei Kurven mit gleicher Richtung an einem Knoten liegen kurz dahinter bei
@@ -407,50 +521,6 @@ fn turn(n: DVec3, s: &Seg, f: f64) -> Turn {
     Turn {
         k: c.dot(n) / l3,
         full: c.length() / l3,
-    }
-}
-
-/// Rundungsschranke für Winkel am Knoten (wie bisher für Geraden).
-const DIR_EPS: f64 = 1e-9;
-
-/// Winkelschranke, unter der eine Richtung mit Kurvenbeteiligung nur ungenau feststeht. Bei
-/// tangentialer Berührung (Kreis berührt eine Kante, Kugel berührt eine Ebene) ist der Knoten
-/// eine doppelte Nullstelle: Ein Fehler `ε` (relativ zur Größe) im Funktionswert verschiebt
-/// den Knoten um `√(2ε) · r`, die Tangente dreht dabei um `√(2ε)` – unabhängig vom Maßstab.
-/// Mit `ε` ≈ Maschinengenauigkeit sind das ~2e-8 (beobachtet: 1,46e-8). `1e-6` lässt einen
-/// Faktor ~50 Reserve und liegt weit unter jedem konstruktiv gemeinten Winkel.
-const TANGENT_DIR_SLACK: f64 = 1e-6;
-
-/// Gleiche Krümmung innerhalb der Unsicherheit: Die Querrichtung, auf die [`turn`] projiziert,
-/// steht nur so genau fest wie die Richtungen am Knoten ([`TANGENT_DIR_SLACK`]); der Fehler
-/// skaliert mit der ganzen Raumkrümmung, nicht mit `k`. Ein Maßstab relativ zu `k` allein hielte
-/// zwei geodätische Krümmungen aus Rundungsrauschen (beide ~1e-16 statt 0, etwa die zwei Seiten
-/// einer Kugelnaht) für verschieden. Geraden (`full` = 0) sind nur bei gleichem Wert gleich.
-fn same_turn(a: Turn, b: Turn) -> bool {
-    (a.k - b.k).abs() <= TANGENT_DIR_SLACK * a.full.max(b.full)
-}
-
-/// Kommt das Stück mit Winkelabstand `d` und Krümmung `k` im Drehsystem vor dem mit `bd`, `bk`?
-/// `None` bei Gleichstand. Die Krümmung entscheidet nur, wenn die Richtungen innerhalb der
-/// Unsicherheit gleich sind und eine Kurve beteiligt ist (zwei Geraden: reine Rundungsschranke);
-/// bei gleicher Krümmung entscheidet dort weiter der Winkel, solange er über der Rundung liegt.
-/// Widersprechen sich Winkel und Krümmung, kreuzen sich die Kurven nach `2·Δd/Δk`; innerhalb
-/// der Schranke liegt das im Knoten selbst, dort gilt die Krümmung.
-fn comes_before(d: f64, k: Turn, bd: f64, bk: Turn) -> Option<bool> {
-    let dd = d - bd;
-    let slack = if k.full == 0.0 && bk.full == 0.0 {
-        DIR_EPS
-    } else {
-        TANGENT_DIR_SLACK
-    };
-    if dd.abs() >= slack {
-        Some(dd < 0.0)
-    } else if !same_turn(k, bk) {
-        Some(k.k > bk.k)
-    } else if dd.abs() > DIR_EPS {
-        Some(dd < 0.0)
-    } else {
-        None
     }
 }
 
@@ -622,7 +692,7 @@ pub fn split_face(
     let node_gap = tol.linear * NODE_MERGE_FACTOR;
     for (i, a) in unique.iter().enumerate() {
         for b in &unique[i + 1..] {
-            let inner = |f: f64| f > 1e-6 && f < 1.0 - 1e-6;
+            let inner = |f: f64| f > CROSSING_FRACTION && f < 1.0 - CROSSING_FRACTION;
             let inner_at = |s: &Seg, f: f64| {
                 inner(f)
                     && (!freeform || {
@@ -676,65 +746,65 @@ pub fn split_face(
     for (i, h) in hes.iter().enumerate() {
         out_of[h.from].push(i);
     }
-    let frames: Vec<(DVec3, DVec3)> = nodes.iter().map(|p| node_frame(face, *p, tol)).collect();
-    // Spitzen-Pole: Dort ersetzt der Probepunkt die Tangente (siehe `cusp_dir`).
-    let cusps: Vec<Option<(DVec3, DVec3)>> =
-        nodes.iter().map(|p| cusp_axis(face, *p, tol)).collect();
-
     // Schlitze nur für gerade Schnitte auf Ebenen ohne Freiform; gekrümmte freie Enden bleiben
     // `AmbiguousContact` (tangentiale Berührungen).
     let slits_allowed = !freeform && matches!(face.surface, Surface::Plane { .. });
     let mut slit_end = vec![false; nodes.len()];
     // Nachfolger jeder Halbkante über das Drehsystem
     let mut next = vec![usize::MAX; hes.len()];
+    // Randstücke haben keine Gegenkante; ihr Rückweg zählt am Endknoten als eigenes Stück.
+    let mut alone_into: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()];
     for (h, he) in hes.iter().enumerate() {
-        let (n, e1) = frames[he.to];
-        let cusp = cusps[he.to];
-        let ang_twin = angle(n, e1, out_dir(&he.seg, true, cusp, tol));
-        // Krümmung der Gegenrichtung (rückwärts über `he` vom Knoten weg)
-        let k_twin = turn(n, &he.seg.reversed(), 0.0);
-        // Bestes Stück: kleinster Winkelabstand `d`; bei gleichem Winkel (tangential
-        // abgehende Kurven) das mit der größeren Linkskrümmung, denn es liegt kurz hinter
-        // dem Knoten bei einem größeren Winkel und damit näher an der Gegenrichtung.
-        let mut best: Option<(usize, f64, Turn)> = None;
+        if he.twin.is_none() {
+            alone_into[he.to].push(h);
+        }
+    }
+    // Platz jeder Halbkante an ihrem Anfang und des Rückwegs an ihrem Ende, dazu die Zahl der
+    // Stücke dort.
+    let mut place_out = vec![0; hes.len()];
+    let mut place_back = vec![0; hes.len()];
+    for (k, p) in nodes.iter().enumerate() {
+        let (out, back) = (&out_of[k], &alone_into[k]);
+        let node = Node::new(face, *p, tol);
+        let spokes: Vec<Out> = out
+            .iter()
+            .map(|&o| node.out(&hes[o].seg, false))
+            .chain(back.iter().map(|&h| node.out(&hes[h].seg, true)))
+            .collect();
+        let place = places(&spokes);
+        for (&o, &at) in out.iter().zip(&place) {
+            place_out[o] = at;
+            if let Some(twin) = hes[o].twin {
+                place_back[twin] = at;
+            }
+        }
+        for (&h, &at) in back.iter().zip(&place[out.len()..]) {
+            place_back[h] = at;
+        }
+    }
+    for (h, he) in hes.iter().enumerate() {
+        // Weiter geht es mit dem Stück, das rechts herum als erstes nach dem Rückweg kommt. Ein
+        // Stück auf demselben Platz wie der Rückweg kommt erst nach einer vollen Drehung.
+        let around = out_of[he.to].len() + alone_into[he.to].len();
+        let mut best: Option<(usize, usize)> = None;
         let mut tie = false;
         for &o in &out_of[he.to] {
-            let ang_o = angle(n, e1, out_dir(&hes[o].seg, false, cusp, tol));
-            let k_o = turn(n, &hes[o].seg, 0.0);
-            let mut d = (ang_twin - ang_o).rem_euclid(TAU);
-            // Richtung der Gegenkante: Die Gegenkante selbst kommt erst nach einer vollen
-            // Drehung. Ein anderes Stück in (innerhalb der Unsicherheit) gleicher Richtung
-            // ordnet sich wie ein Stück gegen die Gegenkante (Abstand 0 gegen voll): schwächer
-            // links gekrümmt liegt es ganz vorn, stärker gekrümmt erst kurz vor der
-            // Gegenkante; ohne Krümmungsunterschied wie bisher nach voller Drehung.
-            if he.twin == Some(o) {
-                d = TAU;
-            } else {
-                let to_twin = d.min(TAU - d);
-                if comes_before(to_twin, k_o, 0.0, k_twin).is_none() {
-                    d = TAU;
-                } else if to_twin < TANGENT_DIR_SLACK && !same_turn(k_o, k_twin) {
-                    d = if k_o.k < k_twin.k { 0.0 } else { TAU };
-                }
-            }
+            let d = (place_back[h] + around - place_out[o] - 1) % around;
             match best {
-                None => best = Some((o, d, k_o)),
-                Some((_, bd, bk)) => match comes_before(d, k_o, bd, bk) {
-                    None => tie = true,
-                    Some(true) => {
-                        best = Some((o, d, k_o));
-                        tie = false;
-                    }
-                    Some(false) => {}
-                },
+                Some((_, bd)) if d == bd => tie = true,
+                Some((_, bd)) if d > bd => {}
+                _ => {
+                    best = Some((o, d));
+                    tie = false;
+                }
             }
         }
         match best {
-            Some((o, _, _)) if !tie && he.twin != Some(o) => next[h] = o,
+            Some((o, _)) if !tie && he.twin != Some(o) => next[h] = o,
             // Rückkehr über das eigene Schnittstück: freies Ende im Inneren der Fläche. Bei einem
             // geraden Schnitt auf einer Ebene (Kante des anderen Körpers liegt auf der Fläche,
             // TP 5a) wie in Fusion ein Schlitz: Der Umlauf kehrt um und läuft zurück.
-            Some((o, _, _))
+            Some((o, _))
                 if slits_allowed
                     && matches!(he.seg.curve, Curve::Line { .. })
                     && out_of[he.to].len() == 1
@@ -948,86 +1018,6 @@ pub fn split_face(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Krümmung einer Kurve in einer Ebene: geodätisch gleich räumlich.
-    fn plane(k: f64) -> Turn {
-        Turn { k, full: k.abs() }
-    }
-
-    #[test]
-    fn near_but_not_tangent_directions_keep_angle_order() {
-        // 1e-5 rad Unterschied, kleiner Radius (k = 10), ohne Tangentialität: Der Winkel
-        // entscheidet, gleich ob die Krümmung gleich ist oder entgegen der Winkelreihenfolge.
-        assert_eq!(
-            comes_before(1.0, plane(10.0), 1.0 + 1e-5, plane(10.0)),
-            Some(true)
-        );
-        assert_eq!(
-            comes_before(1.0 + 1e-5, plane(10.0), 1.0, plane(10.0)),
-            Some(false)
-        );
-        assert_eq!(
-            comes_before(1.0, plane(-10.0), 1.0 + 1e-5, plane(10.0)),
-            Some(true)
-        );
-        assert_eq!(
-            comes_before(1.0 + 1e-5, plane(10.0), 1.0, plane(-10.0)),
-            Some(false)
-        );
-    }
-
-    #[test]
-    fn tangent_directions_are_ordered_by_curvature() {
-        // Richtungsfehler einer doppelten Nullstelle (~1,5e-8): die Krümmung entscheidet.
-        let noise = 1.46e-8;
-        assert_eq!(
-            comes_before(1.0 + noise, plane(0.05), 1.0, plane(0.0)),
-            Some(true)
-        );
-        assert_eq!(
-            comes_before(1.0, plane(-0.05), 1.0 + noise, plane(0.0)),
-            Some(false)
-        );
-        assert_eq!(comes_before(1.0, plane(0.0), 1.0, plane(0.05)), Some(false));
-    }
-
-    #[test]
-    fn equal_curvature_within_slack_uses_angle_then_ties() {
-        assert_eq!(
-            comes_before(1.0, plane(0.05), 1.0 + 5e-7, plane(0.05)),
-            Some(true)
-        );
-        assert_eq!(
-            comes_before(1.0, plane(0.05), 1.0 + 1e-10, plane(0.05)),
-            None
-        );
-        // zwei Geraden: reine Rundungsschranke
-        assert_eq!(
-            comes_before(1.0, plane(0.0), 1.0 + 1e-8, plane(0.0)),
-            Some(true)
-        );
-        assert_eq!(comes_before(1.0, plane(0.0), 1.0 + 1e-10, plane(0.0)), None);
-    }
-
-    #[test]
-    fn geodesic_rounding_noise_is_equal_curvature() {
-        // Zwei Seiten der Naht einer Kugel r = 3 am selben Knoten (Gegenrichtung): Meridiane
-        // sind Geodäten, berechnet ~1e-16 mit verschiedenen Rundungsfehlern. Das ist gleiche
-        // Krümmung, kein Linksdrehen; früher griff hier der Krümmungsentscheid (Faltung
-        // zurück über die Naht, AmbiguousContact).
-        let a = Turn {
-            k: 1.4443179162947625e-16,
-            full: 1.0 / 3.0,
-        };
-        let b = Turn {
-            k: 1.4404629752370369e-16,
-            full: 1.0 / 3.0,
-        };
-        assert!(same_turn(a, b));
-        assert_eq!(comes_before(0.0, b, 0.0, a), None);
-        // echter Unterschied: Kreis r = 3 gegen Gerade an einer Kante
-        assert!(!same_turn(plane(1.0 / 3.0), plane(0.0)));
-    }
 
     /// Zufallsstücke gegen 2000 Punkte (ein Teil auf den Stücken): Mit Index entstehen
     /// bitgleich dieselben Stücke wie mit der Schleife über alle Punkte.

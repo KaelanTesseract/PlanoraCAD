@@ -1,4 +1,4 @@
-//! Überlagerung der Kollisionsergebnisse (10d): Sortierung und Farben.
+//! Überlagerung der Kollisionsergebnisse (10d): Reihenfolge und Farben.
 
 use planora_math::DVec3;
 use planora_mesh::{EdgeLine, Mesh};
@@ -35,36 +35,26 @@ fn cube(center: DVec3) -> Mesh {
     mesh
 }
 
-fn centroid(tri: &[planora_render::LineVertex]) -> DVec3 {
-    let sum: DVec3 = tri
-        .iter()
-        .map(|v| {
-            DVec3::new(
-                v.position[0].into(),
-                v.position[1].into(),
-                v.position[2].into(),
-            )
-        })
-        .sum();
-    sum / 3.0
-}
-
+/// Netze kommen am Stück, das hintere zuerst; die Dreiecke eines Netzes bleiben in seiner
+/// Reihenfolge, unabhängig vom Auge.
 #[test]
-fn triangles_are_sorted_back_to_front() {
-    let a = cube(DVec3::new(0.0, 0.0, 0.0));
+fn meshes_come_whole_and_back_to_front() {
+    let a = cube(DVec3::ZERO);
     let b = cube(DVec3::new(0.0, 0.0, 10.0));
-    let eye = DVec3::new(0.0, 0.0, 100.0);
-    let color = [1.0, 0.0, 0.0, 0.55];
-    let out = overlay_triangles(&[(&a, color), (&b, color)], eye);
-    assert_eq!(out.len(), 24 * 3);
-    let dist: Vec<f64> = out
-        .chunks(3)
-        .map(|t| (centroid(t) - eye).length())
-        .collect();
-    assert!(dist.windows(2).all(|w| w[0] >= w[1]));
-    // Das erste Dreieck gehört zum fernen Würfel (um z = 0).
-    assert!(centroid(&out[..3]).z < 5.0);
-    assert!(centroid(&out[out.len() - 3..]).z > 5.0);
+    let (red, blue) = ([1.0, 0.0, 0.0, 0.55], [0.0, 0.0, 1.0, 0.55]);
+    let meshes = [(&a, red), (&b, blue)];
+    for (z, first) in [(100.0, &meshes[0]), (-100.0, &meshes[1])] {
+        let out = overlay_triangles(&meshes, DVec3::new(0.0, 0.0, z));
+        assert_eq!(out.len(), 24 * 3);
+        let (far, near) = out.split_at(12 * 3);
+        assert!(far.iter().all(|v| v.color == first.1));
+        assert!(near.iter().all(|v| v.color != first.1));
+        let order: Vec<DVec3> = far
+            .iter()
+            .map(|v| v.position.map(f64::from).into())
+            .collect();
+        assert_eq!(order, first.0.positions);
+    }
 }
 
 #[test]

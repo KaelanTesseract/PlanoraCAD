@@ -263,9 +263,11 @@ fn tools_are_shared_across_tabs() {
 fn shift_and_ctrl_click_on_origin_plane() {
     use planora_app::state::StandardPlane;
     let mut s = scene();
+    // Platz für die Grundebene (2,5…20 in x und y).
+    s.move_body(0, DVec3::new(0.0, -40.0, 0.0)).unwrap();
     s.set_origin_plane_shown(StandardPlane::XY, true);
     let mut v = View::new();
-    let plane_at = screen(&s, Vec3::new(-8.0, -8.0, 0.0));
+    let plane_at = screen(&s, Vec3::new(11.0, 11.0, 0.0));
     assert!(
         matches!(
             s.select_click_at(plane_at, VIEW),
@@ -273,7 +275,7 @@ fn shift_and_ctrl_click_on_origin_plane() {
         ),
         "Grundebene getroffen"
     );
-    let face = top_of(&s, 0);
+    let face = top_of(&s, 1);
     v.click(&mut s, face, Modifiers::NONE);
     let f = s.primary_pick().unwrap();
     v.click(&mut s, plane_at, SHIFT);

@@ -8,7 +8,7 @@ use planora_math::{DMat4, DVec3, Tolerance};
 
 use super::construct::ConstructionRef;
 use super::features::FeatureSet;
-use super::layout::{MAX_INSTANCES, Spread, Way, circle_steps, line_steps};
+use super::layout::{MAX_INSTANCES, MAX_STEP_INSTANCES, Spread, Way, circle_steps, line_steps};
 use crate::axes::AxisEdgeRef;
 use crate::compute::in_range;
 use crate::error::FeatureError;
@@ -35,7 +35,19 @@ pub enum PlacedObjects {
     Faces(Vec<FacePick>),
 }
 
+pub(super) fn too_many(max: usize) -> FeatureError {
+    invalid(tr!("pattern-error-too-many", max = max.to_string()))
+}
+
 impl PlacedObjects {
+    /// So viele Exemplare gehen höchstens, mit Original.
+    pub fn max_instances(&self) -> usize {
+        match self {
+            PlacedObjects::Features(_) | PlacedObjects::Faces(_) => MAX_STEP_INSTANCES,
+            PlacedObjects::Bodies(_) | PlacedObjects::Construction(_) => MAX_INSTANCES,
+        }
+    }
+
     pub fn bodies(&self) -> &[BodyRef] {
         match self {
             PlacedObjects::Bodies(b) => b,
@@ -150,6 +162,9 @@ pub struct PathRow {
     /// Läuft andersherum. Das Fenster stellt es beim Wählen so ein, dass der Pfad am Ende neben
     /// den Objekten beginnt; danach bleibt es, auch wenn sich Objekte oder Pfad bewegen.
     pub flip: bool,
+    /// Der Pfad war beim Wählen geschlossen. Ist er es nicht mehr, weil eine Ecke gerundet oder
+    /// gefast wurde, beginnt er am freien Ende der ersten Kurve (M-D6).
+    pub closed: bool,
     /// Wird gerundet, mindestens 1.
     pub count: f64,
     pub spread: Spread,
@@ -233,14 +248,22 @@ impl PatternLayout {
         if !values.into_iter().all(in_range) || !counts.into_iter().all(f64::is_finite) {
             return Err(FeatureError::OutOfRange(tr!("feature-label-pattern")));
         }
-        let [a, b] = counts.map(|n| u64::from(instance_count(n)));
-        if a.saturating_mul(b) > MAX_INSTANCES as u64 {
-            return Err(invalid(tr!(
-                "pattern-error-too-many",
-                max = MAX_INSTANCES.to_string()
-            )));
-        }
+        self.check_count(MAX_INSTANCES)?;
         self.numbered().map(drop)
+    }
+
+    /// Hat die Anordnung höchstens `max` Exemplare?
+    fn check_count(&self, max: usize) -> Result<(), FeatureError> {
+        let [a, b] = match self {
+            PatternLayout::Rect { first, second } => [first.count, second.count],
+            PatternLayout::Circle { count, .. } => [*count, 1.0],
+            PatternLayout::Path(p) => [p.count, 1.0],
+        }
+        .map(|n| u64::from(instance_count(n)));
+        if a.saturating_mul(b) > max as u64 {
+            return Err(too_many(max));
+        }
+        Ok(())
     }
 
     pub fn is_circle(&self) -> bool {
@@ -364,7 +387,14 @@ impl PathRow {
         solids: &[&Solid],
         tol: &Tolerance,
     ) -> Result<Path, FeatureError> {
-        let path = resolve_path(doc, &self.edges, solids, tol)?;
+        let mut path = resolve_path(doc, &self.edges, solids, tol)?;
+        if self.closed && !path.is_closed() {
+            let parts = self.edges.iter().filter_map(|e| {
+                let p = resolve_path(doc, std::slice::from_ref(e), solids, tol).ok()?;
+                Some([p.at(0.0).0, p.at(p.length()).0])
+            });
+            path = path.from_first_free_end(parts, tol.linear);
+        }
         Ok(if self.flip { path.reversed() } else { path })
     }
 }
@@ -434,7 +464,8 @@ impl PatternStep {
 
     pub(crate) fn check(&self) -> Result<(), FeatureError> {
         self.objects.check()?;
-        self.layout.check()
+        self.layout.check()?;
+        self.layout.check_count(self.objects.max_instances())
     }
 
     /// Nummern der Kopien in der Reihenfolge der Ergebnisse je Körper: ohne Original und

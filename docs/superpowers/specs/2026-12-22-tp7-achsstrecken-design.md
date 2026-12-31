@@ -46,7 +46,7 @@ Weitere Messwerte:
 
 ## Festlegungen ohne Messung (Claudes Entscheidungen, in `offene-punkte.md`)
 1. **Mindestlänge bei zwei Körperflächen:** `M = 0,423 × größte Kante der Körper-Hüllbox`. Die beiden Messungen (42,28 und 42,34 bei 100 mm) passen auf ±0,1 mm.
-2. **Zwei Ebenen mit Konstruktions-, BKS- oder Ursprungsebene** außer dem gemessenen Fall zweier Ursprungsebenen: Überlappung der in PlanoraCAD gezeichneten Ebenenrechtecke entlang der Schnittgeraden, ±20 %. Fusion nimmt hier seine eigenen Ebenengrößen, die PlanoraCAD nicht hat.
+2. **Zwei Ebenen mit Konstruktions-, BKS- oder Ursprungsebene** (berichtigt am 2026-12-28 nach M-B4): Der Anfang ist das Mittel der beiden Anfänge der Ebenenrechtecke entlang der Schnittgeraden, das Ende das Mittel der beiden Enden, danach ±20 %. Die frühere Annahme (Überlappung) ist widerlegt. Auch die Größe der Rechtecke folgt jetzt Fusion (M-B3, `plane_extent.rs`).
 3. **Ausdehnung eines Körpers oder einer Fläche entlang der Achse:** Kleinster und größter Wert der Projektion des Netzes auf die Achse. Bei achsparallelen Körpern ist das gemessen, bei schrägen ist es Annahme.
 4. **Lotrecht zur Fläche mit Konstruktions-, Ursprungs- oder BKS-Ebene**, also ohne Körperfläche: Die API nimmt nur Körperflächen. Die Strecke ist Fußpunkt ± halbe Kante des gezeichneten Ebenenrechtecks (`include_plane_half` der Körper an der Stelle der Achse, ohne Körper 25 mm), die heutige Regel. `compute_axis` legt sie als `span` fest an.
 5. **Kreis oder Kreisbogen als Kante** (Mittelachse): Die API lehnt das ab. Die Strecke ist Mittelpunkt ± Radius.
@@ -54,7 +54,7 @@ Weitere Messwerte:
 7. **Alte Dokumente:** Einbezogene Ursprungs- und BKS-Achsen werden beim Neuberechnen kürzer und gehen nicht mehr durch den Ursprung bzw. BKS-Ursprung (die Strecke liegt nur in Plusrichtung). Wie in Fusion gilt die neue Strecke überall. Hängen Abhängigkeiten (etwa Bemaßungen) an den Enden der Linie, können sie sich verschieben. Gehört in die Versionshinweise.
 8. **A: Anzeige von Ursprungs- und BKS-Achsen bleibt.** Die Anzeigelänge in Fusion ist nicht gemessen; dass Fusion beide in Bildschirmgröße zeichnet, ist eine Beobachtung. Gemessen ist nur Einbeziehen und Projizieren. `Document::ucs_axis` behält `span: None`.
 9. **B: Bezugsstrecke bei „Lotrecht an Punkt“ und „Lotrecht zur Fläche“** enthält immer den Achspunkt (t = 0). Liegt der Punkt außerhalb des Körpers, reicht die Achse durch ihn.
-10. **C: Zwei Ebenen ohne gemeinsame Überlappung** entlang der Geraden nehmen die Hülle beider Intervalle.
+10. **C: Zwei Ebenen ohne gemeinsame Überlappung** (berichtigt am 2026-12-28 nach M-B4): auch hier das Mittel aus Festlegung 2, nicht die Hülle beider Intervalle.
 11. **D: Mindestlänge bei zwei Körperflächen aus zwei Körpern:** maßgeblich ist die größte Hüllbox-Kante beider Körper.
 12. **Auswahl:** Konstruktionsachsen sind im Werkzeug „3D-Geometrie einbeziehen“ und beim Neu-Verknüpfen in der Ansicht wählbar (`PickFilter::INCLUDE_TOOL`). Im Feld „Kurven“ von „Auf Fläche projizieren“ sind Konstruktions-, Ursprungs- und BKS-Achsen wählbar, BKS-Achsen auch im Browserbaum.
 

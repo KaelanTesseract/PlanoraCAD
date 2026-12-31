@@ -36,7 +36,7 @@ pub fn view_axes(kind: ViewKind) -> ((Ax, f64), (Ax, f64)) {
         ViewKind::Right => ((Ax::Y, 1.0), (Ax::Z, 1.0)),
         ViewKind::Top => ((Ax::X, 1.0), (Ax::Y, 1.0)),
         ViewKind::Bottom => ((Ax::X, 1.0), (Ax::Y, -1.0)),
-        ViewKind::Isometric => panic!("keine Normansicht"),
+        ViewKind::Isometric | ViewKind::Corner(_) => panic!("keine Normansicht"),
     }
 }
 

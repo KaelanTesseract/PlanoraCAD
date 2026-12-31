@@ -252,6 +252,138 @@ fn split_body_fields_and_defaults() {
     assert!(rig.body_form().bodies().is_empty(), "zweiter Klick");
 }
 
+/// T-A20: Die gewählte Trennebene ist rot, der geteilte Körper nicht.
+#[test]
+fn the_cutting_plane_is_red() {
+    let mut plane = FeatureId(0);
+    let (mut rig, _) = body_rig(|r| plane = r.add("Ebene 1", level(8.0)));
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920.0, 1080.0));
+    let red = |rig: &mut Rig| {
+        let s = rig.st();
+        let col = planora_app::theme::sketch_colors(s.dark);
+        let red = planora_app::sketch_view::stroke_rgba(col.plane_fill_cut);
+        let strokes = planora_app::testing::plane_strokes(s, rect);
+        strokes.iter().filter(|v| v.color == red).count()
+    };
+    assert_eq!(red(&mut rig), 0);
+    rig.hit(plane_click(plane));
+    rig.settle();
+    assert!(red(&mut rig) > 0);
+    assert!(rig.st().tool_marks.bodies.is_empty());
+    rig.press(Key::Escape);
+    assert_eq!(red(&mut rig), 0);
+}
+
+/// Auch eine Ebene aus dem Ordner „Ursprung“ ist als Werkzeug rot. Dort sind die Ebenen meist
+/// ausgeblendet: Als Werkzeug erscheint sie trotzdem, danach ist sie wieder weg.
+#[test]
+fn a_cutting_origin_plane_is_red_even_when_hidden() {
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920.0, 1080.0));
+    for shown in [true, false] {
+        let (mut rig, _) = body_rig(|r| {
+            r.st().set_origin_plane_shown(StandardPlane::XZ, shown);
+        });
+        assert_eq!(rig.st().is_origin_plane_shown(StandardPlane::XZ), shown);
+        let red = |rig: &mut Rig| {
+            let s = rig.st();
+            let col = planora_app::theme::sketch_colors(s.dark);
+            let red = planora_app::sketch_view::stroke_rgba(col.plane_fill_cut);
+            let strokes = planora_app::testing::plane_strokes(s, rect);
+            strokes.iter().filter(|v| v.color == red).count()
+        };
+        assert_eq!(red(&mut rig), 0);
+        rig.hit(PlaneClick::Standard(StandardPlane::XZ));
+        rig.settle();
+        assert!(red(&mut rig) > 0, "eingeblendet: {shown}");
+        rig.press(Key::Escape);
+        assert_eq!(red(&mut rig), 0);
+        assert_eq!(rig.st().is_origin_plane_shown(StandardPlane::XZ), shown);
+    }
+}
+
+/// Handtest dev.10: Auch eine Fläche und eine Skizzenkurve als Teilungswerkzeug sind rot wie die
+/// Ebene, nicht gelb wie eine Auswahl.
+#[test]
+fn a_cutting_face_and_curve_are_red_too() {
+    use planora_app::sketch_view::stroke_rgba;
+    let (kind, curve) = sketch(
+        StandardPlane::XY,
+        None,
+        polyline(&[(10.0, -5.0), (10.0, 35.0)]),
+    );
+    let mut id = FeatureId(0);
+    let (mut rig, _) = body_rig(|r| id = r.add("Skizze 1", kind));
+    let red = stroke_rgba(planora_app::theme::sketch_colors(rig.st().dark).cut_tool);
+    let corners = |rig: &mut Rig| {
+        let all = rig.st().scene.face_vertices.iter();
+        all.filter(|v| v.color == red).count()
+    };
+    assert_eq!(corners(&mut rig), 0);
+    let top = face(rig.st(), 0, DVec3::Z);
+    rig.pick(0, top);
+    rig.settle();
+    assert_eq!(corners(&mut rig), 4, "nur das Werkzeug, nicht der Körper");
+    rig.pick(0, top);
+    rig.settle();
+    assert_eq!(corners(&mut rig), 0);
+    rig.hit(curve_click(id, curve));
+    let drawn = |rig: &mut Rig| {
+        let strokes = curve_strokes(rig.st());
+        strokes.iter().filter(|v| v.color == red).count()
+    };
+    assert!(drawn(&mut rig) > 0);
+    rig.press(Key::Escape);
+    assert_eq!(drawn(&mut rig), 0);
+}
+
+/// Linien der fertigen Skizzen, wie die Ansicht sie zeichnet.
+fn curve_strokes(s: &planora_app::state::AppState) -> Vec<planora_render::StrokeVertex> {
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920.0, 1080.0));
+    let mut out = Vec::new();
+    let view = planora_app::viewport::stroke_view(s.camera(), rect, 1.0);
+    planora_app::sketch_view::finished_sketch_strokes(s, &view, &mut out);
+    out
+}
+
+/// Handtest dev.10: Die Skizzenkurve als Werkzeug bei „Fläche teilen“ ist violett und hebt sich im
+/// hellen wie im dunklen Design vom Hintergrund ab (Kontrast wie für Text).
+#[test]
+fn a_curve_as_face_tool_is_readable_in_both_designs() {
+    use planora_app::theme::{contrast_ratio, sketch_colors, viewport_background};
+    let (kind, curve) = sketch(
+        StandardPlane::XY,
+        None,
+        polyline(&[(10.0, -5.0), (10.0, 35.0)]),
+    );
+    let mut id = FeatureId(0);
+    let mut rig = face_rig(|r| id = r.add("Skizze 1", kind), &[DVec3::Z]);
+    let before: Vec<_> = curve_strokes(rig.st()).iter().map(|v| v.color).collect();
+    rig.hit(curve_click(id, curve));
+    let s = rig.st();
+    for dark in [true, false] {
+        s.dark = dark;
+        let finished = planora_app::sketch_view::stroke_rgba(sketch_colors(dark).finished);
+        let strokes = curve_strokes(s);
+        assert!(!before.is_empty() && !strokes.is_empty());
+        assert!(strokes.iter().all(|v| v.color != finished));
+        let tool = strokes[0].color.map(|c| (c * 255.0).round() as u8);
+        let tool = egui::Color32::from_rgb(tool[0], tool[1], tool[2]);
+        let ratio = contrast_ratio(tool, viewport_background(dark));
+        assert!(ratio >= 4.5, "dunkel {dark}: {tool:?} {ratio}");
+        assert!(tool.r() > tool.g() && tool.b() > tool.g(), "violett");
+    }
+}
+
+/// Wie in Fusion (C24): Über einer Körperkante nimmt der Klick die Fläche, eine Kante ist kein
+/// Teilungswerkzeug; „Teilungswerkzeug(e) erweitern“ ist vorbelegt.
+#[test]
+fn a_click_on_an_edge_takes_the_face() {
+    let (mut rig, _) = body_rig(|_| {});
+    let filter = rig.st().plane_pick.expect("Fenster offen").filter;
+    assert!(!filter.edges && filter.faces);
+    assert!(rig.body_form().extend);
+}
+
 #[test]
 fn a_plane_splits_the_body() {
     let mut plane = FeatureId(0);
@@ -470,6 +602,45 @@ fn split_face_fields_follow_the_type() {
     rig.choose(FACE, "Entlang eines Vektors", "Nächstgelegener Punkt");
     let seen = rig.settle();
     assert!(!has(&seen, "Projektionsrichtung") && !has(&seen, "Teilungswerkzeug dehnen"));
+}
+
+/// T-A20, in Fusion gemessen: Bei „Fläche teilen“ ist die zu teilende Fläche blau und das Werkzeug
+/// hell violett, nicht rot; auch neben und in der Vorschau und mit einem Körper als Werkzeug.
+#[test]
+fn split_face_shows_the_target_blue_and_the_tool_violet() {
+    use planora_app::sketch_view::stroke_rgba;
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920.0, 1080.0));
+    let mut plane = FeatureId(0);
+    let mut rig = face_rig(|r| plane = r.add("Ebene 1", level(8.0)), &[DVec3::X]);
+    let col = planora_app::theme::sketch_colors(rig.st().dark);
+    let corners = |rig: &mut Rig, c| {
+        let all = rig.st().scene.face_vertices.iter();
+        all.filter(|v| v.color == stroke_rgba(c)).count()
+    };
+    let planes = |rig: &mut Rig, c| {
+        let strokes = planora_app::testing::plane_strokes(rig.st(), rect);
+        strokes.iter().filter(|v| v.color == stroke_rgba(c)).count()
+    };
+    rig.settle();
+    assert_eq!(corners(&mut rig, col.split_target), 4, "eine Seite");
+    assert_eq!(corners(&mut rig, col.split_tool), 0);
+    // Eine andere Fläche als Werkzeug.
+    let top = face(rig.st(), 0, DVec3::Z);
+    rig.pick(0, top);
+    rig.settle();
+    assert_eq!(corners(&mut rig, col.split_tool), 4);
+    rig.pick(0, top);
+    // Eine Ebene als Werkzeug; die geteilte Fläche zeigt dann die Vorschau.
+    rig.hit(plane_click(plane));
+    rig.settle();
+    assert!(planes(&mut rig, col.plane_fill_split) > 0);
+    assert_eq!(planes(&mut rig, col.plane_fill_cut), 0, "nicht rot");
+    let drawn = drawn_colors(&mut rig, DVec3::new(80.0, -60.0, 90.0));
+    let blue = stroke_rgba(col.split_target);
+    assert!(drawn.iter().any(|c| c[..3] == blue[..3]), "{drawn:?}");
+    rig.press(Key::Escape);
+    assert_eq!(planes(&mut rig, col.plane_fill_split), 0);
+    assert_eq!(corners(&mut rig, col.split_target), 0);
 }
 
 #[test]
@@ -790,4 +961,81 @@ fn preview_colors_do_not_mix_within_a_face() {
     let colors = drawn_colors(&mut rig, above);
     assert_eq!(colors.len(), 2, "Körper, dann die geteilte Fläche");
     assert_eq!(colors, drawn_colors(&mut rig, below));
+}
+
+/// F6 passt die Ansicht auch bei offenem Befehlsfenster ein (Handtest dev.10), auch mit dem Zeiger
+/// in einem Feld; das Fenster bleibt offen. Hinter dem Fenster „Projekte“ tut sich nichts.
+#[test]
+fn f6_fits_the_view_with_an_open_command_window() {
+    let (mut rig, _) = body_rig(|_| {});
+    let fitted = |rig: &mut Rig| {
+        rig.st().camera_mut().zoom(3.0);
+        let before = *rig.st().camera();
+        rig.press(Key::F6);
+        *rig.st().camera() != before
+    };
+    assert!(fitted(&mut rig), "Körper teilen");
+    assert!(!rig.body_form().bodies().is_empty(), "Fenster steht noch");
+
+    let (mut rig, _) = box_rig();
+    run_action(&mut rig, Action::CreateBox);
+    rig.type_beside("Quader erzeugen", "Breite (x)", "30");
+    assert!(rig.ctx.text_edit_focused(), "ein Feld hat die Tastatur");
+    assert!(fitted(&mut rig), "Quader");
+    assert!(rig.tab().dialog.is_some());
+
+    let (mut rig, _) = box_rig();
+    let (ws, projects, settings) = rig.app.windows_mut();
+    planora_app::app::open_projects(ws, projects, settings);
+    rig.settle();
+    assert!(!fitted(&mut rig), "Projekte liegt davor");
+}
+
+/// Handtest dev.10: Die Trennlinie der Vorschau von „Fläche teilen“ hat die Farbe des Werkzeugs,
+/// statt es grau zu überdecken; die übrigen Kanten bleiben grau. Beim zweiten Teilen gilt das nur
+/// für die neue Linie.
+#[test]
+fn the_new_split_line_has_the_color_of_the_tool() {
+    use planora_app::sketch_view::stroke_rgba;
+    let cut = |line| sketch(StandardPlane::XY, None, polyline(line));
+    let first = cut(&[(10.0, -5.0), (10.0, 35.0)]);
+    let second = cut(&[(20.0, -5.0), (20.0, 35.0)]);
+    let (a, b) = (first.1, second.1);
+    let mut ids = [FeatureId(0); 2];
+    let before = |r: &mut Rig| {
+        ids = [r.add("Skizze 1", first.0), r.add("Skizze 2", second.0)];
+    };
+    let mut rig = face_rig(before, &[DVec3::Z]);
+    let violet = |rig: &mut Rig, dark: bool| {
+        assert_eq!(rig.preview_error(), None);
+        let want = stroke_rgba(planora_app::theme::sketch_colors(dark).split_tool_line);
+        let preview = rig.st().extrude_preview.as_ref().unwrap();
+        let lines = preview.overlay(dark, DVec3::new(80.0, -60.0, 90.0)).lines;
+        assert!(lines.len() > 20, "alle Kanten: {}", lines.len());
+        let mut at: Vec<f32> = lines
+            .iter()
+            .filter(|v| v.color == want)
+            .map(|v| v.position[0])
+            .collect();
+        at.dedup();
+        at
+    };
+    rig.hit(curve_click(ids[0], a));
+    for dark in [true, false] {
+        assert_eq!(violet(&mut rig, dark), [10.0], "dunkel {dark}");
+    }
+    rig.press(Key::Enter);
+    run_action(&mut rig, Action::SplitFace);
+    // Das rechte Stück der Deckfläche.
+    let solid = rig.st().bodies[0].solid.clone();
+    let right = |f: &planora_kernel::Face| {
+        let mut ends = f.outer.half_edges.iter().map(|h| solid.edges[h.edge].start);
+        let up = f.surface.normal(0.0, 0.0) * if f.same_sense { 1.0 } else { -1.0 };
+        up.z > 0.999 && ends.any(|v| solid.vertices[v].point.x > 15.0)
+    };
+    let piece = solid.faces.iter().find(|(_, f)| right(f)).unwrap().0;
+    rig.pick(0, piece);
+    rig.slot(FACE, "Teilungswerkzeug");
+    rig.hit(curve_click(ids[1], b));
+    assert_eq!(violet(&mut rig, true), [20.0]);
 }

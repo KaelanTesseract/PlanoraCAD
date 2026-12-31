@@ -1,5 +1,6 @@
 use crate::construct_object::ConstructKind;
 use crate::history::{History, sketch_bytes};
+use crate::measure_topo::{refind_edge, refind_edge_end, refind_face};
 use crate::msg::Msg;
 use crate::select_filter::SelectionTools;
 use crate::selection::{SelectMode, Selection};
@@ -8,7 +9,7 @@ use crate::view_panes::ViewPanes;
 use glam::{Vec2, Vec3};
 use planora_exchange::{ExchangeMesh, MeshReport, MeshTransform, check_mesh};
 use planora_feature::pattern::construct::ConstructionGeom;
-use planora_feature::planes::{PlaneBase, PlaneDef, StdAxis};
+use planora_feature::planes::{PlaneDef, StdAxis};
 use planora_feature::{
     BlendArt, BodyOp, BodyRef, CopySource, CopyTarget, Document, EdgeCopy, ExtrudeOptions,
     FeatureError, FeatureId, FeatureKind, FeatureStatus, FieldKey, Formulas, MeshId, NewStepBody,
@@ -146,6 +147,14 @@ pub fn sketch_open_lock() -> String {
 
 static NEXT_SCENE_VERSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
+/// Das Rechteck einer Ebene für Anzeige und Klick.
+fn rect_of(e: planora_feature::plane_extent::PlaneExtent) -> PlaneRect {
+    PlaneRect {
+        frame: e.frame,
+        half: e.half,
+    }
+}
+
 /// Szenenstände sind über alle Tabs eindeutig, damit ein Tab-Wechsel die GPU-Szene sicher
 /// neu hochlädt (siehe viewport.rs).
 fn next_scene_version() -> u64 {
@@ -196,20 +205,24 @@ struct BodyMarkKey {
 }
 
 /// Sichtbarer Körper, abgeleitet aus dem Feature-Dokument (nie direkt verändert).
+#[derive(Clone)]
 pub struct Body {
     pub name: String,
     pub kind: BodyKind,
     /// Verweis auf den Körper im Dokument.
     pub source: BodyRef,
     /// Exakter Körper, geteilt: Bleibt der Körper bei einer Neuberechnung gleich (gleiche
-    /// Quelle, gleicher [`Body::stamp`]), behält er denselben `Arc` (die Zwischenspeicher von
-    /// Messen und Masseneigenschaften greifen weiter). Netz-Körper: leer.
+    /// Quelle, gleicher [`Body::stamp`], dieselben Kennungen), behält er denselben `Arc` (die
+    /// Zwischenspeicher von Messen und Masseneigenschaften greifen weiter). Seine Kennungen gelten
+    /// immer auch im Körper des Dokuments. Netz-Körper: leer.
     pub solid: Arc<Solid>,
     /// Stand des Körpers ([`body_stamp`]: Anzeige-Netz und Flächenmarken; Netz-Körper nur
     /// [`mesh_stamp`]): Gleich heißt Geometrie, Nummerierung von Flächen und Kanten und die
     /// Flächenmarken unverändert.
     pub stamp: u64,
     pub mesh: Mesh,
+    /// Sehnentoleranz, mit der `mesh` gerechnet ist (Netz-Körper: 0).
+    pub(crate) mesh_tolerance: f64,
     /// Suchbaum der Dreiecke und Hüllboxen der Kanten für die Auswahl (aus `mesh`); bei gleichem
     /// [`Body::stamp`] geteilt mit dem alten Körper.
     pub pick_index: Arc<planora_render::PickBvh>,
@@ -226,6 +239,8 @@ pub struct Body {
     pub mesh_inexact: bool,
     /// Prüfbericht des Netzes; nur bei Netz-Körpern (Spec §6).
     pub mesh_report: Option<MeshReport>,
+    /// Woraus er gebaut ist; nur bei Netz-Körpern.
+    pub(crate) mesh_origin: Option<crate::mesh_body::MeshOrigin>,
     /// Die Ansicht zeigt nur einen Teil der Dreiecke (Netz-Körper über `display_triangles`).
     pub preview: bool,
 }
@@ -286,6 +301,41 @@ pub struct EditMarker {
     rest: Option<FeatureId>,
 }
 
+/// Stand des Dokuments an der Grenze zweier Handlungen: Er wird ein eigener Schritt des Verlaufs,
+/// auch wenn die nächste Handlung vor dem Ende der Geste oder des Bildes kommt.
+pub(crate) struct StepCut {
+    pub state: planora_feature::Snapshot,
+    /// Nur nach einem Umbenennen: der Stand davor. Während einer Bearbeitung mit Markersprung
+    /// wird genau dieser Unterschied ein Schritt.
+    pub renamed_from: Option<planora_feature::Snapshot>,
+}
+
+/// Was ein Befehl vom Tab braucht, um in einem anderen Thread zu rechnen
+/// ([`AppState::rehearsal`]).
+pub(crate) struct Rehearsal {
+    document: Document,
+    name_counters: BTreeMap<String, u64>,
+    edit_marker: Option<EditMarker>,
+    edit_before: Option<(planora_feature::Snapshot, Option<planora_feature::Snapshot>)>,
+    chord_tolerance: f64,
+    /// Manche Befehle nennen ihren Körper nach dem Platz in dieser Liste.
+    bodies: Vec<Body>,
+}
+
+impl Rehearsal {
+    /// Der Tab für den Lauf auf der Kopie; angezeigt wird er nie.
+    pub(crate) fn into_state(self) -> AppState {
+        let mut s = AppState::new();
+        s.document = self.document;
+        s.name_counters = self.name_counters;
+        s.edit_marker = self.edit_marker;
+        s.edit_before = self.edit_before;
+        s.chord_tolerance = self.chord_tolerance;
+        s.bodies = self.bodies;
+        s
+    }
+}
+
 /// Alles, was die Oberfläche anzeigt. Enthält keine egui-Typen und ist deshalb testbar.
 pub struct AppState {
     /// Das Feature-Dokument; Quelle aller Körper.
@@ -312,6 +362,11 @@ pub struct AppState {
     /// Laufende Ziehauswahl der Ansicht (Fenster, Freihand, Malen; TP 8). Nicht gespeichert,
     /// nicht im Rückgängig.
     pub drag_select: Option<crate::select_drag::DragSelect>,
+    /// Das Fenster nach „Klicken und Halten“ ([`crate::hold_menu`]).
+    pub hold_menu: Option<crate::hold_menu::HoldMenu>,
+    /// Wo der Zeiger beim Wählen in dieser Liste stand; solange er dort ruht, hellt die Ansicht
+    /// nichts auf.
+    pub hold_menu_rest: Option<egui::Pos2>,
     /// Eine Ziehauswahl wurde mit der rechten Taste abgebrochen und die Taste ist noch nicht
     /// losgelassen: Der Rechtsklick, den das Loslassen auslöst, gilt nicht (kein Wählen, kein
     /// Menü).
@@ -361,6 +416,8 @@ pub struct AppState {
     /// in der normalen Textfarbe. Eine Meldung in `message` hat Vorrang; der Hinweis endet mit
     /// dem nächsten Verlaufsschritt oder einer Meldung ([`crate::workspace::DocTab::observe_history`]).
     pub info: Option<String>,
+    /// Bis wann (egui-Zeit) der genannte Hinweis steht ([`AppState::expire_info`]).
+    pub(crate) info_until: Option<(String, f64)>,
     /// Der Hinweis `info` beschreibt die Änderung, aus der der nächste Verlaufsschritt wird (etwa
     /// die Zusammenfassung von „STEP importieren“): dieser eine Schritt beendet ihn nicht.
     pub info_outlives_step: bool,
@@ -519,6 +576,11 @@ pub struct AppState {
     /// in die Definitionen zurückschreibt). Gleicht das Dokument beim Ende noch dem zweiten,
     /// wurde nichts geändert: Dann gilt wieder genau das erste (Abbrechen hinterlässt nichts).
     edit_before: Option<(planora_feature::Snapshot, Option<planora_feature::Snapshot>)>,
+    /// Darf ein Befehl im Hintergrund rechnen ([`crate::background`])? Nur im Programm; Prüfungen
+    /// und Abläufe ohne Fenster rechnen sofort.
+    pub background_on: bool,
+    /// Der Befehl, der gerade im Hintergrund rechnet.
+    pub(crate) background: Option<crate::background::Run>,
     /// Markierte Kanten (Mehrfachauswahl im Fenster „Verrunden“/„Fase“), alle aus einem Körper.
     pub marked_edges: Vec<EdgeRef>,
     /// Von Plug-ins hervorgehobene Körper (`model.highlight`, Ersteller-Kennungen, sortiert):
@@ -598,6 +660,8 @@ pub struct AppState {
     pub thread_problems: Vec<String>,
     /// Gemerkte Größe und Ort der eigenen Gewinde; alle Tabs teilen ihn wie `hole_last`.
     pub thread_memory: crate::thread_choice::ThreadMemory,
+    /// Zuletzt benutzter Versatztyp von „Drücken/Ziehen“; alle Tabs teilen ihn wie oben.
+    pub offset_type_memory: crate::offset_face_dialog::OffsetTypeMemory,
     /// Das Fenster „Gewinde“ möchte den Ordner von threads.json öffnen.
     pub thread_folder: Option<crate::thread_choice::ThreadFolder>,
     /// Griffe des Fensters „Benutzerkoordinatensystem (BKS)“ ([`crate::ucs_grip`]); zugleich die
@@ -609,6 +673,8 @@ pub struct AppState {
     pub press_pull_picked: bool,
     /// Im Fenster „Drücken/Ziehen“ angeklicktes Profil einer Skizze.
     pub press_pull_profile: Option<ProfileHover>,
+    /// Profil unter dem Zeiger, solange „Drücken/Ziehen“ nach der Auswahl fragt.
+    pub press_pull_hover: Option<ProfileHover>,
     /// Letzter Klick auf ein Feature im Browser mit fortlaufender Nummer (auch derselbe Eintrag
     /// zählt erneut): Das Fenster „Extrudieren“ nimmt eine so gewählte Skizze ganz.
     pub browser_select: Option<(u64, FeatureId)>,
@@ -668,6 +734,8 @@ pub struct AppState {
     /// Genaue Konturen des aktiven Querschnitts, im Hintergrund gerechnet (10c); je Bild von
     /// der Ansicht nachgeführt, nie im Dokument.
     pub section_cache: crate::section_cache::SectionCache,
+    /// Dasselbe für die Schnittflächen von Slice ([`AppState::active_slice`]): ihr Umriss.
+    pub slice_cache: crate::section_cache::SectionCache,
     /// Vorschau des offenen Fensters „Zebra-Analyse“ (setzt das Fenster); geht vor den
     /// Zebra-Analysen des Dokuments ([`crate::zebra::assignment`]).
     pub zebra_preview: Option<crate::zebra::ZebraPreview>,
@@ -805,6 +873,8 @@ pub struct AppState {
     /// erkennt (etwa „Kalibrieren“, das sonst wie „Leinwand bearbeiten“ aussähe). Gilt nur für
     /// genau den nächsten Schritt.
     pub undo_label_hint: Option<fn() -> String>,
+    /// Stände zwischen zwei Handlungen, die sonst ein gemeinsamer Schritt würden ([`StepCut`]).
+    pub(crate) step_cuts: Vec<StepCut>,
     /// Knoten der Plug-ins im Modellbrowser (vom Arbeitsbereich je Bild aufgefrischt,
     /// [`crate::plugin_document::sync`]); Task 4: graue Knoten fehlender Plug-ins.
     pub plugin_nodes: Vec<crate::plugin_document::PluginTreeNode>,
@@ -869,6 +939,8 @@ pub struct AppState {
     pub dimension_tool: crate::dimension_tool::DimensionTool,
     /// Werkzeug „Position“ im Zeichnungsbereich.
     pub balloon_tool: crate::balloon_tool::BalloonTool,
+    /// Blattwerkzeuge nach Fusion (Mittelpunktmarke …).
+    pub sheet_tool: crate::sheet_tool::SheetTool,
     /// Werkzeug „Schnitt“ im Zeichnungsbereich.
     pub section_tool: crate::section_tool::SectionTool,
     /// Offenes Fenster „Maß bearbeiten“.
@@ -891,6 +963,8 @@ pub struct AppState {
     /// Ebenen und Kurven fertiger Skizzen stehen in der Auswahlfarbe. Setzen nur über
     /// [`AppState::set_dialog_marks`] (baut die Szene neu).
     pub dialog_marks: Vec<IncludePick>,
+    /// Was davon abzieht oder trennt und darum rot erscheint ([`ToolMarks`]).
+    pub tool_marks: ToolMarks,
     /// Offene Rückfrage „Maß löschen“ (Kettenglieder) aus dem Abschnitt „Maße“.
     pub pending_delete_dimension: Option<crate::dimension_browser::DimDeletePlan>,
     /// Name des Dokuments für die Zeichnungsnummer im Schriftfeld („Werkstück-01“); die App setzt
@@ -1366,6 +1440,15 @@ impl PickFilter {
         axes: true,
         ..PickFilter::INCLUDE
     };
+    /// „Projizieren“ mit dem Filter „Objekte“: Ecken, Kanten, Flächen, Konstruktionspunkte und
+    /// Achsen (Restpunkte M-B1, O-A7).
+    pub const PROJECT: PickFilter = PickFilter {
+        vertices: true,
+        points: true,
+        axes: true,
+        ucs_axes: true,
+        ..PickFilter::GEOMETRY
+    };
     /// „Im Modell wählen“ einer Skizze (Plug-in-Dialog): nur Kurven und Punkte fertiger Skizzen
     /// (Körper verdecken sie weiter).
     pub const SKETCHES: PickFilter = PickFilter {
@@ -1733,6 +1816,8 @@ impl AppState {
             tools: SelectionTools::default(),
             tools_changed: false,
             drag_select: None,
+            hold_menu: None,
+            hold_menu_rest: None,
             drag_right_abort: false,
             panes: ViewPanes::single(OrbitCamera::default()),
             nav_tool: None,
@@ -1751,6 +1836,7 @@ impl AppState {
             chord_tolerance,
             message: None,
             info: None,
+            info_until: None,
             info_outlives_step: false,
             list_request: None,
             list_grey: Vec::new(),
@@ -1809,6 +1895,8 @@ impl AppState {
             edit_marker: None,
             edit_left: false,
             edit_before: None,
+            background_on: false,
+            background: None,
             marked_edges: Vec::new(),
             plugin_highlight: Vec::new(),
             body_clipboard: Vec::new(),
@@ -1840,11 +1928,13 @@ impl AppState {
             thread_library: Default::default(),
             thread_problems: Vec::new(),
             thread_memory: Default::default(),
+            offset_type_memory: Default::default(),
             thread_folder: None,
             ucs_grip: None,
             extrude_preview: None,
             press_pull_picked: false,
             press_pull_profile: None,
+            press_pull_hover: None,
             browser_select: None,
             measure_pick: None,
             measure_view: None,
@@ -1866,6 +1956,7 @@ impl AppState {
             section_live: None,
             section_frames: Default::default(),
             section_cache: Default::default(),
+            slice_cache: Default::default(),
             zebra_preview: None,
             curvature_preview: None,
             min_radius_preview: None,
@@ -1915,6 +2006,7 @@ impl AppState {
             pending_pick: None,
             calibrate: None,
             undo_label_hint: None,
+            step_cuts: Vec::new(),
             plugin_nodes: Vec::new(),
             plugin_data_request: None,
             plugin_tree_events: Vec::new(),
@@ -1939,6 +2031,7 @@ impl AppState {
             dimension_ui: crate::dimension_state::DimensionUi::default(),
             dimension_tool: crate::dimension_tool::DimensionTool::default(),
             balloon_tool: crate::balloon_tool::BalloonTool::default(),
+            sheet_tool: crate::sheet_tool::SheetTool::default(),
             section_tool: crate::section_tool::SectionTool::default(),
             dimension_dialog: None,
             sheet_dialog: None,
@@ -1947,6 +2040,7 @@ impl AppState {
             lost_dialog: None,
             sketch_dxf_dialog: None,
             dialog_marks: Vec::new(),
+            tool_marks: ToolMarks::default(),
             pending_delete_dimension: None,
             document_name: tr!("state-unnamed"),
             instance: NEXT_INSTANCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
@@ -2028,6 +2122,18 @@ impl AppState {
         }
     }
 
+    /// Kopie des Tabs, auf der ein Befehl im Voraus rechnet ([`crate::background`]).
+    pub(crate) fn rehearsal(&self) -> Rehearsal {
+        Rehearsal {
+            document: self.document.clone(),
+            name_counters: self.name_counters.clone(),
+            edit_marker: self.edit_marker,
+            edit_before: self.edit_before.clone(),
+            chord_tolerance: self.chord_tolerance,
+            bodies: self.bodies.clone(),
+        }
+    }
+
     /// Baut Körperliste, Netze, Maße und Szene aus den sichtbaren Körpern des Dokuments neu
     /// auf. Auswahl, Hervorhebung und gewählter Körper bleiben, solange ihr Körper sichtbar ist
     /// (Indizes werden auf die neue Liste abgebildet); sonst werden sie gelöscht. Die Ansicht
@@ -2073,29 +2179,67 @@ impl AppState {
                 .body_display_name(v.body)
                 .unwrap_or_else(|| v.name.clone());
             let kind = body_kind(&self.document, v.body);
-            match self.make_body(kind, name.clone(), v.body, v.solid.clone()) {
+            // Derselbe Körper wie vorher: Netz, Masse und Auswahlhilfen weiter nutzen (M-B10).
+            let before = self.bodies.iter().find(|b| {
+                b.source == v.body
+                    && b.kind != BodyKind::Mesh
+                    && b.mesh_tolerance == self.chord_tolerance
+                    && crate::same_solid::same_solid(&b.solid, v.solid)
+            });
+            let make = || match before {
+                Some(b) => {
+                    let mut body = Body {
+                        name: name.clone(),
+                        kind,
+                        ..b.clone()
+                    };
+                    if !v.solid.same_ids(&b.solid) {
+                        body.solid = Arc::new(v.solid.clone());
+                        crate::same_solid::adopt_ids(&mut body.mesh, v.solid);
+                    }
+                    Ok(body)
+                }
+                None => self.make_body(kind, name.clone(), v.body, v.solid.clone()),
+            };
+            match crate::background::body(&self.document, v.body, make) {
                 Ok(b) => bodies.push(b),
                 Err(e) => failed.push(tr!("tree-status-line", name = &name, error = e)),
             }
         }
         for v in self.document.visible_meshes() {
-            let report = *self
-                .mesh_reports
-                .entry(v.mesh_id)
-                .or_insert_with(|| check_mesh(v.mesh));
-            bodies.push(crate::mesh_body::make_body(
-                v.name.clone(),
-                v.body,
-                v.mesh,
-                &v.transform,
-                report,
-                self.display_triangles,
-            ));
+            // Dasselbe Netz in derselben Lage: der Körper von vorher, sonst der aus dem
+            // Hintergrund. Ein großes Netz neu zu bauen dauert Sekunden.
+            let origin = crate::mesh_body::MeshOrigin::new(&v, self.display_triangles);
+            let same = |b: &&Body| {
+                b.source == v.body && b.mesh_origin.as_ref().is_some_and(|o| o.same(&origin))
+            };
+            let before = self.bodies.iter().find(same).cloned();
+            let ready = before.or_else(|| crate::background::mesh_body(v.body, &origin));
+            let body = match ready {
+                Some(body) => Body {
+                    name: v.name.clone(),
+                    ..body
+                },
+                None => {
+                    let report = *self
+                        .mesh_reports
+                        .entry(v.mesh_id)
+                        .or_insert_with(|| check_mesh(v.mesh));
+                    let body = crate::mesh_body::make_body(v.name.clone(), v.body, origin, report);
+                    crate::background::keep_mesh_body(&body);
+                    body
+                }
+            };
+            if let Some(report) = body.mesh_report {
+                self.mesh_reports.insert(v.mesh_id, report);
+            }
+            bodies.push(body);
         }
         self.mesh_reports
             .retain(|id, _| self.document.mesh(*id).is_some());
-        // Unveränderte Körper (gleiche Quelle, gleicher Stempel) behalten ihren geteilten exakten
-        // Körper: Zwischenspeicher, die an seiner Identität hängen, gelten weiter.
+        // Unveränderte Körper (gleiche Quelle, gleicher Stempel) behalten ihre Auswahlhilfen, mit
+        // denselben Kennungen auch den geteilten exakten Körper: Zwischenspeicher, die an seiner
+        // Identität hängen, gelten weiter.
         let kept: std::collections::HashMap<BodyRef, (u64, &Body)> = self
             .bodies
             .iter()
@@ -2105,13 +2249,15 @@ impl AppState {
             if let Some(&(stamp, old)) = kept.get(&b.source)
                 && stamp == b.stamp
             {
-                b.solid = Arc::clone(&old.solid);
+                if b.solid.same_ids(&old.solid) {
+                    b.solid = Arc::clone(&old.solid);
+                }
                 b.pick_index = Arc::clone(&old.pick_index);
                 b.edge_boxes = Arc::clone(&old.edge_boxes);
             }
         }
         drop(kept);
-        self.bodies = bodies;
+        let before = std::mem::replace(&mut self.bodies, bodies);
         self.bodies_revision += 1;
         self.forget_gone_timeline_ids();
         let new: Vec<BodyRef> = self.bodies.iter().map(|b| b.source).collect();
@@ -2131,53 +2277,78 @@ impl AppState {
             .selection
             .items()
             .iter()
-            .filter_map(|&p| self.remap_pick(p, map))
+            .filter_map(|&p| self.remap_pick(p, &before, map))
             .collect();
         self.selection.apply(&picks, SelectMode::Replace);
-        self.hover = self.hover.and_then(|p| self.remap_pick(p, map));
+        self.hover = self.hover.and_then(|p| self.remap_pick(p, &before, map));
         // Markierungen bleiben nur, wenn jede Kante im selben Körper mit derselben Geometrie
         // wieder da ist; sonst ändert sich der Körper und die Markierung entfällt ganz.
         let marks: Option<Vec<EdgeRef>> = self
             .marked_edges
             .iter()
             .zip(&mark_keys)
-            .map(|(m, key)| match self.remap_pick(Pick::Edge(*m), map) {
-                Some(Pick::Edge(x)) => (edge_key(&self.bodies[x.body].solid, x.edge) == *key
-                    && key.is_some())
-                .then_some(x),
-                _ => None,
-            })
+            .map(
+                |(m, key)| match self.remap_pick(Pick::Edge(*m), &before, map) {
+                    Some(Pick::Edge(x)) => (edge_key(&self.bodies[x.body].solid, x.edge) == *key
+                        && key.is_some())
+                    .then_some(x),
+                    _ => None,
+                },
+            )
             .collect();
         self.marked_edges = marks.unwrap_or_default();
         if !failed.is_empty() {
             self.message = Some(failed.join("; "));
         }
         self.rebuild_scene();
+        crate::background::threads(&self.document, &self.thread_cache);
         if fit && self.bodies.len() != count_before {
             self.frame_all();
         }
     }
 
-    /// Bildet eine Auswahl auf den neuen Körperindex ab; gibt es die Fläche oder Kante im
-    /// neuen Körper nicht mehr, entfällt sie.
-    fn remap_pick(&self, pick: Pick, map: impl Fn(usize) -> Option<usize>) -> Option<Pick> {
+    /// Bildet eine Auswahl in den Körpern `before` auf die jetzigen ab. Fläche und Kante werden
+    /// im neuberechneten Körper wiedergesucht ([`crate::measure_topo`]); sind sie dort nicht
+    /// eindeutig zu finden, entfallen sie. Ihre alte Nummer kann dort etwas anderes sein.
+    fn remap_pick(
+        &self,
+        pick: Pick,
+        before: &[Body],
+        map: impl Fn(usize) -> Option<usize>,
+    ) -> Option<Pick> {
+        let solids = |old: usize| -> Option<(usize, &Arc<Solid>, &Arc<Solid>)> {
+            let new = map(old)?;
+            Some((new, &before.get(old)?.solid, &self.bodies.get(new)?.solid))
+        };
         match pick {
             Pick::Face(FaceRef { body, face }) => {
-                let body = map(body)?;
+                let (body, was, now) = solids(body)?;
                 // Ein Netz-Körper hat eine einzige Fläche ohne Kernel-Gegenstück.
-                if self.bodies[body].kind != BodyKind::Mesh {
-                    self.bodies[body].solid.faces.get(face)?;
-                }
+                let face = if self.bodies[body].kind == BodyKind::Mesh {
+                    face
+                } else if Arc::ptr_eq(was, now) {
+                    now.faces.contains(face).then_some(face)?
+                } else {
+                    refind_face(was, face, now)?
+                };
                 Some(Pick::Face(FaceRef { body, face }))
             }
             Pick::Edge(EdgeRef { body, edge }) => {
-                let body = map(body)?;
-                self.bodies[body].solid.edges.get(edge)?;
+                let (body, was, now) = solids(body)?;
+                let edge = if Arc::ptr_eq(was, now) {
+                    now.edges.contains(edge).then_some(edge)?
+                } else {
+                    refind_edge(was, edge, now)?
+                };
                 Some(Pick::Edge(EdgeRef { body, edge }))
             }
             Pick::Vertex { body, edge, end } => {
-                let body = map(body)?;
-                self.bodies[body].solid.edges.get(edge)?;
+                let (body, was, now) = solids(body)?;
+                let (edge, end) = if Arc::ptr_eq(was, now) {
+                    now.edges.contains(edge).then_some((edge, end))?
+                } else {
+                    refind_edge_end(was, (edge, end), now)?
+                };
                 Some(Pick::Vertex { body, edge, end })
             }
             // Eine Ebene hängt an keinem Körper; sie bleibt, solange sie gezeichnet wird.
@@ -2397,6 +2568,77 @@ impl AppState {
             .is_some_and(|g| groups.group(g).is_none())
         {
             self.browser_group = None;
+        }
+    }
+
+    /// Die Schritte, die neben Körpern in der Auswahl stehen: Konstruktionsobjekte, Leinwände und
+    /// die im Baum gewählten Skizzen.
+    pub fn selected_steps(&self) -> Vec<FeatureId> {
+        let step = |p: &Pick| match *p {
+            Pick::Plane(id)
+            | Pick::Axis(id)
+            | Pick::Point(id)
+            | Pick::Ucs(id)
+            | Pick::Canvas(id) => Some(id),
+            _ => None,
+        };
+        let mut out: Vec<FeatureId> = self.selection.items().iter().filter_map(step).collect();
+        out.extend(self.browser_sketch_selection());
+        out
+    }
+
+    /// Strg-Klick im Baum, wenn Körper, Skizzen und Konstruktionsobjekte zusammen gewählt sind
+    /// oder werden (4832): `pick` (Körper, Konstruktionsobjekt) oder die Skizze `sketch` kommt
+    /// dazu oder geht heraus.
+    pub fn toggle_browser_mixed(&mut self, pick: Option<Pick>, sketch: Option<FeatureId>) {
+        let mut sketches = self.browser_sketch_selection();
+        let mut picks = self.body_selection();
+        let mut picks: Vec<Pick> = picks.drain(..).map(Pick::Body).collect();
+        let steps = self.selection.items().iter().copied();
+        picks.extend(steps.filter(|p| pick_body(*p).is_none()));
+        // Eine Zeile im Baum wählt nur das Feature, nicht die Ansicht.
+        let row = self.selected_feature.and_then(|id| self.construct_pick(id));
+        if let Some(p) = row.filter(|p| !picks.contains(p)) {
+            picks.push(p);
+        }
+        fn toggle<T: PartialEq>(list: &mut Vec<T>, x: T) {
+            match list.iter().position(|y| *y == x) {
+                Some(i) => drop(list.remove(i)),
+                None => list.push(x),
+            }
+        }
+        if let Some(p) = pick {
+            toggle(&mut picks, p);
+        }
+        if let Some(id) = sketch {
+            toggle(&mut sketches, id);
+        }
+        self.drawing_ui.selected_drawing = None;
+        self.selected_feature = None;
+        self.selected_body = None;
+        self.set_selection(None);
+        self.apply_selection(&picks, SelectMode::Replace);
+        self.selected_body = picks.iter().rev().find_map(|p| pick_body(*p));
+        self.body_anchor = Some(self.selected_body);
+        self.choose_browser_sketches(sketches);
+        self.rebuild_scene();
+    }
+
+    /// Stellt die im Baum gewählten Skizzen wieder neben die Auswahl der Ansicht.
+    fn choose_browser_sketches(&mut self, sketches: Vec<FeatureId>) {
+        if let Some(last) = sketches.last() {
+            self.selected_feature = Some(*last);
+            self.browser_sketches = sketches;
+        }
+    }
+
+    /// Das Konstruktionsobjekt `id` als Auswahl der Ansicht.
+    pub(crate) fn construct_pick(&self, id: FeatureId) -> Option<Pick> {
+        match self.construct_kind(id)? {
+            ConstructKind::Plane => Some(Pick::Plane(id)),
+            ConstructKind::Axis => Some(Pick::Axis(id)),
+            ConstructKind::Point => Some(Pick::Point(id)),
+            ConstructKind::Ucs => Some(Pick::Ucs(id)),
         }
     }
 
@@ -2621,12 +2863,29 @@ impl AppState {
     /// Steht das Auge des Kinds `part` des Benutzerkoordinatensystems `id` auf „an“ (Vorgabe:
     /// aus)? Zu sehen ist es nur, solange auch das BKS zu sehen ist.
     pub fn is_ucs_part_shown(&self, id: FeatureId, part: UcsPart) -> bool {
-        self.document.visibility().ucs_parts.contains(&(id, part))
+        let v = self.document.visibility();
+        if id == crate::ucs_part::ORIGIN {
+            let at = planora_feature::origin_part_index(part);
+            return at.is_some_and(|i| v.origin_parts[i] && !self.layer_hides_origin_part(i));
+        }
+        v.ucs_parts.contains(&(id, part))
     }
 
     /// Schaltet das Auge des Kinds `part` des Benutzerkoordinatensystems `id`; andere Features
     /// ändern nichts.
     pub fn set_ucs_part_shown(&mut self, id: FeatureId, part: UcsPart, shown: bool) {
+        if id == crate::ucs_part::ORIGIN {
+            // Verlässt wie eine Grundebene die Schicht einer Isolierung.
+            if let Some(i) = planora_feature::origin_part_index(part) {
+                let mut v = self.document.visibility().clone();
+                if let Some(iso) = &mut v.isolation {
+                    iso.hidden_origin_parts[i] = false;
+                }
+                v.origin_parts[i] = shown;
+                self.apply_visibility(v);
+            }
+            return;
+        }
         let ucs = self.document.feature(id).map(|f| &f.kind);
         if !matches!(ucs, Some(FeatureKind::Ucs(_))) {
             return;
@@ -2661,7 +2920,7 @@ impl AppState {
         self.apply_visibility(v);
     }
 
-    /// Zeigt das Auge des Ordners `f` „aus“? „Ursprung“: keine Grundebene ist eingeblendet;
+    /// Zeigt das Auge des Ordners `f` „aus“? „Ursprung“: nichts darin ist eingeblendet;
     /// „Zeichnungen“ hat kein Auge.
     pub fn is_folder_hidden(&self, f: crate::browser::Folder) -> bool {
         use crate::browser::Folder;
@@ -2677,16 +2936,21 @@ impl AppState {
                 let list = &self.document.materials().analyses;
                 !list.is_empty() && list.iter().all(|a| !a.visible)
             }
-            Folder::Origin => [StandardPlane::XY, StandardPlane::XZ, StandardPlane::YZ]
-                .into_iter()
-                .all(|p| !self.is_origin_plane_shown(p)),
+            Folder::Origin => {
+                [StandardPlane::XY, StandardPlane::XZ, StandardPlane::YZ]
+                    .into_iter()
+                    .all(|p| !self.is_origin_plane_shown(p))
+                    && UcsPart::ALL
+                        .into_iter()
+                        .all(|p| !self.is_ucs_part_shown(crate::ucs_part::ORIGIN, p))
+            }
             Folder::Drawings | Folder::SelectionSets | Folder::NamedViews => false,
         }
     }
 
     /// Auge am Ordner `f`. Körper, Skizzen und Konstruktion: Alles darin geht aus oder an, die
-    /// Augen der Zeilen bleiben stehen (wie in Fusion). „Ursprung“: Ist eine Grundebene an, gehen
-    /// alle aus, sonst alle an.
+    /// Augen der Zeilen bleiben stehen (wie in Fusion). „Ursprung“: Ist etwas darin an, geht
+    /// alles aus, sonst alles an (Punkt, Achsen und Ebenen).
     pub fn toggle_folder_hidden(&mut self, f: crate::browser::Folder) {
         use crate::browser::Folder;
         let mut v = self.document.visibility().clone();
@@ -2722,9 +2986,12 @@ impl AppState {
             }
             // Wirksamer Stand (Isolierung); das Auge nimmt die Ebenen aus der Schicht.
             Folder::Origin => {
-                v.origin_planes = [self.is_folder_hidden(Folder::Origin); 3];
+                let show = self.is_folder_hidden(Folder::Origin);
+                v.origin_planes = [show; 3];
+                v.origin_parts = [show; 4];
                 if let Some(iso) = &mut v.isolation {
                     iso.hidden_origin = [false; 3];
+                    iso.hidden_origin_parts = [false; 4];
                 }
             }
             Folder::Drawings | Folder::SelectionSets | Folder::NamedViews => return,
@@ -3163,9 +3430,10 @@ impl AppState {
         s.rebuild_name_counters();
         s.refresh();
         s.timeline_expanded = crate::history_bar::initial_expanded(&s.document);
-        s.frame_all();
-        // Die frische Kamera kennt das freie Rechteck noch nicht.
-        s.fit_pending = true;
+        // Der Blick des Haus-Knopfs, samt eigenem Start und Vorderseite des Dokuments.
+        s.go_home();
+        // Die frische Kamera kennt das freie Rechteck noch nicht; ein fester Start bleibt.
+        s.fit_pending = s.document.named_views().home.is_none_or(|h| h.fit);
         // Skizzen 5: Muster in einer Schleife hat das Laden aufgelöst; die Meldung sagt es.
         if dissolved > 0 {
             s.message = Some(tr!("state-patterns-dissolved-on-load", n = dissolved));
@@ -3235,13 +3503,16 @@ impl AppState {
         // (Ruling F1).
         self.edit_marker = None;
         self.edit_before = None;
+        self.step_cuts.clear();
         self.forget_gone_groups();
         self.rebuild_name_counters();
         // Eine offene Skizze verwerfen: Ihr Entwurf (samt Verlauf) gehört zum alten Dokument.
         self.sketch_draft = None;
         self.sketch_history = None;
         let left_sketch = self.sketch_session.take().is_some();
-        let had_marks = !self.marked_edges.is_empty() || !self.dialog_marks.is_empty();
+        let had_marks = !self.marked_edges.is_empty()
+            || !self.dialog_marks.is_empty()
+            || self.tool_marks != ToolMarks::default();
         self.marked_edges.clear();
         self.edge_picking = false;
         self.plane_pick = None;
@@ -3267,8 +3538,10 @@ impl AppState {
         self.lost_dialog = None;
         self.sketch_dxf_dialog = None;
         self.dialog_marks.clear();
+        self.tool_marks = ToolMarks::default();
         self.dimension_tool = crate::dimension_tool::DimensionTool::default();
         self.balloon_tool = crate::balloon_tool::BalloonTool::default();
+        self.sheet_tool = crate::sheet_tool::SheetTool::default();
         self.section_tool = crate::section_tool::SectionTool::default();
         self.message = None;
         if self
@@ -3906,8 +4179,136 @@ impl AppState {
 
     /// Benennt ein Feature um (leere Namen sind ungültig) und aktualisiert die Körpernamen.
     pub fn rename_feature(&mut self, id: FeatureId, name: &str) -> Result<(), String> {
+        let before = self.snapshot();
         let renamed = self.document.rename(id, name);
-        self.show_new_names(renamed)
+        // Auch die gerade offene Skizze zeigt sofort ihren neuen Namen.
+        self.show_open_sketch_name();
+        self.show_new_names(renamed)?;
+        self.cut_after_rename(before);
+        Ok(())
+    }
+
+    /// Der Name der offenen Skizze gehört zum Dokument: Entwurf und alle Bilder ihres Verlaufs
+    /// folgen ihm, damit er dort kein Schritt wird und Rückgängig in der Skizze ihn nicht ändert.
+    fn show_open_sketch_name(&mut self) {
+        let Some(id) = self.open_sketch_id() else {
+            return;
+        };
+        let name = self.document.object_name(id).to_string();
+        if let Some(draft) = self.sketch_draft.as_mut() {
+            draft.sketch.name.clone_from(&name);
+        }
+        if let Some(h) = self.sketch_history.as_mut() {
+            h.for_each_state(|s| s.sketch.name.clone_from(&name));
+        }
+    }
+
+    /// Das Umbenennen seit `before` wird ein eigener Schritt; was davor offen war, auch.
+    fn cut_after_rename(&mut self, before: planora_feature::Snapshot) {
+        let after = self.snapshot();
+        if after.same_content(&before) {
+            return;
+        }
+        self.step_cuts.push(StepCut {
+            state: before.clone(),
+            renamed_from: None,
+        });
+        self.step_cuts.push(StepCut {
+            state: after,
+            renamed_from: Some(before),
+        });
+    }
+
+    /// Stand gleich nach dem Markersprung der laufenden Bearbeitung ([`AppState::edit_before`]).
+    pub(crate) fn edit_jumped(&self) -> Option<&planora_feature::Snapshot> {
+        self.edit_before.as_ref()?.1.as_ref()
+    }
+
+    /// Trägt einen Schritt, der nur Namen und Beiwerk ändert, in die Bilder der laufenden
+    /// Bearbeitung nach: Abbrechen nimmt ihn sonst mit.
+    pub(crate) fn carry_into_edit(
+        &mut self,
+        from: &planora_feature::Snapshot,
+        to: &planora_feature::Snapshot,
+    ) {
+        if let Some((before, jumped)) = self.edit_before.as_mut() {
+            before.carry_labels(from, to);
+            if let Some(j) = jumped {
+                j.carry_labels(from, to);
+            }
+        }
+    }
+
+    /// Rückgängig oder Wiederholen eines Schritts, der nur Namen und Beiwerk ändert, bei offener
+    /// Skizze: Sie bleibt offen, das Modell rechnet nicht. `false`: Der Schritt ändert mehr.
+    pub(crate) fn apply_labels(
+        &mut self,
+        from: &planora_feature::Snapshot,
+        to: &planora_feature::Snapshot,
+    ) -> Result<bool, String> {
+        let visibility = self.document.visibility().clone();
+        let groups = self.document.sketch_groups().clone();
+        let applied = self.document.apply_labels(from, to);
+        if !applied.map_err(|e| e.to_string())? {
+            return Ok(false);
+        }
+        self.carry_into_edit(from, to);
+        self.show_open_sketch_name();
+        let _ = self.show_new_names(Ok(()));
+        self.forget_gone_groups();
+        self.open_marker_group();
+        self.drawing_ui.forget_missing(&self.document);
+        self.message = None;
+        if *self.document.visibility() != visibility || *self.document.sketch_groups() != groups {
+            self.sync_visibility();
+        }
+        Ok(true)
+    }
+
+    /// Läuft in der offenen Skizze etwas, das Rückgängig zuerst zurücknimmt (offene Änderung,
+    /// erster Klick, Zug an einem Griff)?
+    pub(crate) fn sketch_busy(&self) -> bool {
+        let dragging = self.sketch_session.as_ref().is_some_and(|se| {
+            se.grip_drag.is_some() || se.curve_drag.as_ref().is_some_and(|d| d.before.is_some())
+        });
+        dragging || self.sketch_open_change().is_some()
+    }
+
+    /// Verwirft, was in der offenen Skizze zu wiederholen wäre (eine neue Handlung am Dokument).
+    pub(crate) fn discard_sketch_redo(&mut self) {
+        if let Some(h) = self.sketch_history.as_mut() {
+            while h.redo_len() > 0 {
+                h.discard_redo();
+            }
+        }
+    }
+
+    /// Lässt den Hinweis `info` nach derselben Zeit verschwinden wie die Meldung eines Plug-ins
+    /// ohne eigene Angabe, lange Texte nach ihrer Lesezeit. Liegt der Zeiger auf der Statuszeile
+    /// (`held`), bleibt er stehen. Liefert die Sekunden bis dahin. Fehler (`message`) bleiben.
+    pub(crate) fn expire_info(&mut self, now: f64, held: bool) -> Option<f64> {
+        /// Lesezeit je Zeichen.
+        const READ_S: f64 = 0.08;
+        let Some(info) = &self.info else {
+            self.info_until = None;
+            return None;
+        };
+        let until = match &self.info_until {
+            Some((text, until)) if text == info => *until,
+            _ => now + (info.chars().count() as f64 * READ_S).max(crate::plugin_status::SHOWN_S),
+        };
+        let until = if held {
+            until.max(now + crate::plugin_status::HOLD_S)
+        } else {
+            until
+        };
+        if until <= now {
+            self.info = None;
+            self.info_until = None;
+            return None;
+        }
+        self.info_until = Some((info.clone(), until));
+        Some(until - now)
     }
 
     /// Benennt den Körper `index` um: eine Kopie selbst, sonst das Feature, das den Namen trägt.
@@ -3920,8 +4321,11 @@ impl AppState {
 
     /// Wie [`AppState::rename_body`] für einen Körper, der nicht sichtbar sein muss.
     pub fn rename_body_ref(&mut self, r: BodyRef, name: &str) -> Result<(), String> {
+        let before = self.snapshot();
         let renamed = self.document.rename_body(r, name);
-        self.show_new_names(renamed)
+        self.show_new_names(renamed)?;
+        self.cut_after_rename(before);
+        Ok(())
     }
 
     /// Nach einem Umbenennen: die Körpernamen nachziehen oder den Fehler melden.
@@ -3946,7 +4350,21 @@ impl AppState {
         if target.is_some() && target == self.open_sketch_id() {
             return self.fail(tr!("state-end-sketch-first"));
         }
-        self.try_close_sketch()
+        self.close_sketch_as_step()
+    }
+
+    /// Beendet eine offene Skizze vor einer anderen Handlung: Das Fertigstellen ist ein eigener
+    /// Schritt.
+    pub(crate) fn close_sketch_as_step(&mut self) -> Result<(), String> {
+        let open = self.sketch_session.is_some();
+        self.try_close_sketch()?;
+        if open && self.sketch_session.is_none() {
+            self.step_cuts.push(StepCut {
+                state: self.snapshot(),
+                renamed_from: None,
+            });
+        }
+        Ok(())
     }
 
     /// Vor dem Löschen von `id`: Eine offene Skizze, die dabei mitgelöscht wird, wird verworfen
@@ -3958,7 +4376,7 @@ impl AppState {
         {
             return Ok(());
         }
-        self.try_close_sketch()
+        self.close_sketch_as_step()
     }
 
     /// Löscht ein Feature, von dem nichts abhängt. Hängen andere Features davon ab, bleibt
@@ -4023,7 +4441,7 @@ impl AppState {
             return self.fail(tr!("state-body-not-found"));
         };
         // Beim Übernehmen des Entwurfs kann sich die Körperliste ändern.
-        self.try_close_sketch()?;
+        self.close_sketch_as_step()?;
         let Some(id) = self.body_index(r).and_then(|i| self.naming_feature(i)) else {
             return self.fail(tr!("state-body-not-found"));
         };
@@ -4074,6 +4492,7 @@ impl AppState {
             solid: Arc::new(solid),
             stamp,
             mesh,
+            mesh_tolerance: self.chord_tolerance,
             pick_index,
             edge_boxes,
             mass,
@@ -4081,6 +4500,7 @@ impl AppState {
             exact_bounds,
             mesh_inexact,
             mesh_report: None,
+            mesh_origin: None,
             preview: false,
         })
     }
@@ -4191,9 +4611,58 @@ impl AppState {
                         .map(|&e| (e, planora_render::analysis::SHARP_EDGE_COLOR))
                         .collect();
                 }
+                if self.tool_marks.bodies.contains(&b.source) {
+                    let red = crate::theme::sketch_colors(self.dark).cut_tool;
+                    let red = crate::sketch_view::stroke_rgba(red);
+                    style.base = Some((red, 0.0));
+                    style.faces.clear();
+                    // Bündig zum Ziel bliebe sonst dessen Auswahlfarbe stehen.
+                    style.front = true;
+                }
+                style.marks = self.tool_face_colors(j);
                 if dim { style.dimmed() } else { style }
             })
             .collect()
+    }
+
+    /// Farben der bei „Fläche teilen“ und „Körper teilen“ gewählten Flächen des Körpers `body`
+    /// (T-A20): zu teilende Flächen blau, ihre Werkzeuge hell violett (eine Fläche in beiden
+    /// Feldern bleibt blau); Werkzeuge, die einen Körper trennen, rot.
+    fn tool_face_colors(&self, body: usize) -> Vec<(Id<Face>, [f32; 4])> {
+        let col = crate::theme::sketch_colors(self.dark);
+        let Some(targets) = &self.tool_marks.split_faces else {
+            let red = crate::sketch_view::stroke_rgba(col.cut_tool);
+            let cut = self.tool_marks.cut.iter().filter_map(|m| match *m {
+                IncludePick::Face(b, face) if b == body => Some((face, red)),
+                _ => None,
+            });
+            return cut.collect();
+        };
+        let marks = self.dialog_marks.iter().filter_map(|m| match *m {
+            IncludePick::Face(b, face) if b == body => {
+                let own = targets.contains(m);
+                let c = if own {
+                    col.split_target
+                } else {
+                    col.split_tool
+                };
+                Some((face, crate::sketch_view::stroke_rgba(c)))
+            }
+            _ => None,
+        });
+        marks.collect()
+    }
+
+    /// Alle Flächen der rot gezeigten Werkzeugkörper: Sie bleiben auch stehen, wo die Vorschau
+    /// den Körper ersetzt.
+    fn tool_faces(&self) -> impl Iterator<Item = Pick> + '_ {
+        let bodies = self.bodies.iter().enumerate();
+        bodies
+            .filter(|(_, b)| self.tool_marks.bodies.contains(&b.source))
+            .flat_map(|(body, b)| {
+                let faces = b.solid.faces.iter();
+                faces.map(move |(face, _)| Pick::Face(planora_render::FaceRef { body, face }))
+            })
     }
 
     /// Baut die Szene neu, wenn sich die Aussehens-Daten des Dokuments (Material-Kopien,
@@ -4305,6 +4774,7 @@ impl AppState {
             .chain(highlight.selected.iter().copied())
             .chain(highlight.previews.iter().copied())
             .chain(marked.iter().copied())
+            .chain(self.tool_faces())
             .collect();
         let only: Vec<Option<Mesh>> = self
             .bodies
@@ -4413,7 +4883,13 @@ impl AppState {
             ) => Some(id),
             _ => None,
         };
+        // Mit Strg oder Umschalt bleiben die im Baum gewählten Skizzen dabei (4832).
+        let sketches = match mode {
+            SelectMode::Replace => Vec::new(),
+            _ => self.browser_sketch_selection(),
+        };
         self.replace_selection(next);
+        self.choose_browser_sketches(sketches);
         if emptied {
             self.selected_body = None;
             self.body_anchor = Some(None);
@@ -4457,34 +4933,37 @@ impl AppState {
         self.body_anchor = Some(self.selected_body);
     }
 
-    /// Markiert die Kante `e` (mit `chain_marking` ihre Tangentenkette). Ohne `extend` ersetzt
-    /// die Gruppe die Markierung (dieselbe Gruppe noch einmal: leeren); mit `extend` kommt sie
-    /// dazu oder wird entfernt, wenn sie schon ganz markiert ist. Kanten eines anderen Körpers
-    /// ersetzen die Markierung.
-    pub fn toggle_edge_mark(&mut self, e: EdgeRef, extend: bool) {
-        // Unbekannter Körper oder unbekannte Kante: nichts ändern (bestehende Markierung bleibt).
+    /// Die Kanten, die eine Wahl von `e` markiert: mit `chain_marking` ihre Tangentenkette, sonst
+    /// sie allein. Leer bei unbekanntem Körper oder unbekannter Kante.
+    pub(crate) fn edge_group(&self, e: EdgeRef) -> Vec<EdgeRef> {
         let Some(b) = self.bodies.get(e.body) else {
-            return;
+            return Vec::new();
         };
         if b.solid.edges.get(e.edge).is_none() {
+            return Vec::new();
+        }
+        if !self.chain_marking {
+            return vec![e];
+        }
+        planora_kernel::blend::chain::tangent_chain(&b.solid, e.edge)
+            .into_iter()
+            .map(|edge| EdgeRef { body: e.body, edge })
+            .collect()
+    }
+
+    /// Klick auf die Kante `e` in „Verrunden“ und „Fase“: Sie kommt samt Tangentenkette
+    /// ([`AppState::edge_group`]) zur Markierung dazu; ist die Gruppe schon ganz markiert, geht
+    /// sie heraus. Eine Umschalttaste braucht es nicht (gemessen 2026-12-30). Kanten eines
+    /// anderen Körpers ersetzen die Markierung.
+    pub fn toggle_edge_mark(&mut self, e: EdgeRef) {
+        let group = self.edge_group(e);
+        // Unbekannter Körper oder unbekannte Kante: nichts ändern (bestehende Markierung bleibt).
+        if group.is_empty() {
             return;
         }
-        let group: Vec<EdgeRef> = if self.chain_marking {
-            planora_kernel::blend::chain::tangent_chain(&b.solid, e.edge)
-                .into_iter()
-                .map(|edge| EdgeRef { body: e.body, edge })
-                .collect()
-        } else {
-            vec![e]
-        };
-        let all_marked = group.iter().all(|g| self.marked_edges.contains(g));
-        if !extend || self.marked_edges.iter().any(|m| m.body != e.body) {
-            self.marked_edges = if all_marked && self.marked_edges.len() == group.len() {
-                Vec::new()
-            } else {
-                group
-            };
-        } else if all_marked {
+        if self.marked_edges.iter().any(|m| m.body != e.body) {
+            self.marked_edges = group;
+        } else if group.iter().all(|g| self.marked_edges.contains(g)) {
             self.marked_edges.retain(|m| !group.contains(m));
         } else {
             for g in group {
@@ -4575,8 +5054,14 @@ impl AppState {
     /// Setzt die Hervorhebungsliste der Ansicht ([`AppState::dialog_marks`]); baut die Szene nur
     /// neu, wenn sich etwas geändert hat.
     pub fn set_dialog_marks(&mut self, marks: Vec<IncludePick>) {
-        if self.dialog_marks != marks {
+        self.set_dialog_marks_with(marks, ToolMarks::default());
+    }
+
+    /// Wie [`Self::set_dialog_marks`], dazu die rot gezeigten Werkzeuge.
+    pub fn set_dialog_marks_with(&mut self, marks: Vec<IncludePick>, tools: ToolMarks) {
+        if self.dialog_marks != marks || self.tool_marks != tools {
             self.dialog_marks = marks;
+            self.tool_marks = tools;
             self.rebuild_scene();
         }
     }
@@ -4637,7 +5122,7 @@ impl AppState {
         let nearest_face = self.nearest_face_placed(cam, cursor, viewport);
         // Slice und Querschnitt: weggeschnittene Kanten(-teile) und Ecken zählen nicht und
         // verdrängen keine sichtbaren (die Flächen schon in `nearest_face_hit`).
-        let cuts = self.active_cuts_for(cam);
+        let cuts = self.active_cuts();
         let nearest_plane = if filter.planes {
             self.nearest_plane_hit(cam, cursor, viewport)
         } else {
@@ -4740,7 +5225,7 @@ impl AppState {
                 return Some((pick, false));
             }
         }
-        let mut best_edge: Option<(usize, bool, planora_render::EdgeHit)> = None;
+        let mut edge_hits: Vec<(usize, bool, planora_render::EdgeHit)> = Vec::new();
         for (body, b) in shown().filter(|_| filter.edges) {
             for (moved, cam, cuts) in &views {
                 if !at_place(body, *moved) {
@@ -4755,12 +5240,13 @@ impl AppState {
                     edge_px,
                     occluder,
                     *cuts,
-                ) && best_edge.is_none_or(|(_, _, h)| hit.pixel_distance < h.pixel_distance)
-                {
-                    best_edge = Some((body, *moved, hit));
+                ) {
+                    edge_hits.push((body, *moved, hit));
                 }
             }
         }
+        let spot = |(_, _, h): &(usize, bool, planora_render::EdgeHit)| (h.pixel_distance, h.depth);
+        let best_edge = planora_render::frontmost(edge_hits, spot, cam, viewport);
         if let Some((body, moved, hit)) = best_edge {
             let edge = hit.edge;
             return Some((Pick::Edge(EdgeRef { body, edge }), moved));
@@ -4939,8 +5425,9 @@ impl AppState {
         (u.is_finite() && u > 0.0).then_some(u)
     }
 
-    /// Halbe Anzeigelänge einer Achse ohne begrenzte Quelle: wie die Ebenen.
-    fn axis_half(&self) -> f64 {
+    /// Halbe Anzeigelänge einer Achse ohne begrenzte Quelle und halbe Kante der Kinderebenen
+    /// eines BKS.
+    pub(crate) fn axis_half(&self) -> f64 {
         planora_feature::plane_rect::plane_half_for_bounds(
             self.bodies
                 .iter()
@@ -5060,7 +5547,7 @@ impl AppState {
         let ndc = Vec2::new(2.0 * s.x / viewport.x - 1.0, 1.0 - 2.0 * s.y / viewport.y);
         let (origin, dir) = cam.ray(ndc);
         let t = (p - origin.as_dvec3()).dot(dir.as_dvec3());
-        self.nearest_face_along(origin, dir, self.active_cuts_for(cam))
+        self.nearest_face_along(origin, dir, self.active_cuts())
             .is_none_or(|(_, h)| self.axis_in_front(cam, t, f64::from(h.distance), viewport))
     }
 
@@ -5108,10 +5595,16 @@ impl AppState {
     /// Die eingeblendeten Kinder der sichtbaren Benutzerkoordinatensysteme mit der Lage des BKS;
     /// die Objektsichtbarkeit behandelt sie wie Konstruktionsebenen, -achsen und -punkte.
     fn shown_ucs_parts(&self) -> Vec<(FeatureId, UcsPart, Frame)> {
+        // Dazu Punkt und Achsen des Ursprungs.
+        let world = |part: &UcsPart| {
+            self.is_ucs_part_shown(crate::ucs_part::ORIGIN, *part) && self.ucs_part_allowed(*part)
+        };
+        let world = UcsPart::ALL.into_iter().filter(world);
+        let world = world.map(|part| (crate::ucs_part::ORIGIN, part, Frame::WORLD));
         // Je Bild gerufen: ohne eingeschaltetes Kind nichts suchen.
         let shown = &self.document.visibility().ucs_parts;
         if shown.is_empty() {
-            return Vec::new();
+            return world.collect();
         }
         self.ucs_markers()
             .into_iter()
@@ -5121,6 +5614,7 @@ impl AppState {
                     .filter(move |(of, part)| *of == id && self.ucs_part_allowed(*part));
                 parts.map(move |(_, part)| (id, *part, frame))
             })
+            .chain(world)
             .collect()
     }
 
@@ -5139,11 +5633,16 @@ impl AppState {
     pub fn ucs_axis_segments(&self) -> Vec<(FeatureId, StdAxis, DVec3, DVec3)> {
         self.shown_ucs_parts()
             .into_iter()
-            .filter_map(|(id, part, _)| {
+            .filter_map(|(id, part, frame)| {
                 let UcsPart::Axis(axis) = part else {
                     return None;
                 };
-                let (a, b) = self.axis_display(&self.document.ucs_axis(id, axis)?)?;
+                let line = planora_feature::AxisLine {
+                    point: frame.origin,
+                    dir: planora_feature::ucs::child_axis(&frame, axis),
+                    span: None,
+                };
+                let (a, b) = self.axis_display(&line)?;
                 Some((id, axis, a, b))
             })
             .collect()
@@ -5175,7 +5674,8 @@ impl AppState {
     /// Wie [`AppState::ucs_plane_rect`] für das schon bekannte System `ucs` des BKS.
     fn ucs_plane_rect_in(&self, ucs: &Frame, plane: StandardPlane) -> Option<PlaneRect> {
         let frame = planora_feature::ucs::child_plane(ucs, plane);
-        self.plane_rect_anchored(frame, Some(frame.origin))
+        let rect = planora_feature::plane_extent::ucs_plane_extent(&frame, self.axis_half());
+        (frame.origin.is_finite() && rect.half.is_finite()).then_some(rect_of(rect))
     }
 
     /// Wird das Kind `part` des BKS `id` hervorgehoben gezeichnet? Gewählt (Ansicht oder Baum),
@@ -5253,12 +5753,9 @@ impl AppState {
 
     /// Rechteck der Grundebene `p`, auch wenn sie ausgeblendet ist.
     pub(crate) fn origin_plane_rect(&self, p: StandardPlane) -> Option<PlaneRect> {
-        let def = PlaneDef::Offset {
-            base: PlaneBase::Standard(p),
-            distance: 0.0,
-            to: None,
-        };
-        self.plane_rect_for(&def, p.frame())
+        Some(rect_of(planora_feature::plane_extent::origin_plane_extent(
+            p,
+        )))
     }
 
     /// Die vorderste gezeichnete Grundebene unter dem Zeiger, für die `keep` gilt, und die
@@ -5386,6 +5883,8 @@ impl AppState {
         // Eine nur für den Wahlmodus eingeblendete Grundebene (im Baum ausgeblendet) steht hinter
         // jedem anderen Treffer zurück, auch hinter einer sichtbaren Grundebene: Sie geht durch
         // das Modell und soll nichts dahinter verdecken. Sie zählt nur ohne anderen Treffer.
+        // Ausnahme ist die Wahl der Skizzenebene (wie Fusion): Dort sind die Grundebenen das
+        // Angebot, und die vordere gewinnt gegen Fläche oder Ebene dahinter.
         let shown = filter
             .planes
             .then(|| {
@@ -5394,16 +5893,8 @@ impl AppState {
                 })
             })
             .flatten();
-        let Some((plane, t)) = shown else {
-            if hit.is_some() || !filter.planes {
-                return hit.map(PlaneClick::View);
-            }
-            return self
-                .nearest_origin_hit_where(cam, cursor, viewport, |p| !self.origin_plane_in_view(p))
-                .map(|(p, _)| PlaneClick::Standard(p));
-        };
         // Abstand des anderen Treffers; Ecken und Kanten liegen vorn.
-        let front = match hit {
+        let front = || match hit {
             None => None,
             Some(Pick::Face(_)) => self
                 .nearest_face_hit(cam, cursor, viewport)
@@ -5413,7 +5904,22 @@ impl AppState {
                 .map(|(_, d)| d),
             Some(_) => Some(f64::NEG_INFINITY),
         };
-        match (hit, front) {
+        let Some((plane, t)) = shown else {
+            if !filter.planes || hit.is_some() && self.pending_pick.is_none() {
+                return hit.map(PlaneClick::View);
+            }
+            let offered = self
+                .nearest_origin_hit_where(cam, cursor, viewport, |p| !self.origin_plane_in_view(p));
+            // Liegt eine Fläche in der Grundebene, bleibt es bei der Fläche.
+            return match (offered, hit) {
+                (Some((_, t)), Some(h)) if front().is_none_or(|d| d <= t + 1e-4 * t.abs()) => {
+                    Some(PlaneClick::View(h))
+                }
+                (Some((p, _)), _) => Some(PlaneClick::Standard(p)),
+                (None, h) => h.map(PlaneClick::View),
+            };
+        };
+        match (hit, front()) {
             (Some(h), Some(d)) if d <= t => Some(PlaneClick::View(h)),
             _ => Some(PlaneClick::Standard(plane)),
         }
@@ -5444,9 +5950,7 @@ impl AppState {
 
     /// Rechteck, als das die Konstruktionsebene `id` gezeichnet und angeklickt wird (Skizzen 6);
     /// `None` für unterdrückte, fehlerhafte und zurückgerollte Ebenen und andere Features.
-    /// Halbe Kante: das Größere aus 25 mm und 0,6 × Diagonale der Hüllquader aller sichtbaren
-    /// Körper. Mitte: Mitte der Basisfläche (Versatz von einer Fläche, Tangentialebene) in die
-    /// Ebene gelegt, sonst der Fußpunkt des Ursprungs.
+    /// Lage und Größe wie in Fusion ([`planora_feature::plane_extent`]).
     pub fn plane_rect(&self, id: FeatureId) -> Option<PlaneRect> {
         if id.copy_number().is_some() {
             return self.copied_plane_rect(id);
@@ -5457,8 +5961,8 @@ impl AppState {
         if !self.document.is_active(id) {
             return None;
         }
-        let frame = self.document.plane_frame(id)?;
-        self.plane_rect_sized(&pf.def, frame, pf.size)
+        let rect = self.document.plane_extent(id, &|| self.axis_half())?;
+        Some(self.sized(rect_of(rect), pf.size))
     }
 
     /// Wie [`AppState::plane_rect_for`] mit der Anzeigegröße `size` (TP 7, Spec 5.3):
@@ -5471,48 +5975,33 @@ impl AppState {
         frame: Frame,
         size: planora_feature::planes::PlaneSize,
     ) -> Option<PlaneRect> {
-        let mut rect = self.plane_rect_for(def, frame)?;
+        Some(self.sized(self.plane_rect_for(def, frame)?, size))
+    }
+
+    /// Das Rechteck in der Anzeigegröße `size` (siehe [`AppState::plane_rect_sized`]).
+    fn sized(&self, mut rect: PlaneRect, size: planora_feature::planes::PlaneSize) -> PlaneRect {
         if size == planora_feature::planes::PlaneSize::Extended {
             // Halbe Bildhöhe am Ziel (beide Projektionen: `view_height` wächst mit dem Abstand).
             let c = self.camera();
             let fill = f64::from(c.view_height() * 0.5 * c.aspect.max(1.0));
             if fill.is_finite() {
-                rect.half = DVec2::splat(fill.max(rect.half.x));
+                rect.half = DVec2::splat(fill.max(rect.half.max_element()));
             }
         }
-        Some(rect)
+        rect
     }
 
     /// Rechteck einer Ebene mit der Definition `def` und der Lage `frame` (wie
     /// [`AppState::plane_rect`]; auch für die Vorschau des Fensters, die noch kein Feature ist).
     pub fn plane_rect_for(&self, def: &PlaneDef, frame: Frame) -> Option<PlaneRect> {
-        use planora_feature::plane_rect;
-        // Dieselbe Regel wie „3D-Geometrie einbeziehen“ (Skizzen 10, `plane_rect`).
-        let anchor = plane_rect::plane_base_face(def)
-            .and_then(|r| self.face_outline(r))
-            .and_then(|pts| plane_rect::outline_anchor(&pts));
-        self.plane_rect_anchored(frame, anchor)
-    }
-
-    /// Rechteck der Ebene `frame` um den Anker `anchor` (siehe
-    /// [`planora_feature::plane_rect::plane_rect_center`]) in der Größe der Konstruktionsebenen.
-    fn plane_rect_anchored(&self, frame: Frame, anchor: Option<DVec3>) -> Option<PlaneRect> {
-        use planora_feature::plane_rect;
-        let center = plane_rect::plane_rect_center(&frame, anchor);
-        let half = plane_rect::plane_half_for_bounds(
-            self.bodies
-                .iter()
-                .enumerate()
-                .filter(|(j, _)| !self.is_body_hidden(*j))
-                .map(|(_, b)| b.bounds),
+        let rect = planora_feature::plane_extent::plane_extent(
+            &self.document,
+            def,
+            &frame,
+            &crate::plane_dialog::solids(self),
+            &self.kernel.tolerance,
         );
-        (center.is_finite() && half.is_finite()).then_some(PlaneRect {
-            frame: Frame {
-                origin: center,
-                ..frame
-            },
-            half: DVec2::splat(half),
-        })
+        (rect.frame.origin.is_finite() && rect.half.is_finite()).then_some(rect_of(rect))
     }
 
     /// Wie [`AppState::pick`], aber nur Flächen (Kanten zählen nicht): für Schneiden und
@@ -5572,7 +6061,7 @@ impl AppState {
         );
         let (origin, dir) = cam.ray(ndc);
         let shown = (0..self.bodies.len()).filter(|j| !self.is_body_hidden(*j));
-        self.nearest_face_in(origin, dir, self.active_cuts_for(cam), shown)
+        self.nearest_face_in(origin, dir, self.active_cuts(), shown)
     }
 
     /// Die vorderste wählbare Fläche unter dem Zeiger (Index des Körpers und Treffer): Gesperrte
@@ -5588,7 +6077,7 @@ impl AppState {
             1.0 - 2.0 * cursor.y / viewport.y,
         );
         let (origin, dir) = cam.ray(ndc);
-        self.nearest_face_along(origin, dir, self.active_cuts_for(cam))
+        self.nearest_face_along(origin, dir, self.active_cuts())
     }
 
     /// Wie [`Self::nearest_face_hit`]; dazu, ob der Körper an seiner Stelle in der Vorschau
@@ -5605,7 +6094,47 @@ impl AppState {
         );
         let (origin, dir) = cam.ray(ndc);
         let shown = (0..self.bodies.len()).filter(|j| self.is_body_pickable(*j));
-        self.nearest_placed_in(origin, dir, self.active_cuts_for(cam), shown)
+        self.nearest_placed_in(origin, dir, self.active_cuts(), shown)
+    }
+
+    /// Alle Flächen unter dem Zeiger von vorn nach hinten, jede einmal; ausgeblendete, gesperrte
+    /// und weggeschnittene zählen nicht.
+    pub fn faces_under(&self, cursor: Vec2, viewport: Vec2) -> Vec<crate::hold_menu::Layer> {
+        if viewport.x < 1.0 || viewport.y < 1.0 {
+            return Vec::new();
+        }
+        let cam = self.camera();
+        let ndc = Vec2::new(
+            2.0 * cursor.x / viewport.x - 1.0,
+            1.0 - 2.0 * cursor.y / viewport.y,
+        );
+        let (origin, dir) = cam.ray(ndc);
+        let cuts = self.active_cuts();
+        let mut found: Vec<(f32, crate::hold_menu::Layer)> = Vec::new();
+        for body in (0..self.bodies.len()).filter(|j| self.is_body_pickable(*j)) {
+            // Jeder Treffer ist der Anfang der Suche nach dem nächsten desselben Körpers.
+            let mut start = 0.0f32;
+            for _ in 0..MAX_LAYERS {
+                let from = origin + dir * start;
+                let Some((_, hit)) = self.nearest_face_in(from, dir, cuts, std::iter::once(body))
+                else {
+                    break;
+                };
+                let distance = start + hit.distance;
+                let face = planora_render::FaceRef {
+                    body,
+                    face: hit.face,
+                };
+                if found.iter().all(|(_, l)| l.face != face) {
+                    let at = (origin + dir * distance).as_dvec3();
+                    let at = DVec3::new(at.x, at.y, at.z);
+                    found.push((distance, crate::hold_menu::Layer { face, at }));
+                }
+                start = distance + (distance * 1e-5).max(1e-3);
+            }
+        }
+        found.sort_by(|a, b| a.0.total_cmp(&b.0));
+        found.into_iter().map(|(_, l)| l).collect()
     }
 
     /// Strahllänge bis zum ersten Körpertreffer des Strahls `origin` + t · `dir` (derselbe Treffer
@@ -5717,6 +6246,74 @@ pub enum ProjectTarget {
     Face(usize, Id<Face>),
     Body(usize),
     SketchCurve(FeatureId, CurveId),
+    /// Eine Achse (nur Projizieren): ihre Strecke fällt in die Skizzenebene.
+    Axis(AxisPick),
+    /// Eine Körperecke, ein Konstruktionspunkt oder ein Ursprung (nur Projizieren).
+    Point(PointPick),
+}
+
+/// Ein Punkt als Wahl von „Projizieren“ (O-A7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PointPick {
+    /// Anfang (`end == false`) oder Ende der Kante `edge`.
+    Vertex {
+        body: usize,
+        edge: Id<Edge>,
+        end: bool,
+    },
+    Construction(FeatureId),
+    Ucs(FeatureId),
+    /// Der Ursprung.
+    Origin,
+}
+
+impl From<PointPick> for IncludePick {
+    fn from(p: PointPick) -> Self {
+        match p {
+            PointPick::Vertex { body, edge, end } => IncludePick::Vertex { body, edge, end },
+            PointPick::Construction(id) => IncludePick::ConstructionPoint(id),
+            PointPick::Ucs(id) => IncludePick::UcsOrigin(id),
+            PointPick::Origin => IncludePick::Origin,
+        }
+    }
+}
+
+/// Eine Achse als Wahl von „Projizieren“: Ursprung, BKS oder Konstruktionsachse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AxisPick {
+    Origin(planora_feature::AxisId),
+    Ucs(FeatureId, planora_feature::AxisId),
+    Construction(FeatureId),
+}
+
+impl From<AxisPick> for IncludePick {
+    fn from(a: AxisPick) -> Self {
+        match a {
+            AxisPick::Origin(a) => IncludePick::Axis(a),
+            AxisPick::Ucs(id, a) => IncludePick::UcsAxis(id, a),
+            AxisPick::Construction(id) => IncludePick::ConstructionAxis(id),
+        }
+    }
+}
+
+/// So viele Treffer je Körper sucht [`AppState::faces_under`] höchstens.
+const MAX_LAYERS: usize = 64;
+
+/// Werkzeuge des offenen Fensters, die etwas wegnehmen oder trennen: „Kombinieren“ beim
+/// Ausschneiden und „Körper teilen“ zeigen sie wie Fusion rot, „Fläche teilen“ hell violett
+/// (T-A20).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ToolMarks {
+    /// Körper, die als Ganzes rot sind.
+    pub bodies: Vec<planora_feature::BodyRef>,
+    /// Die Ebenen in [`AppState::dialog_marks`] sind Trennebenen.
+    pub planes: bool,
+    /// „Körper teilen“: die Werkzeuge aus [`AppState::dialog_marks`]; ihre Flächen und
+    /// Skizzenkurven sind rot.
+    pub cut: Vec<IncludePick>,
+    /// „Fläche teilen“: die zu teilenden Flächen (blau). Alles andere in
+    /// [`AppState::dialog_marks`] ist dann Werkzeug (hell violett).
+    pub split_faces: Option<Vec<IncludePick>>,
 }
 
 /// Was „3D-Geometrie einbeziehen“ (Skizzen 10, Spec 5) in die Skizze holt; Körper je mit ihrem
@@ -5749,6 +6346,12 @@ pub enum IncludePick {
     Origin,
     /// Eine Kurve einer Skizze, die im Verlauf vor der offenen steht.
     SketchCurve { sketch: FeatureId, curve: CurveId },
+}
+
+/// Läuft die Strecke `a`–`b` längs des Einheitsvektors `n`?
+pub(crate) fn along(a: DVec3, b: DVec3, n: DVec3) -> bool {
+    let d = b - a;
+    d.length() > 0.0 && d.cross(n).length() <= 1e-9 * d.length()
 }
 
 /// Meldung zu einem Fehler des Ebenenschnitts (`section`) oder der Silhouette, mit dem Text des
@@ -5806,7 +6409,7 @@ fn skipped_edges(solid: &Solid) -> std::collections::HashSet<Id<Edge>> {
 
 /// Die Kanten der Schleifen von `face` (außen, dann die Löcher), ohne Nähte, Kanten der Länge 0
 /// und Wiederholung; `None`, wenn es die Fläche nicht gibt.
-fn face_edges(solid: &Solid, face: Id<Face>) -> Option<Vec<Id<Edge>>> {
+pub(crate) fn face_edges(solid: &Solid, face: Id<Face>) -> Option<Vec<Id<Edge>>> {
     let f = solid.faces.get(face)?;
     let skipped = skipped_edges(solid);
     let mut out: Vec<Id<Edge>> = Vec::new();
@@ -5952,28 +6555,19 @@ impl AppState {
         self.sketch_session.as_ref().map(|s| s.sketch)
     }
 
-    /// Schnittebene von Slice (Skizzen 12, [`planora_render::slice_plane`]) für die Kamera `cam`
-    /// eines Ansichtsfensters: nur bei geöffneter Skizze mit Haken `SketchDisplay::slice`. Die
-    /// Ebene ist die Skizzenebene (`frame`, auch bei 3D-Skizzen); die Seite folgt der Kamera
-    /// dieses Augenblicks, je Fenster für dessen Kameraseite (Spec §5.8). Weggeschnitten wird die
-    /// Seite der Kamera: perspektivisch die des Auges, parallel die, auf die `back()` zeigt (das
-    /// virtuelle Auge kann dort hinter der Ebene liegen, obwohl die Kamera auf ihre Vorderseite
-    /// blickt).
-    pub fn active_slice(&self, cam: &OrbitCamera) -> Option<[f32; 4]> {
+    /// Schnitt von Slice (Skizzen 12): nur bei geöffneter Skizze mit Haken `SketchDisplay::slice`.
+    /// Die Ebene ist die Skizzenebene (`frame`, auch bei 3D-Skizzen), weggeschnitten wird immer
+    /// die Seite ihrer positiven Normalen, gleich woher die Kamera blickt (gemessen 2026-12-30).
+    pub fn active_slice(&self) -> Option<crate::section_analysis::ActiveSlice> {
         let id = self.open_sketch_id()?;
         if !self.document.sketch_display(id).slice {
             return None;
         }
         let frame = *self.sketch_draft.as_ref()?.sketch.frame();
-        let camera_side = match cam.projection {
-            planora_render::Projection::Perspective => cam.eye().as_dvec3(),
-            planora_render::Projection::Orthographic => frame.origin + cam.back().as_dvec3(),
-        };
-        Some(planora_render::slice_plane(
-            frame.origin,
-            frame.z,
-            camera_side,
-        ))
+        Some(crate::section_analysis::ActiveSlice {
+            frame,
+            plane: planora_render::slice_plane(frame.origin, frame.z),
+        })
     }
 
     /// Legt ein leeres Skizzen-Feature „Skizze N“ auf der Ebene `plane` am Marker an. Bei
@@ -6325,8 +6919,12 @@ impl AppState {
 
     /// Beendet einen Wahlmodus ohne Änderung (Esc, Rechtsklick), auch „Kalibrieren“: Wer ein
     /// Fenster öffnet, das in der Ansicht wählt, beendet damit jeden Klickmodus.
+    /// Die Meldung des Modus („nur auf ebenen Flächen“) geht mit ihm; auch die Wahl einer Ebene beendet
+    /// ihn hier.
     pub fn cancel_pending_pick(&mut self) {
-        self.pending_pick = None;
+        if self.pending_pick.take().is_some() {
+            self.message = None;
+        }
         self.calibrate = None;
         self.set_hover(None);
     }
@@ -6652,12 +7250,7 @@ impl AppState {
                 Some((rect.frame, pts(&rect.corners())))
             }
             LookTarget::OriginPlane(p) => {
-                let def = PlaneDef::Offset {
-                    base: PlaneBase::Standard(p),
-                    distance: 0.0,
-                    to: None,
-                };
-                let rect = self.plane_rect_for(&def, p.frame())?;
+                let rect = self.origin_plane_rect(p)?;
                 Some((rect.frame, pts(&rect.corners())))
             }
             LookTarget::Sketch(id) => {
@@ -7204,7 +7797,8 @@ impl AppState {
     /// Wie [`AppState::relink_pick`] für eingezogene 3D-Geometrie (Ruling T18-1): Der Klick
     /// `pick` (dieselbe Auswahl wie „3D-Geometrie einbeziehen“: Ecke, Kante, Fläche, Ebene, Achse,
     /// Ursprung, Kurve einer früheren Skizze) wird über [`AppState::include_ref`] die neue Herkunft.
-    /// Eine andere Art als die verlorene lehnt es ab (die Wahl bleibt).
+    /// Eine projizierte Achse nimmt genauso eine andere Achse. Eine andere Art als die verlorene
+    /// lehnt es ab (die Wahl bleibt).
     pub fn relink_include_pick(&mut self, pick: IncludePick) -> Result<(), String> {
         let r = self.try_relink_include(pick);
         self.report_to_session(r.map(|()| 1)).map(|_| ())
@@ -7216,7 +7810,11 @@ impl AppState {
             .as_ref()
             .and_then(|se| se.relink.clone())
             .ok_or_else(|| crate::msg!("state-no-open-sketch"))?;
-        let source = CopySource::Include(self.include_ref(pick)?);
+        let r = self.include_ref(pick)?;
+        let source = match relink.family {
+            CopySource::Projected(_) if r.is_axis() || r.is_point() => CopySource::Projected(r),
+            _ => CopySource::Include(r),
+        };
         if !relink.family.same_family(&source) {
             return Err(crate::msg!("lost-relink-wrong-pick"));
         }
@@ -7943,6 +8541,41 @@ impl AppState {
                     crate::msg!("undo-edge-project"),
                 );
             }
+            ProjectTarget::Point(point) => {
+                let r = self.include_ref(point.into())?;
+                let (idx, frame) = self.open_sketch_place()?;
+                let at = planora_feature::projected_point(&self.document, idx, &frame, &r)
+                    .ok_or_else(|| crate::msg!("sketch-include-failed"))?;
+                let source = CopySource::Projected(r);
+                let known = |d: &SketchFeature| d.copies.iter().any(|c| c.source == source);
+                if link && self.sketch_draft.as_ref().is_some_and(known) {
+                    return Err(crate::msg!("sketch-project-nothing-new"));
+                }
+                return self.place_groups(
+                    vec![(vec![Included::Point(at)], source)],
+                    link,
+                    crate::msg!("undo-edge-project"),
+                );
+            }
+            ProjectTarget::Axis(axis) => {
+                // Dieselbe Strecke wie „3D-Geometrie einbeziehen“ und wie die Neuberechnung.
+                let r = self.include_ref(axis.into())?;
+                let (idx, frame) = self.open_sketch_place()?;
+                let piece = planora_feature::axis_piece(&self.document, idx, &frame, &r)
+                    .ok_or_else(|| crate::msg!("sketch-include-failed"))?;
+                if along(piece.0.point(piece.1), piece.0.point(piece.2), frame.z) {
+                    return Err(crate::msg!("sketch-project-axis-perpendicular"));
+                }
+                let source = link.then_some(CopySource::Projected(r));
+                return self.place_projection(
+                    &[piece],
+                    &[source],
+                    true,
+                    0,
+                    crate::msg!("sketch-project-nothing-new"),
+                    crate::msg!("undo-edge-project"),
+                );
+            }
         };
         let solid = self.solid_before_sketch(body)?;
         let tol = self.kernel.tolerance;
@@ -7954,7 +8587,9 @@ impl AppState {
             }
             ProjectTarget::Body(_) => body_edges(&solid),
             // Oben schon abgeschlossen.
-            ProjectTarget::SketchCurve(..) => Vec::new(),
+            ProjectTarget::SketchCurve(..) | ProjectTarget::Axis(_) | ProjectTarget::Point(_) => {
+                Vec::new()
+            }
         };
         // Je Kante Kurvenstück und (mit Verknüpfung) Verweis; eine Kante ohne Verweis wird
         // übersprungen, bei einer einzelnen Kante ist das ein Fehler wie früher.
@@ -7999,7 +8634,9 @@ impl AppState {
 
     fn try_intersect(&mut self, target: ProjectTarget) -> Result<usize, Msg> {
         let (body, faces) = match target {
-            ProjectTarget::Edge(..) => return Err(crate::msg!("sketch-pick-intersect")),
+            ProjectTarget::Edge(..) | ProjectTarget::Axis(_) | ProjectTarget::Point(_) => {
+                return Err(crate::msg!("sketch-pick-intersect"));
+            }
             ProjectTarget::SketchCurve(sketch, curve) => {
                 return self.try_intersect_curve(sketch, curve);
             }
@@ -8373,7 +9010,8 @@ impl AppState {
     /// offene Skizze. Mit `linked` sind sie violett verknüpft (`CopySource::SpunProfile`, eine
     /// Gruppe), sonst freie Kurven ohne Fixierung und ohne Eintrag in `copies`. Mit
     /// `project_axis` kommt die Achse dazu: eine Kante als `Include(Edge)`, eine Ursprungsachse
-    /// als `Include(Axis)`, eine Linie einer früheren Skizze als `Include(SketchCurve)`; eine
+    /// als `Include(Axis)`, eine Konstruktionsachse als
+    /// `Include(ConstructionAxis)`, eine Linie einer früheren Skizze als `Include(SketchCurve)`; eine
     /// Linie der eigenen Skizze liegt schon da. Ein Rückgängig-Schritt („Drehprofil“); bei einem
     /// Fehler bleibt die Skizze unverändert, die Meldung steht auch in der Sitzung.
     pub fn add_spun_profile(
@@ -8428,6 +9066,7 @@ impl AppState {
         spun_profile(&view, spec, own, &tol).map_err(|e| match e {
             SpunError::AxisNotInPlane => crate::msg!("sketch-spun-axis-off-plane"),
             SpunError::NotRevolved => crate::msg!("sketch-spun-not-revolved"),
+            SpunError::NotRevolvedProjected => crate::msg!("sketch-spun-not-revolved-projected"),
             SpunError::Lost => crate::msg!("sketch-spun-lost"),
             SpunError::Nothing => crate::msg!("sketch-spun-nothing"),
         })
@@ -9635,9 +10274,8 @@ fn spun_axis_include(axis: &planora_feature::SpunAxis) -> Option<planora_feature
             sketch: *sketch,
             curve: *curve,
         }),
-        // Eine Konstruktionsachse wird nicht in die Skizze eingezogen (gewollt, TP 5c Task 10).
-        SpunAxis::Ref(AxisRef::Construction(_)) => None,
-        // Die Achse eines BKS ist, anders als die Konstruktionsachse, einziehbar (TP 7 E3).
+        // Wie die Ursprungsachse (M-B5: Fusion macht keinen Unterschied).
+        SpunAxis::Ref(AxisRef::Construction(id)) => Some(IncludeRef::ConstructionAxis(*id)),
         SpunAxis::Ref(AxisRef::Ucs(id, a)) => Some(IncludeRef::UcsAxis(*id, *a)),
     }
 }
@@ -9656,6 +10294,7 @@ pub fn relink_pickable(source: &CopySource) -> bool {
         | CopySource::Silhouette { .. }
         | CopySource::SketchCurve { .. }
         | CopySource::Isoparametric { .. }
+        | CopySource::Projected(_)
         | CopySource::Include(_) => true,
         CopySource::OnSurface(_) | CopySource::Intersection(_) | CopySource::SpunProfile(_) => {
             false
@@ -9664,10 +10303,11 @@ pub fn relink_pickable(source: &CopySource) -> bool {
 }
 
 /// Wählt „Neu verknüpfen“ für die Herkunft `family` über die Auswahl von „3D-Geometrie
-/// einbeziehen“ (Ecken, Ebenen, Achsen, Ursprung; Ruling T18-1)? Sonst über die von
+/// einbeziehen“ (Ecken, Ebenen, Achsen, Ursprung; Ruling T18-1), so auch für eine projizierte
+/// Achse und einen projizierten Punkt? Sonst über die von
 /// „Projizieren“.
 pub fn relink_picks_like_include(family: &CopySource) -> bool {
-    matches!(family, CopySource::Include(_))
+    matches!(family, CopySource::Include(_) | CopySource::Projected(_))
 }
 
 /// Was ein Klick bei „Neu verknüpfen“ für die Herkunft `family` treffen darf: eingezogene

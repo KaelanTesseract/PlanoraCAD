@@ -5,17 +5,19 @@ mod build;
 mod direct;
 mod extent;
 mod insert;
+mod open_side;
 mod profile;
 mod rejoin;
 mod resize;
 mod room;
 mod seams;
 mod trimmed;
+mod under;
 
 pub use build::thread_body;
 pub use insert::{ThreadCut, insert_thread};
 pub use profile::ThreadForm;
-pub use resize::offset_walls;
+pub use resize::{offset_wall_parts, offset_walls};
 pub use seams::{is_thread_flank, thread_seams};
 pub use trimmed::{WholeWall, whole_wall};
 

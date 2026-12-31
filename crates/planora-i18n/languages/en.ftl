@@ -77,6 +77,8 @@ action-view-pan-tool = Pan
 action-view-zoom-tool = Zoom
 action-view-window-zoom = Zoom Window
 action-view-look-at = Look At (3D)
+action-view-set-orbit-center = Set Orbit Center
+action-view-reset-orbit-center = Reset Orbit Center
 action-view-multi-toggle = Multiple Views
 action-view-sync = Synchronize Views
 action-view-reset = Reset Views
@@ -204,6 +206,7 @@ action-drawing-dimension = Dimension
 action-drawing-balloon = Balloon
 action-canvas-toggle-grid-snap = Snap to grid
 action-canvas-fit = Fit (Canvas)
+action-drawing-fit = Fit (drawing)
 area-all = Everywhere
 area-model = Model
 area-sketch = Sketch
@@ -573,6 +576,7 @@ project-untitled = Untitled { $n }
 project-read-only-save = This version is read-only. Branch off or restore it first.
 project-pick-target = Please choose a project or a folder as the target.
 project-no-readable-version = There is no readable version.
+proj-unknown-parts = This document contains parts that this version of PlanoraCAD does not know: { $list }. They are not shown. A newly saved version no longer contains them; older versions of the document keep them.
 project-note-orphans = Found and ignored leftovers of an interrupted save: { $list }.
 project-note-missing = Version files are missing: { $list }.
 project-note-tip-unreadable = The newest version cannot be read; v{ $v } was loaded.
@@ -660,6 +664,13 @@ undo-dim-change = Change dimension
 undo-balloon-add = Add balloon
 undo-balloon-delete = Delete balloon
 undo-balloon-move = Move balloon
+undo-center-mark-add = Add center mark
+undo-center-mark-delete = Delete center mark
+undo-center-mark-change = Change center mark
+undo-sheet-text-add = Add text
+undo-sheet-text-delete = Delete text
+undo-sheet-text-move = Move text
+undo-sheet-text-change = Change text
 undo-edge-project = Project
 undo-sketch-intersect = Intersect
 undo-silhouette = Silhouette
@@ -952,6 +963,7 @@ tree-show-folder = Show everything in the folder
 tree-hide-folder = Hide everything in the folder
 tree-in-progress = { $name } (being edited)
 tree-sketch-hint = Double-click opens the sketch for editing; right-click shows more commands.
+tree-edit-step-body = An imported STEP body has no window to edit.
 tree-edit = Edit
 tree-rename = Rename
 tree-rename-empty = The name must not be empty.
@@ -974,6 +986,8 @@ tree-revolve = Revolve …
 tree-redefine-plane = Redefine Sketch Plane
 tree-delete = Delete
 tree-plane-hint = Base plane; "Create Sketch" creates a sketch on it when it is selected.
+tree-origin-point-hint = Click selects the origin point; the eye shows or hides it.
+tree-origin-axis-hint = Click selects the origin axis; the eye shows or hides it.
 tree-apply = Apply
 tree-confirm-title = Confirm
 
@@ -1061,7 +1075,15 @@ blend-position-range = "Position { $n }" must be between 0 and 100 %
 blend-body-n = Body { $n }
 blend-mixed-bodies = The edges belong to different bodies ({ $names }); only one body at a time
 blend-chosen-edges = Chosen edges: { $n }
-blend-click-edge = Click an edge in the view (Shift: several).
+blend-chosen-faces = Chosen: { $n ->
+    [one] 1 face
+   *[other] { $n } faces
+}
+blend-chosen-faces-edges = { $faces }, { $n ->
+    [one] 1 edge
+   *[other] { $n } edges
+}
+blend-click-edge = Click edges in the view; a second click takes an edge out again.
 blend-point-n = Point { $n }
 blend-remove = Remove
 blend-add-point = Add point
@@ -1435,7 +1457,7 @@ sketch-not-dimension = This is not a dimension
 sketch-only-dimension-driven = Only dimensions can be driven
 sketch-stays-driven = This dimension is already determined by other constraints and stays driven
 sketch-enter-number = Please enter a number
-sketch-pick-project = Please click an edge or face of a body (filter "Bodies": anywhere on the body)
+sketch-pick-project = Please click an edge or face of a body, a corner, a construction point, an axis or a curve of an earlier sketch (filter "Bodies": anywhere on the body)
 sketch-pick-intersect = Please click a face of a body (filter "Bodies": anywhere on the body)
 sketch-pick-silhouette = Please click a face of a body
 sketch-pick-include-3d = Please click an edge, face, vertex, plane, axis, the origin or a curve of an earlier sketch
@@ -1623,13 +1645,14 @@ sketch-project-skipped-other = { $count ->
     [one] One edge could not be projected and was skipped
    *[other] { $count } edges could not be projected and were skipped
 }
+sketch-project-axis-perpendicular = The axis is perpendicular to the sketch plane and would only be a point there.
 sketch-project-nothing-new = Nothing new: these edges are already projected or only give points
 sketch-intersect-unsupported = The sketch plane cannot be intersected with this face ({ $surface }) in this position
-sketch-intersect-freeform = Intersecting freeform faces is not supported yet
+sketch-intersect-freeform = This freeform face cannot be intersected in this position. A slightly different plane often helps.
 sketch-intersect-nothing = The sketch plane does not cut this selection
 sketch-intersect-nothing-new = Nothing new: this intersection is already in the sketch
 sketch-silhouette-unsupported = The outline of this face ({ $surface }) is not supported in this position yet
-sketch-silhouette-freeform = The silhouette of freeform faces is not supported yet
+sketch-silhouette-freeform = The silhouette of freeform faces, for example thread flanks, is not supported. It works on the cylindrical face at the thread crest.
 sketch-silhouette-nothing = This face has no outline as seen along the sketch normal
 sketch-silhouette-nothing-new = Nothing new: this outline is already in the sketch
 sketch-include-failed = This selection cannot be included
@@ -1704,7 +1727,7 @@ sketch-extend-no-hit = No curve to extend to in this direction.
 sketch-show-profile = Show Profile
 sketch-show-profile-hint = Tints the closed areas of the sketch (profiles).
 sketch-palette-slice = Slice
-sketch-palette-slice-hint = Cuts the bodies open at the sketch plane: whatever lies in front of it on the camera side is hidden. Only while the sketch is open.
+sketch-palette-slice-hint = Cuts the bodies open at the sketch plane: whatever lies on the side of the sketch normal is hidden. From the other side you look at the part that remains. Only while the sketch is open.
 sketch-show-points = Show Points
 sketch-show-points-hint = Shows the sketch points (free points, end points, center points). Off: they are not shown and cannot be selected; end and midpoints still snap while drawing.
 sketch-show-dimensions = Show Dimensions
@@ -1882,6 +1905,7 @@ drawing-views-failed-no-dims = { $count ->
    *[other] The views { $names } could not be calculated and got no dimensions.
 }
 drawing-pending = calculating … { $percent }%
+drawing-pending-unknown = calculating …
 
 ## Dimensions
 dim-views-pending = The views are still being calculated.
@@ -2095,6 +2119,11 @@ export-scope = Scope
 export-scope-selected = Selected body
 export-scope-selected-tip = Select a body first.
 export-scope-visible = All visible bodies
+export-all-hidden = All bodies are hidden. Show the body you want or select it.
+export-scope-hidden = { $n ->
+    [one] 1 hidden body is not included in the file.
+   *[other] { $n } hidden bodies are not included in the file.
+}
 export-scope-note = Suppressed steps are not included.
 export-format-stl = STL – for 3D printing
 export-format-obj = OBJ – for many 3D programs
@@ -2678,6 +2707,10 @@ extrude-slot-empty = Select …
 extrude-slot-hint = Click the field, then pick in the view or the browser.
 extrude-pick-start-object = Please pick a start object (plane or planar face).
 extrude-pick-target = Please pick the object where the extrusion ends (plane, planar face or vertex).
+shell-later-steps-affected = { $n ->
+    [one] 1 later step refers to bodies of this shell and will be remapped.
+   *[other] { $n } later steps refer to bodies of this shell and will be remapped.
+}
 extrude-later-steps-affected = { $n ->
     [one] 1 later step refers to bodies of this extrusion and will be remapped.
    *[other] { $n } later steps refer to bodies of this extrusion and will be remapped.
@@ -2792,6 +2825,7 @@ feature-sketch-reference-mismatch = { $count ->
     [one] Reference no longer matches: the source of a curve gives a different number of pieces; the curve stays where it was.
    *[other] Reference no longer matches: the source of { $count } curves gives a different number of pieces; the curves stay where they were.
 }
+feature-sketch-offset-moved = The offset could not be solved without moving its source curves. Check the dimensions of the source and the distance.
 feature-sketch-too-slow = { $count ->
     [one] Recomputing a curve on faces or an intersection curve takes too long (over { $seconds } s); the curve stays where it was.
    *[other] Recomputing { $count } curves on faces or intersection curves takes too long (over { $seconds } s); the curves stay where they were.
@@ -2945,6 +2979,7 @@ surface-curve-not-2d = Only 2D sketch curves can be selected; this curve does no
 feature-surface-lost = A curve or face of the projection no longer exists
 sketch-spun-axis-off-plane = The axis must lie in the sketch plane or parallel to it.
 sketch-spun-not-revolved = Spun Profile currently works only for bodies of revolution about the chosen axis.
+sketch-spun-not-revolved-projected = The body is not a body of revolution about the projected axis. Turn off “Project Axis” or choose an axis in the sketch plane.
 sketch-spun-lost = The axis, a body or an element of the spun profile no longer exists
 sketch-spun-nothing = The selection gives no spun profile
 spun-filter-bodies = Bodies
@@ -2987,6 +3022,7 @@ iso-lost = The face of the isoparametric curve no longer exists.
 feature-err-body-not-found = Body { $index } of feature { $feature } does not exist
 feature-body-key-lost = The body ‘{ $name }’ no longer exists at this point; please select the body again
 feature-err-kernel = The shape cannot be made this way: { $detail }
+feature-err-foreign-id = A reference belongs to a different body ({ $place }).
 feature-err-sketch = Error in the sketch: { $detail }
 feature-err-implausible = The result is implausible (volume check failed)
 feature-err-implausible-freeform = For bodies with freeform faces: the result is implausible (volume check failed); please change the position or size of a body slightly
@@ -3031,6 +3067,10 @@ feature-label-split-face = Split Face
 feature-label-silhouette-split = Silhouette Split
 feature-split-no-body = Select at least one body.
 feature-split-no-tool = Select at least one splitting tool.
+feature-split-body-whole = { $n ->
+    [one] One body stays
+   *[other] { $n } bodies stay
+} whole because a splitting tool does not go all the way through. Turn on extending the tool.
 feature-split-curves-only = This split type needs sketch curves as the tool.
 feature-split-curve-lost = The sketch curve of the splitting tool no longer exists.
 feature-split-curve-branches = The curve chain of the splitting tool branches.
@@ -3104,6 +3144,13 @@ feature-drawing-name-taken = A drawing with this name already exists
 feature-drawing-id-fixed = The id of a drawing cannot be changed
 feature-drawing-kind-fixed = The type of a drawing cannot be changed
 feature-view-unknown = The view does not exist
+feature-texts-max = A drawing can have at most { $max } texts
+feature-text-id = A text has an invalid id
+feature-text-invalid = A text is empty, too long, or has an invalid position or size
+feature-center-marks-max = A drawing can have at most { $max } center marks
+feature-center-mark-id = A center mark has an invalid id
+feature-center-mark-view = A center mark needs a view that looks straight at the part
+feature-center-mark-over = A line of the center mark is too long
 feature-balloon-place = The position of the balloon is invalid
 feature-drawing-counter-invalid = The drawing counter is invalid
 feature-drawing-id-invalid = A drawing has an invalid id
@@ -3177,6 +3224,7 @@ kernel-blend-ball-near-axis = The ball path comes closer to the axis of revoluti
 kernel-blend-corner-face-count = { $n } faces meet at the corner; three are supported
 kernel-blend-face-continues-smooth = The face "{ $a }" continues the face "{ $b }" smoothly at the corner; the blend or chamfer cannot be finished there (it can only be continued together with a smoothly adjoining edge, for example via "Tangent chain")
 kernel-blend-edge-not-two-of-three = The edge does not border two of the three faces at the corner
+kernel-blend-end-ambiguous = The blend could end on more than one face here; this is ambiguous
 kernel-blend-cannot-end-on-face = The blend cannot be finished on the face "{ $face }"
 kernel-blend-smooth-switch = The edge changes between convex and concave at the smooth transition
 kernel-blend-smooth-no-continue = The blend cannot be continued at the smooth transition
@@ -3204,10 +3252,8 @@ kernel-corner-convex-concave = A convex and a concave edge meet at the corner; t
 kernel-corner-no-common-face = The two edges have no common face
 kernel-corner-more-edges = { $n } more edges meet at the corner of the faces { $faces }; one is supported
 kernel-corner-third-not-sharp = The third edge at the corner of the faces { $faces } is not a sharp edge; no miter can be formed there
-kernel-corner-mixed = Two { $rounded } blends at a corner whose third edge is { $other } (faces { $faces }) are not supported yet
 kernel-corner-same-direction = The two edges run in the same direction
 kernel-corner-cannot-join = The blends cannot be joined at the corner of the faces { $faces }
-kernel-corner-not-mirrored = The blends do not meet on the bisecting plane at the corner of the faces { $faces } because they are not mirror images there (for example with different edge angles or different sizes on the faces); such a miter is not supported
 kernel-corner-rounded-count = { $n } rounded edges meet at the corner; at most three are supported
 kernel-corner-three-chamfers = Corners with three chamfers are not supported
 kernel-corner-straight-only = Only straight edges between planes get a spherical patch (edge between { $faces })
@@ -3244,10 +3290,6 @@ kernel-what-distance-2 = Distance 2
 kernel-blend-too-many-edges = Too many edges (at most { $max })
 kernel-blend-var-radius-points = A variable radius needs 2 to { $max } points
 kernel-blend-chamfer-angle-range = The chamfer angle must be between 1° and 179° (was { $deg }°)
-kernel-word-convex-adj = convex
-kernel-word-concave-adj = concave
-kernel-word-convex = convex
-kernel-word-concave = concave
 kernel-names-and = { $rest } and { $last }
 kernel-blend-cavity = The body has several shells (for example a cavity); blends and chamfers on such bodies are not supported yet
 kernel-blend-section-arc = The cross-section of the blend is too flat or almost a half circle at this edge (edge angle very sharp or almost straight); it cannot be represented as a freeform blend
@@ -3263,10 +3305,18 @@ kernel-blend-invalid-input = The body is invalid: { $msg }
 kernel-blend-seam-edge = The edge is the seam of a curved face and cannot be rounded
 kernel-blend-nearly-tangent = The faces at the edge merge almost tangentially (edge angle { $angle }°); no blend or chamfer is possible there
 kernel-blend-too-large = The size is too large for the face "{ $face }"; please choose a smaller size
+kernel-blend-radius-above-oval = The face "{ $face }" is curved more tightly than the radius; it must stay below { $mm } { $unit }
 kernel-blend-curvature-too-small = The face "{ $face }" is curved more tightly than the radius; please choose a smaller radius
 kernel-blend-spine-lost = The ball finds no position along the edge (the path breaks off)
 kernel-blend-corner = This corner cannot be rounded: { $msg }
 kernel-blend-too-expensive = The blend calculation is too expensive (work limit reached); please use fewer edges or a simpler shape
+kernel-blend-thread-all-edges = At the end face of a modeled thread, chamfer and fillet only work on all four edges together. Select all edges of the end face
+kernel-blend-thread-shape = The chamfer or fillet faces at this thread end cannot be joined
+kernel-blend-thread-same-side = At the end face of a modeled thread, distance 1 must be on the same side at every edge
+kernel-blend-thread-kind = At the end face of a modeled thread, only chamfers with distances and fillets with a constant radius work
+kernel-blend-thread-too-large = At the end face of a modeled thread, the size must be smaller than the thread depth ({ $limit } { $unit })
+kernel-blend-thread-too-short = Below the end face, the modeled thread is too short or interrupted for this size. Choose a smaller size
+kernel-blend-thread-neighbour = There is no room for this size next to the end face of the modeled thread: another face is too close
 kernel-blend-result-invalid = The result of the blend is invalid: { $msg }
 kernel-profile-not-closed = The profile is not closed
 kernel-degenerate-segment = A profile segment has zero length
@@ -3370,8 +3420,7 @@ kernel-boolean-not-closed = The result is not closed
 kernel-boolean-result-invalid = The result is invalid: { $msg }
 kernel-boolean-empty-result = The result is empty
 kernel-boolean-invalid-input = An input body is invalid: { $msg }
-kernel-face-op-freeform = Bodies with freeform faces cannot be shelled yet.
-kernel-face-op-round-edge = “Rounded” only works on straight and circular edges. Choose “Sharp”.
+kernel-face-op-round-edge = “Rounded” does not work at one of the edges of this body. Choose “Sharp”.
 kernel-face-op-too-thick = The wall is too thick for this body. Choose a smaller thickness or other faces.
 kernel-face-op-thickness = The thickness must be greater than 0.
 kernel-face-op-unknown-face = A selected face does not belong to the body.
@@ -3398,9 +3447,16 @@ kernel-face-op-not-rigid = Faces can only be moved and rotated, not distorted.
 kernel-face-op-tilted-detail = An adjacent fillet or chamfer cannot be rebuilt at the tilted position yet.
 kernel-face-op-corner-radii = Fillets with different radii would meet at this corner. This is not supported yet.
 kernel-face-op-round-too-big = An adjacent fillet no longer fits at the new position. Choose a smaller distance, angle or fillet.
+kernel-face-op-rounds-miss = An adjacent fillet cannot be formed at the new position, for example because the walls lean at different angles above and below. Use the same angle for both or remove the fillet.
+kernel-face-op-offset-curvature = The face is curved more tightly than the distance; it must stay below { $mm } { $unit }.
+kernel-face-op-offset-corner = The face has a tip or a crease and therefore cannot be offset.
+kernel-face-op-offset-inaccurate = The offset face cannot be computed accurately enough. Choose a smaller distance.
+kernel-face-op-topology = The body cannot be changed that much here: an edge or face would vanish or run into another one. Choose a smaller value.
+kernel-face-op-extend-freeform = A freeform face cannot be extended far enough. Choose a smaller distance.
 kernel-face-op-no-intersection = The splitting tool does not intersect the target.
 kernel-face-op-tool-too-short = The splitting tool does not go all the way through. Turn on extending the tool.
 kernel-face-op-cutter-freeform = This face cannot be used as a splitting tool yet.
+kernel-face-op-cutter-freeform-short = This freeform face ends inside the body and cannot be extended far enough to split it completely. Choose a larger face or a plane as the splitting tool.
 kernel-face-op-parting-not-planar = The parting line of this body does not lie in a plane. Choose another view direction or "Split Faces Only".
 kernel-face-op-no-shell = This only works for bodies with a closed cavity. Choose "Split Solid Body".
 kernel-face-op-silhouette-surface = The outline of one face of this body cannot be computed in this direction yet.
@@ -3417,8 +3473,8 @@ kernel-thread-trim = The thread cannot be fitted to the body: { $reason }
 kernel-thread-cutout-rounded = A cutout is rounded towards the cylinder wall. This only works if the wall was at the nominal size before rounding (the nominal diameter outside, the minor diameter inside) and ends at flat faces square to the axis or at conical faces (chamfer, countersink).
 kernel-thread-cutout-leftover = A remnant of the old wall would remain next to the cutouts. Create the cutout after the thread.
 kernel-thread-cutout-split = A face next to the wall is split. Create the thread before splitting it.
-kernel-thread-protrusion = Material protrudes from the wall in the area of the thread, for example a lug, a key or the flat side of a D-shaped hole. End the thread before it or add the material afterwards.
-kernel-thread-smooth = In the area of the thread, the cylindrical wall runs smoothly into a neighboring face, for example at a slot or a rounded edge.
+kernel-thread-protrusion = Material protrudes from the wall in the area of the thread, for example a lug or a key. The thread can only run beneath it if the rest of the wall is solid all around, without a groove or cross hole. End the thread before it or add the material afterwards.
+kernel-thread-smooth = In the area of the thread, the cylindrical wall runs smoothly into a neighboring face and the thread would end in the open there. The groove cannot be cut there.
 kernel-thread-edge-too-far = The wall is too far from the thread size to take the rounded edge along. Bring the wall to the nominal size before rounding the edge: the nominal diameter outside, the minor diameter inside.
 kernel-thread-cutout-close = Material stands too close to the wall in the area of the thread. End the thread before it or add the material afterwards.
 kernel-thread-into-bore = The hole opens into a bore or slanted face that is in the way of the thread. Create the thread first, then that bore or cutout.
@@ -3426,7 +3482,7 @@ kernel-thread-cutout-next = Material protrudes from the wall right at the end of
 kernel-thread-cutout-lost = A small face next to the wall would be lost.
 kernel-thread-cutout-thin = A cutout leaves less than 0.01 mm at the end of the wall. Create the cutout after the thread.
 kernel-section-unsupported = Intersecting the plane with this face ({ $surface }) is not supported in this position
-kernel-section-freeform = Intersecting the plane with freeform faces is not supported yet
+kernel-section-freeform = The plane cannot be intersected with a freeform face in this position
 kernel-kind-plane = Plane
 kernel-kind-cylinder = Cylindrical face
 kernel-kind-cone = Conical face
@@ -3445,6 +3501,8 @@ kernel-validate-euler = The Euler-Poincare formula gives no integer genus (V-E+F
 kernel-validate-shell = Face { $face } does not belong to exactly one shell
 kernel-validate-edge-off-surface = Edge { $edge } does not lie on face { $face } (freeform curve or surface involved)
 kernel-validate-hole-seam = A hole in face { $face } extends across the seam of its supporting surface
+kernel-validate-edge-end = Edge { $edge } does not end at its vertex
+kernel-validate-loop-layout = Face { $face }: its boundaries are not nested correctly
 kernel-face-n = Face { $n }
 kernel-blend-near-new-face = The face "{ $name }" comes close to the new face "{ $new_name }"; whether they intersect cannot be checked reliably. Please choose a smaller size
 kernel-role-top = Top
@@ -3468,6 +3526,14 @@ kernel-role-outside = { $rest }, outside
 kernel-role-rim = { $rest }, rim
 kernel-role-edge-of = Edge { $rest }
 kernel-role-corner-of = Corner { $rest }
+kernel-role-bore = Hole { $key } { $zone }
+kernel-role-bore-wall = Wall
+kernel-role-bore-sink = Recess
+kernel-role-bore-sink-floor = Recess Floor
+kernel-role-bore-taper = Taper
+kernel-role-bore-tip = Tip
+kernel-role-bore-floor = Bottom
+kernel-role-bore-top = Top
 kernel-quoted = "{ $text }"
 
 ## Fehlermeldungen des STEP-Moduls
@@ -3655,6 +3721,8 @@ step-r-faces-not-closed = The faces do not close the body properly.
 step-r-face-shell = The face { $face } does not belong to exactly one shell.
 step-r-edge-off-face = The edge at { $place } does not lie on the face { $face }.
 step-r-hole-seam = A hole of the face { $face } extends across its seam.
+step-r-edge-end = The edge at { $place } does not end at its vertex.
+step-r-loop-layout = The boundaries of the face { $face } are not nested correctly.
 step-r-body-invalid = The body is invalid: { $why }
 step-r-rim-not-closing-face = The boundary of the face { $face } does not close: an edge runs the wrong way round.
 step-r-face-twisted-face = The face { $face } is twisted: boundary and outer side do not fit together.
@@ -3667,6 +3735,10 @@ step-r-face-side-unclear = The side of the face { $face } is not clear: it has n
 step-r-edge-off-faces = The edge at { $place } does not lie on its faces.
 step-r-accuracy-unknown = File accuracy unknown (assumed { $mm } { $unit }): calculating with this body may fail.
 step-r-accuracy-coarse = File accuracy { $mm } { $unit }: calculating with this body may fail.
+step-r-healed = { $count ->
+    [one] One edge was up to { $mm } { $unit } off its faces and was corrected while reading.
+   *[other] { $count } edges were up to { $mm } { $unit } off their faces and were corrected while reading.
+}
 step-r-body-far = The body lies more than 1,000 km from the origin.
 step-r-gap = Gap of { $gap } { $unit } at the edge at { $at }.
 step-r-body-invalid-edge = The body is invalid: the edge at { $at } belongs to only one face.
@@ -3796,6 +3868,7 @@ update-detail-thread = Thread: { $error }
 update-detail-create-dir = Creating folder: { $error }
 
 ## Fehlermeldungen der Projektdateien
+proj-file-too-large = The file is too large; at most { $max } MB are allowed.
 proj-err-io = File error in "{ $path }": { $msg }
 proj-err-corrupt = The file "{ $path }" is damaged: { $msg }
 proj-err-too-new = The file "{ $path }" was created with a newer program version (format { $found }).
@@ -3887,6 +3960,8 @@ proj-w-quoted = "{ $name }"
 proj-w-dimension = Drawing "{ $drawing }", dimension { $id }
 proj-w-dimension-counter = Drawing "{ $name }", dimension
 proj-w-view-counter = Drawing "{ $name }", view
+proj-w-text-counter = Drawing "{ $name }", text
+proj-w-center-mark-counter = Drawing "{ $name }", center mark
 proj-w-balloon-counter = Drawing "{ $name }", balloon
 proj-w-drawing-counter = Drawing
 proj-w-parameter-counter = Parameter
@@ -4233,6 +4308,7 @@ drawing-tb-revision = Revision
 drawing-tb-projection = Projection
 drawing-rev-head-letter = Rev.
 drawing-rev-head-change = Change
+drawing-group-texts = Texts
 drawing-group-frame = Sheet frame
 drawing-group-dims = Dimensions
 drawing-group-centre = Centerlines
@@ -4289,6 +4365,7 @@ drawing-layer-positions = BALLOONS
 drawing-layer-position-line = BALLOON_LINES
 drawing-layer-hatch = HATCHING
 drawing-layer-section = SECTION_LINE
+drawing-layer-texts = TEXTS
 drawing-layer-section-heavy = SECTION_LINE_HEAVY
 
 ## Rückmeldung
@@ -5470,6 +5547,14 @@ compound-build-hint = Cancel keeps the document; the bodies then show “Computa
 compound-build-hint-command = Cancel reverts the command.
 compound-build-command-cancelled = Command cancelled: the document is unchanged.
 compound-build-locked = Compound bodies are still being computed.
+background-running = Computing…
+background-opening = Opening “{ $name }”…
+background-opening-cancelled = Opening cancelled.
+background-restoring = Restoring “{ $name }”…
+background-restoring-cancelled = Restoring cancelled.
+background-locked = A computation is still running. Wait for it to finish or cancel it.
+background-changed = The document changed during the computation. Nothing was applied.
+background-lost = The computation ended without a result. The document is unchanged.
 interference-results-title = Interference Results
 interference-results-count = { $n ->
     [one] 1 interference found
@@ -5554,7 +5639,7 @@ draft-angle = Draft Angle
 draft-start = Start
 draft-stop = Stop
 draft-tolerance = Tolerance Zone
-draft-pick-direction = Click an edge, face, plane or origin plane in the view, or an origin plane or axis in the "Origin" folder.
+draft-pick-direction = Click an edge, face, construction plane, construction axis or origin plane in the view, or a construction plane, a construction axis or an origin plane or axis in the "Origin" folder in the browser.
 tree-draft-hint = Draft analysis: click selects it; double-click opens "Edit"; right-click shows more commands.
 tree-direction-pick-hint = A click takes it as the direction in the open window.
 
@@ -5728,6 +5813,7 @@ catalog-ok-not-ready = The running command cannot be applied yet
 catalog-needs-sketch-open = Only in an open sketch
 catalog-not-in-drawing = Not available in a drawing
 catalog-not-isolated = Nothing is isolated
+catalog-no-orbit-center = No orbit center is set
 action-edit-feature = Edit Feature
 catalog-edit-feature-need-face = Select a face first
 catalog-edit-feature-no-owner = The face does not belong to an editable feature
@@ -5770,6 +5856,10 @@ command-box-search = Search
 command-box-pin = Pin to Shortcuts
 command-box-unpin = Unpin from Shortcuts
 command-box-no-hits = No matches
+list-edit-profile-sketch = Edit Profile Sketch
+list-edit-plane = Edit Construction Plane
+list-edit-axis = Edit Construction Axis
+list-edit-point = Edit Construction Point
 list-need-selection = Select curves or points first
 list-clip-empty = The clipboard is empty
 # TP 8 E3: Marking menu in the view
@@ -5975,16 +6065,9 @@ hole-error-size = Every size of the hole must be greater than 0.
 hole-error-angle = The angle of the hole is outside the valid range.
 hole-error-counterbore-depth = The hole depth must be greater than the counterbore depth.
 hole-error-sink-diameter = The counterbore or countersink diameter must be greater than the hole diameter.
+hole-error-too-many-points = The hole has too many sketch points ({ $n }); at most { $max } are allowed. Split them across several holes.
 hole-error-no-point = Select at least one sketch point for the hole.
 hole-error-face-name = A face of the hole cannot be matched to a part of its profile. Change a size of the hole slightly and try again.
-feature-role-hole = Hole { $key } { $zone }
-feature-role-hole-wall = Wall
-feature-role-hole-sink = Recess
-feature-role-hole-sink-floor = Recess Floor
-feature-role-hole-taper = Taper
-feature-role-hole-tip = Tip
-feature-role-hole-floor = Bottom
-feature-role-hole-top = Top
 hole-error-edges-count = The hole takes at most two reference edges.
 hole-error-edge-tilted = The reference edge is not parallel to the placement plane.
 hole-error-edges-parallel = The two reference edges are parallel and do not define the point.
@@ -5993,8 +6076,7 @@ hole-error-target-miss = The hole axis does not hit the "To" target.
 hole-error-target-at-start = The "To" target lies in the placement plane.
 hole-error-target-parallel = The "To" target plane is almost parallel to the hole axis. Select a plane at a larger angle or another target.
 hole-error-target-partial = The full cross-section of the hole does not reach the "To" target face. Move the hole, use a smaller diameter or select another target.
-hole-error-target-surface = A hole cannot end at a torus or freeform face. Select a planar, cylindrical, conical or spherical face, a plane or a point.
-hole-error-target-elliptic = A hole cannot end at the oval face “{ $face }”. Select a planar, cylindrical, conical or spherical face, a plane or a point.
+hole-error-target-surface = A hole cannot end at this face. Select another face, a plane or a point.
 hole-error-thread-unknown = The thread "{ $designation }" with class "{ $class }" is not in the thread library.
 hole-error-taper-unknown = The taper thread "{ $designation }" is not in the thread library.
 hole-error-thread-length = The thread is longer than the hole is deep.
@@ -6015,6 +6097,10 @@ thread-error-modeled-protrusion = The thread cannot be modeled. { $cause }
 thread-error-modeled-smooth = The thread cannot be modeled. { $cause } Turn off “Modeled”.
 thread-error-modeled-hole-length = A modeled thread must not extend beyond the wall of the hole. Reduce the thread length or thread offset, or use the full length.
 hole-error-not-cut = The hole cannot be cut into any body. { $cause }
+hole-warning-kept = { $n ->
+    [one] One selected sketch point is missing. Its hole stays where it was last; editing the step drops it.
+   *[other] { $n } selected sketch points are missing. Their holes stay where they were last; editing the step drops them.
+}
 hole-warning-missing = { $n ->
     [one] 1 hole is missing: its sketch point was deleted, or the body cannot be cut there, for example because the hole wall only touches a face tangentially.
    *[other] { $n } holes are missing: their sketch points were deleted, or the body cannot be cut there, for example because the hole wall only touches a face tangentially.
@@ -6046,16 +6132,12 @@ hole-face = Face
 hole-point = Point
 hole-point-free = Point on the face
 hole-sketch-points = Sketch Points
-hole-points-picked = { $n ->
-    [one] 1 point selected
-   *[other] { $n } points selected
-}
+hole-faces-or-points = Faces/sketch points
 hole-edges = Reference Edges
-hole-edges-picked = { $n ->
-    [one] 1 edge selected
-   *[other] { $n } edges selected
-}
-hole-edge-remove = Remove
+hole-edge = Reference edge { $n }
+hole-edge-clear = Remove: { $edge }
+slot-picked = { $n } selected
+slot-clear = Clear selection
 hole-extents = Extents
 hole-extent-to = To
 hole-flip = Flip Direction
@@ -6237,9 +6319,16 @@ pattern-error-intersect = An extrusion or revolution with “Intersect” cannot
 pattern-error-step-kind = “{ $name }” cannot be patterned.
 pattern-error-no-faces = No face of the selected features is left on the body. Choose "Adjust" or "Identical".
 pattern-error-thread-on-itself = One of the copies lies exactly on the thread of the original. Choose "Adjust" or leave this copy out.
+pattern-error-bore-on-itself = A copy of the threaded hole lies exactly on the original, there is nothing left to cut. Leave this copy out or change the distance or the plane.
 pattern-error-thread-meets = One of the copies meets another modeled thread. Change the distance or clear "Modeled" for one of the threads. ({ $cause })
 pattern-error-thread-depth = On one of the copies the thread is longer than the hole is deep. Enter a thread length or change the distance.
 pattern-error-no-instance-hits = None of the copies touches the body. Change the distance or the direction.
+pattern-error-cone-tip = The tip of the cone lies inside the material at the copy. Choose “Identical” or “Adjust”.
+pattern-warning-thread-without-wall = The thread is not repeated: there is no matching wall at the new positions. Also select the hole or stud it belongs to.
+pattern-warning-cone-tip = { $n ->
+    [one] 1 copy is missing: the tip of its cone lies inside the material. Choose “Identical” or “Adjust”.
+   *[other] { $n } copies are missing: the tips of their cones lie inside the material. Choose “Identical” or “Adjust”.
+}
 pattern-error-edge-alone = “{ $name }” only works together with the feature whose edge it changes.
 pattern-error-no-edge = “{ $name }” has no edge at one of the copies.
 pattern-error-shell-alone = “{ $name }” only works together with the feature that creates the body.
@@ -6249,9 +6338,13 @@ pattern-field-start = Start Point
 feature-label-mirror = Mirror
 pattern-error-no-axis = No axis is selected.
 pattern-error-too-many = At most { $max } instances are possible.
+pattern-error-too-big = That would be { $count } new bodies with too many faces in total for the memory. Select fewer bodies or a smaller quantity.
 mirror-warning-not-joined = Join not possible, multiple bodies were created.
 proj-l-pattern = A pattern or mirror
 proj-l-modeled-thread = Modeled threads
+proj-l-drawing-tools = Center marks, texts and isometric views from other corners
+proj-l-origin-parts = Visible origin point or origin axes
+proj-l-projected-axis = Projected axes and points
 proj-pattern-mixed = The step contains different kinds of objects at the same time.
 proj-pattern-compute = The features have no valid compute option.
 proj-pattern-spread-unknown = unknown distribution “{ $value }”
@@ -6327,3 +6420,60 @@ mirror-field-plane = Mirror Plane
 mirror-tip-plane = Planar face, origin plane or construction plane.
 mirror-pick-plane = Select the mirror plane.
 mirror-tip-operation = “Join” merges each copy with its original.
+
+center-mark-tool = Center Mark
+center-mark-tool-tip = Puts a cross at the center of a circle or an arc.
+center-mark-hint = Click the edge of a circle, a hole or a fillet. Esc ends the tool.
+center-mark-missed = There is no line here. Click the edge of a circle or a fillet.
+center-mark-not-round = A center mark only works on a circle or arc that you see straight on.
+center-mark-twice = This circle already has a center mark in this view.
+center-mark-isometric = A center mark needs a view that looks straight at the part.
+center-mark-lost-note = { $n ->
+    [one] 1 center mark has lost its circle.
+   *[other] { $n } center marks have lost their circle.
+}
+sheet-tools-more = More drawing tools
+sheet-tool-read-only = An old version can only be viewed.
+sheet-tool-parts-sheet = This does not work on a parts list sheet.
+
+projected-view-tool = Projected View
+projected-view-tool-tip = Derives more views from one: a side view straight next to it, an isometric view diagonally.
+projected-view-hint-parent = Click the view to start from. Esc ends the tool.
+projected-view-hint-place = Click to place the view, as many as you like. Enter keeps them, Esc discards them.
+projected-view-missed = There is no view here.
+projected-view-isometric = Nothing can be derived from an isometric view.
+projected-view-no-views = There is no view on the sheet yet.
+
+sheet-text-tool = Text
+sheet-text-tool-tip = Writes free text on the sheet.
+sheet-text-hint = Drag a box for the text or click two corners. Esc ends the tool.
+sheet-text-hint-corner = Click the opposite corner. Esc cancels.
+sheet-text-hint-type = Type the text in the window. Click beside it to keep it, Esc discards it.
+sheet-text-height = Height
+sheet-text-height-range = The height is between 1 and 100 mm.
+sheet-text-left = Left
+sheet-text-center = Center
+sheet-text-right = Right
+
+sheet-move-tool = Move
+sheet-move-tool-tip = Moves several views, dimensions, balloons and texts at once.
+sheet-move-hint-select = Click what you want to move, or drag a window around it. Enter continues, Esc cancels.
+sheet-move-hint-base = Click the point to move from.
+sheet-move-hint-target = Click the point to move to. Esc cancels.
+sheet-move-nothing = There is nothing to move on the sheet yet.
+sheet-move-chosen = { $n ->
+    [0] Nothing selected yet
+    [one] 1 object selected
+   *[other] { $n } objects selected
+}
+sheet-move-transform = Transform
+sheet-move-point-to-point = Point to point
+
+# Fenster nach Klicken und Halten in der Ansicht (4831)
+hold-tab-depth = Depth
+hold-tab-parents = Parents
+hold-face = Face
+hold-empty = Nothing to select here.
+
+# Beim Ziehen eines Pfeils auf der Höhe eines Körpers (E2-043)
+grip-object-snap = Object snap: { $value }

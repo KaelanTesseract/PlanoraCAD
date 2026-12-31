@@ -21,6 +21,21 @@ type Cdt = ConstrainedDelaunayTriangulation<Point2<f64>>;
 /// Obergrenze für die Zahl der Rasterpunkte einer Fläche; darüber wird das Raster in `v` gröber.
 const MAX_GRID_POINTS: usize = 250_000;
 
+/// Ab so vielen Rasterpunkten eines schmalen Streifens ([`is_strip`]) werden die Zellen in seiner
+/// langen Richtung gestreckt, soweit die Sehne das erlaubt. Eine Verrundung von 0,5 × 66 mm bekäme
+/// mit fast quadratischen Zellen sonst über hunderttausend Dreiecke, ein Körper mit einigen
+/// hundert davon mehrere Gigabyte Netz.
+const MANY_GRID_POINTS: f64 = 1_000.0;
+/// Seitenverhältnis, ab dem eine Fläche als schmaler Streifen gilt. Breitere Flächen behalten ihr
+/// Raster: Gestreckte Zellen an Beschnitten kosten Volumengenauigkeit, bei einem Streifen
+/// betrifft das nur seine kurzen Enden.
+const STRIP_RATIO: f64 = 25.0;
+
+/// Ist ein Rechteck mit diesen Seiten (gestreckt auf Längen) ein schmaler Streifen?
+fn is_strip(size: DVec2) -> bool {
+    size.min_element() > 0.0 && size.max_element() >= STRIP_RATIO * size.min_element()
+}
+
 /// Ist die Fläche gegenüber ihrer Rechteck-Domäne beschnitten (Löcher oder fehlende Anteile)?
 /// Ebenen und Flächen ohne Domäne gelten nie als beschnitten.
 pub fn is_trimmed(g: &FaceGeom) -> bool {
@@ -367,6 +382,20 @@ fn isotropic_cell(need: DVec2, scale: DVec2) -> DVec2 {
         out.x = MAX_CELL_ASPECT * s.y / scale.x;
     }
     out
+}
+
+/// Streckt die Rasterzelle in der Richtung, die feiner als nötig geteilt ist, bis höchstens
+/// [`MANY_GRID_POINTS`] Punkte auf das Rechteck kommen oder die nötige Schrittweite erreicht ist.
+fn widened_cell(cell: DVec2, need: DVec2, patch: &UvRect, scale: DVec2) -> DVec2 {
+    let size = DVec2::new(patch.u1 - patch.u0, patch.v1 - patch.v0);
+    let count = size.x / cell.x * (size.y / cell.y);
+    // Auch NaN lässt die Zelle, wie sie ist.
+    if !(count > MANY_GRID_POINTS && is_strip(size * scale)) {
+        return cell;
+    }
+    let f = count / MANY_GRID_POINTS;
+    // Höchstens eine Richtung weicht von `need` ab (siehe `isotropic_cell`).
+    DVec2::new((cell.x * f).min(need.x), (cell.y * f).min(need.y))
 }
 
 /// Höchstzahl der Verfeinerungsrunden nach der Triangulierung einer Freiformfläche.
@@ -800,24 +829,29 @@ fn align_holes(surface: &Surface, rings: &mut [Vec<(DVec2, Option<usize>)>]) -> 
 /// Rasterpunkte (in `(u, v)`) im Inneren der Fläche, mit Abstand zum Rand. Abstände werden im
 /// gestreckten Raum (`scale`) gemessen, die Maschenweite dort ist `h`. Wären es mehr als
 /// `MAX_GRID_POINTS` Rasterpunkte, wird das Raster in `v` gröber; reicht das nicht (zu viele
-/// Spalten), folgt `TooLarge`.
+/// Spalten), folgt `TooLarge`. Der zweite Wert: Sind die Zellen eines schmalen Streifens gestreckt?
 fn grid_points(
     polys: &[Vec<DVec2>],
     map: &UvMap,
     h: f64,
     sign: f64,
-) -> Result<Vec<DVec2>, MeshError> {
-    grid_points_with(polys, map, sign, |lo, hi| {
+    straight_v: bool,
+) -> Result<(Vec<DVec2>, bool), MeshError> {
+    let stretched = std::cell::Cell::new(false);
+    let points = grid_points_with(polys, map, sign, |lo, hi| {
         // auch NaN führt zu einem leeren Raster
         if h.is_nan() || h <= 0.0 {
             return None;
         }
-        Some((
-            ((hi.x - lo.x) / h).ceil().max(1.0),
-            ((hi.y - lo.y) / h).ceil().max(1.0),
-            h,
-        ))
-    })
+        let nu = ((hi.x - lo.x) / h).ceil().max(1.0);
+        let mut nv = ((hi.y - lo.y) / h).ceil().max(1.0);
+        if straight_v && nu * nv > MANY_GRID_POINTS && nv > nu && is_strip(hi - lo) {
+            nv = (MANY_GRID_POINTS / nu).ceil().max(1.0);
+            stretched.set(true);
+        }
+        Some((nu, nv, h))
+    })?;
+    Ok((points, stretched.get()))
 }
 
 /// Wie [`grid_points`], aber mit Zellgrößen in Parametern (`cell`, ungestreckt): Freiformflächen
@@ -1212,6 +1246,7 @@ pub fn tessellate_trimmed(
     // Gewindeflanken brauchen kein Raster: Der Rand ist nie weiter als die Flankenhöhe entfernt, und was
     // fehlt, setzt `refine_to_chord_tolerance`. Rasterpunkte nahe am Rand lägen bei grober Sehne außerhalb
     // der Randsehnen und schlügen Falten.
+    let mut stretched = false;
     let grid = match &g.surface {
         _ if is_flank => Vec::new(),
         Surface::Nurbs(d) => {
@@ -1226,7 +1261,8 @@ pub fn tessellate_trimmed(
             // Beschnitten: nötige Schrittweite je Richtung, Zellen fast isotrop, damit die
             // Delaunay-Triangulierung an den Beschnitten keine langen, schrägen Dreiecke bildet.
             let cell = if is_trimmed(g) {
-                isotropic_cell(cells(disc.nurbs_needed_grid(d.surface(), &patch)), scale)
+                let need = cells(disc.nurbs_needed_grid(d.surface(), &patch));
+                widened_cell(isotropic_cell(need, scale), need, &patch, scale)
             } else {
                 cells(disc.nurbs_grid(d.surface(), &patch))
             };
@@ -1238,7 +1274,17 @@ pub fn tessellate_trimmed(
                 Surface::Torus { minor, .. } => step * minor.abs(),
                 _ => step * scale.x,
             };
-            grid_points(&polys, &map, h, sign)?
+            // Entlang der Geraden eines Zylinders oder Kegels gibt es keine Sehnenabweichung.
+            let straight = matches!(
+                g.surface,
+                Surface::Cylinder { .. }
+                    | Surface::Cone { .. }
+                    | Surface::EllipticCylinder { .. }
+                    | Surface::EllipticCone { .. }
+            );
+            let (points, wide) = grid_points(&polys, &map, h, sign, straight)?;
+            stretched = wide;
+            points
         }
     };
     ensure_room(b.pts3.len(), grid.len())?;
@@ -1288,6 +1334,13 @@ pub fn tessellate_trimmed(
             mesh.inexact_faces.push(Id::from_index(face_index));
         }
     } else {
+        // An den Enden eines Streifens mit gestreckten Zellen lägen Dreiecke quer zur Krümmung;
+        // dort kommen die fehlenden Punkte einzeln dazu.
+        if stretched {
+            let tol = disc.chord_tolerance();
+            refine_to_chord_tolerance(&mut b, &g.surface, tol, n_boundary, false)
+                .map_err(|_| fail())?;
+        }
         let complete = insert_fin_centroids(&mut b, &g.surface, disc.chord_tolerance(), n_boundary)
             .map_err(|_| fail())?;
         if !complete {

@@ -224,9 +224,8 @@ impl LostProjectionsDialog {
                 });
                 ui.checkbox(&mut dim_rest, tr!("lost-dim-rest"));
                 ui.add_space(6.0);
-                if ui.button(tr!("common-ok")).clicked() {
-                    ok = true;
-                }
+                let button = |ui: &mut egui::Ui| ui.button(tr!("common-ok"));
+                ok |= crate::dialog::button_row(ui, button).clicked();
                 // Esc gehört während der Wahl „Neu verknüpfen“ der Ansicht (sie nimmt die Wahl
                 // zurück); sonst schließt es den Dialog.
                 let (_, esc) = keys(ui, false);

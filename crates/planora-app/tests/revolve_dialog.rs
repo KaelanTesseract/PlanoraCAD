@@ -404,6 +404,36 @@ fn menu_create_revolve_opens_the_new_window_with_the_first_construction_line_as_
     assert!(tops.windows(2).all(|w| w[0] < w[1]), "{order:?} {tops:?}");
 }
 
+/// O-A5: Mit vorgewähltem Profil nimmt das Fenster die Linie daneben als Achse, nicht eine Kante
+/// des Profils; eine Mittellinie ebenso.
+#[test]
+fn a_line_beside_the_profile_becomes_the_axis() {
+    for centerline in [false, true] {
+        let mut w = ws();
+        let s = &mut w.active_tab_mut().state;
+        let plane = SketchPlane::Standard(StandardPlane::XY);
+        let sk = s.add_sketch(plane).unwrap();
+        s.open_sketch(sk).unwrap();
+        let session = s.session_sketch_mut().unwrap().1;
+        let (from, to) = (DVec2::new(10.0, 0.0), DVec2::new(15.0, 10.0));
+        session.add_rectangle(from, to).unwrap();
+        let a = session.add_point(0.0, -2.0).unwrap();
+        let b = session.add_point(0.0, 12.0).unwrap();
+        let line = session.add_line(a, b).unwrap();
+        if centerline {
+            session.set_centerline(line, true).unwrap();
+        }
+        s.close_sketch();
+        s.selected_feature = Some(sk);
+        w.observe_history(false);
+        let mut rig = Rig::new(w);
+        open(&mut rig);
+        let spec = rig.spec().unwrap();
+        assert_eq!(spec.axis, line, "Mittellinie {centerline}");
+        assert_eq!(spec.options.op, BodyOp::NewBody);
+    }
+}
+
 #[test]
 fn defaults_create_the_old_kind_enter_creates_one_undo_step() {
     let (w, sk) = sketch_ws();
@@ -1170,6 +1200,7 @@ fn new_join_merges_faces_and_a_stored_join_keeps_its_marker() {
     open(&mut rig);
     rig.form().set_op(BodyOp::Join);
     assert!(rig.spec().unwrap().options.merge_faces);
+    assert!(rig.spec().unwrap().options.merge_whole);
     rig.form().set_op(BodyOp::Cut);
     assert!(!rig.spec().unwrap().options.merge_faces);
 
@@ -1207,6 +1238,7 @@ fn new_join_merges_faces_and_a_stored_join_keeps_its_marker() {
     let spec = form.spec(&rig.tab().state).unwrap();
     assert_eq!(spec.options.op, BodyOp::Join);
     assert!(!spec.options.merge_faces);
+    assert!(!spec.options.merge_whole);
 }
 
 /// Handtest 2, Befund 1: Ein Klick auf eine Zylinderfläche im Profilfeld (Skizzenprofil gewählt)

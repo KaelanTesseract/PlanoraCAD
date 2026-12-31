@@ -1496,9 +1496,12 @@ fn a_formula_stays_on_the_roller_and_the_copy_follows_the_parameter() {
     let dir = (p1 - p0).normalize();
     assert!((dir.perp_dot(a - p0).abs() - 10.0).abs() < 1e-6, "{a:?}");
     assert!((dir.perp_dot(b - p0).abs() - 10.0).abs() < 1e-6, "{b:?}");
-    // Grenze, festgehalten: Der Weg über Formeln hält die Vorlage nicht fest (Entscheidung 4 des
-    // Plans). Hält er sie eines Tages, soll dieser Test das bewusst machen.
-    assert_ne!(line_bits(sk, 4), template_before, "die Vorlage geht mit");
+    // Auch der Weg über Formeln hält die Vorlage fest (O-A3, 29.12.2026; bis dahin ging sie mit).
+    assert_eq!(
+        line_bits(sk, 4),
+        template_before,
+        "die Vorlage bleibt stehen"
+    );
 }
 
 // ---- Lange Ketten und Näherungen --------------------------------------------------------------------

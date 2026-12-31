@@ -36,6 +36,8 @@ mod axis_state;
 mod axis_timing;
 #[path = "axis_use.rs"]
 mod axis_use;
+#[path = "background.rs"]
+mod background;
 #[path = "balloon_browser.rs"]
 mod balloon_browser;
 #[path = "balloon_tool.rs"]
@@ -208,6 +210,10 @@ mod feedback;
 mod feedback_dialog;
 #[path = "feedback_shot.rs"]
 mod feedback_shot;
+#[path = "fenster_knoepfe.rs"]
+mod fenster_knoepfe;
+#[path = "fenster_nacheinander.rs"]
+mod fenster_nacheinander;
 #[path = "field_colors.rs"]
 mod field_colors;
 #[path = "file_chooser_folder.rs"]
@@ -240,8 +246,12 @@ mod fonts;
 mod formula_dialogs;
 #[path = "formula_sketch_ui.rs"]
 mod formula_sketch_ui;
+#[path = "gewinde_bedienung.rs"]
+mod gewinde_bedienung;
 #[path = "graphit_style.rs"]
 mod graphit_style;
+#[path = "grip_steps.rs"]
+mod grip_steps;
 #[path = "hard_crash.rs"]
 mod hard_crash;
 #[path = "history.rs"]
@@ -254,6 +264,8 @@ mod history_bar_actions;
 mod history_bar_ui;
 #[path = "history_perf.rs"]
 mod history_perf;
+#[path = "hold_menu.rs"]
+mod hold_menu;
 #[path = "hole_and_moves.rs"]
 mod hole_and_moves;
 #[path = "hole_command.rs"]
@@ -312,6 +324,8 @@ mod keymap_plugins;
 mod keymap_settings;
 #[path = "keymap_sketch_drawing.rs"]
 mod keymap_sketch_drawing;
+#[path = "koerper_nach_schritten.rs"]
+mod koerper_nach_schritten;
 #[path = "kontext_sperre.rs"]
 mod kontext_sperre;
 #[path = "language.rs"]
@@ -372,6 +386,8 @@ mod named_views_ui;
 mod nav_bar;
 #[path = "nav_tools.rs"]
 mod nav_tools;
+#[path = "netz_nach_schritten.rs"]
+mod netz_nach_schritten;
 #[path = "no_hard_coded_colors.rs"]
 mod no_hard_coded_colors;
 #[path = "no_raw_text_edits.rs"]
@@ -478,6 +494,8 @@ mod plugins_language;
 mod point_dialog;
 #[path = "point_state.rs"]
 mod point_state;
+#[path = "preselect_many.rs"]
+mod preselect_many;
 #[path = "press_pull.rs"]
 mod press_pull;
 #[path = "profile_pick.rs"]
@@ -576,6 +594,8 @@ mod shape_section;
 mod shape_view;
 #[path = "sheet_dialog.rs"]
 mod sheet_dialog;
+#[path = "sheet_tool.rs"]
+mod sheet_tool;
 #[path = "sheet_view.rs"]
 mod sheet_view;
 #[path = "shell_app.rs"]
@@ -630,6 +650,8 @@ mod sketch_dimension_tool;
 mod sketch_display_menu;
 #[path = "sketch_display_switches.rs"]
 mod sketch_display_switches;
+#[path = "sketch_doc_undo.rs"]
+mod sketch_doc_undo;
 #[path = "sketch_draw_3d.rs"]
 mod sketch_draw_3d;
 #[path = "sketch_draw_timing.rs"]
@@ -856,8 +878,12 @@ mod viewport_shell;
 mod visibility;
 #[path = "visual_style.rs"]
 mod visual_style;
+#[path = "vorschau_am_gewinde.rs"]
+mod vorschau_am_gewinde;
 #[path = "wide_dialogs.rs"]
 mod wide_dialogs;
+#[path = "window_escape.rs"]
+mod window_escape;
 #[path = "window_pairs.rs"]
 mod window_pairs;
 #[path = "window_select.rs"]

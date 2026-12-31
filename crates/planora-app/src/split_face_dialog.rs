@@ -12,7 +12,7 @@ use crate::profile_pick_ui;
 use crate::pull_dialog::describe_direction;
 use crate::pull_pick::{self, PickField};
 use crate::split_info::face_split_name;
-use crate::state::{AppState, PickFilter};
+use crate::state::{AppState, PickFilter, ToolMarks};
 use crate::tool_picks::{TOOL_FILTER, ToolPicks};
 use planora_feature::{
     BodyRef, DirectionRef, FacePick, FaceSplitKind, FeatureId, FeatureKind, Formulas,
@@ -265,8 +265,14 @@ impl FaceWindow for SplitFaceForm {
         profile_pick_ui::publish_filter(state, filter);
         pull_pick::publish_step(state, picking);
         let mut marks = self.faces.marks_beside_preview(state);
+        // Wie in Fusion: die zu teilenden Flächen blau, das Werkzeug hell violett (T-A20).
+        let tools = ToolMarks {
+            planes: true,
+            split_faces: Some(self.faces.marks()),
+            ..ToolMarks::default()
+        };
         marks.extend(self.tools.marks(state));
-        state.set_dialog_marks(marks);
+        state.set_dialog_marks_with(marks, tools);
         state.extrude_grip = None;
     }
 

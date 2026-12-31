@@ -26,6 +26,7 @@ use planora_i18n::tr;
 use planora_math::nurbs::evaluations;
 use std::cell::{Cell, RefCell};
 use std::marker::PhantomData;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Höchstzahl der NURBS-Auswertungen einer Booleschen Operation mit Freiformflächen.
@@ -77,6 +78,30 @@ thread_local! {
     /// Stand des Zählers an jeder Prüfstelle der laufenden Aufgabe eines Arbeits-Threads (`None`:
     /// wird nicht gebraucht), siehe [`Effort::settle`].
     static MARKS: RefCell<Option<Vec<u64>>> = const { RefCell::new(None) };
+    /// Abbruchflag des ganzen Aufrufs ([`with_cancel`]); gilt neben [`CANCEL`].
+    static AMBIENT: RefCell<Option<Arc<AtomicBool>>> = const { RefCell::new(None) };
+}
+
+/// Führt `work` aus; ist `cancel` gesetzt, endet auch jede Operation darin, die kein eigenes
+/// Abbruchflag bekommt, an ihrer nächsten Prüfstelle mit [`BooleanError::Cancelled`].
+pub fn with_cancel<R>(cancel: &Arc<AtomicBool>, work: impl FnOnce() -> R) -> R {
+    struct Reset(Option<Arc<AtomicBool>>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            AMBIENT.with(|a| a.replace(self.0.take()));
+        }
+    }
+    let _reset = Reset(AMBIENT.with(|a| a.replace(Some(Arc::clone(cancel)))));
+    work()
+}
+
+/// Hat der Aufrufer mit [`with_cancel`] den Abbruch verlangt? Für lange Arbeit neben den Booleschen
+/// Operationen (Vernetzen).
+pub fn stop_requested() -> bool {
+    AMBIENT.with(|a| {
+        let flag = a.borrow();
+        flag.as_ref().is_some_and(|f| f.load(Ordering::Relaxed))
+    })
 }
 
 /// Wie viele Prüfstellen dieser Thread bisher durchlaufen hat (nur für Prüfungen: so lässt sich
@@ -176,6 +201,17 @@ pub(crate) fn check() -> Result<(), BooleanError> {
         if flag.load(Ordering::Relaxed) {
             return Err(BooleanError::Cancelled);
         }
+    }
+    let stop = |a: &RefCell<Option<Arc<AtomicBool>>>| {
+        a.borrow().as_ref().is_some_and(|flag| {
+            if CANCEL_AT_CHECK.with(Cell::get) == Some(n) {
+                flag.store(true, Ordering::Relaxed);
+            }
+            flag.load(Ordering::Relaxed)
+        })
+    };
+    if AMBIENT.with(stop) {
+        return Err(BooleanError::Cancelled);
     }
     MARKS.with(|m| {
         if let Some(marks) = m.borrow_mut().as_mut() {
@@ -366,6 +402,7 @@ where
     #[cfg(not(target_arch = "wasm32"))]
     {
         use rayon::prelude::*;
+        let f = crate::foreign::carried(f);
         items
             .par_iter()
             .map(|item| counted(handle, || f(item)))

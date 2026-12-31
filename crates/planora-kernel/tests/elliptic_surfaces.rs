@@ -8,9 +8,10 @@ use planora_kernel::curvature::{MinRadiusHit, from_derivatives, limit_normal, mi
 use planora_kernel::primitives::{make_cone, make_cylinder};
 use planora_kernel::{
     AnalyticKernel, BlendEdge, BlendError, BlendKind, BlendRequest, Curve, Face, Kernel,
-    KernelError, Loop, SectionError, Solid, Surface, SurfaceKind, UvRect, silhouette, validate,
+    KernelError, Loop, ProfileLoop, Segment, Solid, Surface, SurfaceKind, UvRect, revolve,
+    silhouette, validate,
 };
-use planora_math::{DMat4, DVec3, Frame, PI, TAU, Tolerance};
+use planora_math::{DMat4, DVec2, DVec3, Frame, PI, TAU, Tolerance};
 use std::f64::consts::FRAC_PI_2;
 
 const TOL: Tolerance = Tolerance {
@@ -756,7 +757,7 @@ fn the_smallest_radius_is_at_the_vertex_of_the_ellipse() {
     assert_eq!(r.hit, MinRadiusHit::Sharp);
 }
 
-/// Was elliptische Flächen noch nicht kann, sagt es mit dem Namen der Fläche.
+/// Was an elliptischen Flächen noch nicht geht, sagt es mit dem Namen der Fläche.
 #[test]
 fn unfinished_operations_name_the_surface() {
     let k = AnalyticKernel::default();
@@ -776,25 +777,64 @@ fn unfinished_operations_name_the_surface() {
             .find(|(_, e)| matches!(e.curve, Curve::Ellipse { .. }))
             .map(|(id, _)| id)
             .unwrap();
-        let request = BlendRequest {
-            edges: vec![BlendEdge {
-                edge,
-                first_face: None,
-            }],
-            kind: BlendKind::Fillet { radius: 0.2 },
-            tangent_chain: false,
+        let round = |radius: f64| {
+            let request = BlendRequest {
+                edges: vec![BlendEdge {
+                    edge,
+                    first_face: None,
+                }],
+                kind: BlendKind::Fillet { radius },
+                tangent_chain: false,
+            };
+            k.blend(&s, &request)
         };
-        match k.blend(&s, &request) {
-            Err(BlendError::Unsupported(m)) => assert!(m.contains(name), "{m}"),
-            other => panic!("{other:?}"),
+        // Runden geht (Restpunkte vor dev.10, Aufgabe 5.1), solange der Radius in die Spitze des
+        // Ovals passt (2²/5 = 0,8 am Zylinder, am Kegel etwas mehr).
+        let out = round(0.2).unwrap();
+        k.validate(&out.solid).unwrap();
+        assert!(out.volume_change < 0.0);
+        match round(1.0) {
+            Err(BlendError::RadiusAboveOval { limit, .. }) => {
+                assert!((0.8 - 1e-6..1.0).contains(&limit), "{limit}")
+            }
+            other => panic!("{:?}", other.map(|b| b.volume_change)),
         }
-        // Wie beim runden Mantel nur quer zur Achse.
-        let want = SectionError::Unsupported {
-            face: side(&s),
-            surface: name,
-        };
-        let oblique = DVec3::new(1.0, 0.0, 1.0);
-        assert_eq!(silhouette(&s, side(&s), oblique, &TOL).unwrap_err(), want);
+        assert!(s.faces[side(&s)].surface.is_elliptic(), "{name}");
+    }
+}
+
+/// T-B20, in Fusion gemessen: Zylinder r 10 und Kegelstumpf r 10 → 5, h 30, in x auf das
+/// 1,6-fache gestreckt. Auf Ebenen durch den Ursprung, um 30° gekippt, werden die beiden
+/// Umrisslinien so lang.
+#[test]
+fn oblique_outlines_match_fusion() {
+    let (sin, cos) = 30f64.to_radians().sin_cos();
+    let stretch = DVec3::new(1.6, 1.0, 1.0);
+    let cylinder = make_cylinder(10.0, 30.0, &TOL).unwrap();
+    let to = |r: f64, z: f64| Segment::Line {
+        to: DVec2::new(r, z),
+    };
+    let chain = ProfileLoop {
+        start: DVec2::ZERO,
+        segments: vec![to(10.0, 0.0), to(5.0, 30.0), to(0.0, 30.0)],
+    };
+    let cone = revolve(&chain, &Frame::WORLD, &TOL).unwrap();
+    for (round, view, want) in [
+        (&cylinder, DVec3::new(0.0, sin, cos), 15.0),
+        (&cylinder, DVec3::new(sin, 0.0, cos), 15.0),
+        (&cone, DVec3::new(0.0, sin, cos), 15.739),
+        (&cone, DVec3::new(sin, 0.0, cos), 12.606),
+        (&cone, DVec3::new(sin, cos, 0.0), 30.891),
+        (&cone, DVec3::Y, 31.048),
+    ] {
+        let s = round.scaled(DVec3::ZERO, stretch).unwrap();
+        let pieces = silhouette(&s, side(&s), view, &TOL).unwrap();
+        assert_eq!(pieces.len(), 2, "{view}");
+        for p in &pieces {
+            let d = p.curve.point(p.t1) - p.curve.point(p.t0);
+            let seen = (d - view * d.dot(view)).length();
+            assert!((seen - want).abs() < 6e-4, "{view}: {seen} statt {want}");
+        }
     }
 }
 

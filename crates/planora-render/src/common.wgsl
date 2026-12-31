@@ -6,7 +6,7 @@
 struct Uniforms {
     view_proj: mat4x4<f32>,
     light_dir: vec4<f32>,
-    // Slice (Skizzen 12): Ebene n·p + d = 0, Kameraseite positiv; nur bei slice_on > 0,5.
+    // Slice (Skizzen 12): Ebene n·p + d = 0, Seite der Skizzennormalen positiv; nur bei slice_on > 0,5.
     slice: vec4<f32>,
     // Augenpunkt der Kamera (Welt) für das Glanzlicht; Lage wie in `gpu.rs` (Test dort).
     eye: vec4<f32>,
@@ -30,7 +30,7 @@ struct Uniforms {
 // Muss zu `SLICE_EPS` in `stroke.rs` passen (Test in `gpu.rs`).
 const SLICE_EPS: f32 = 0.001;
 
-// Liegt `p` auf der Kameraseite vor der Schnittebene? Dann fällt der Bildpunkt weg.
+// Liegt `p` auf der weggeschnittenen Seite der Slice-Ebene? Dann fällt der Bildpunkt weg.
 fn sliced(p: vec3<f32>) -> bool {
     return u.slice_on > 0.5 && dot(u.slice.xyz, p) + u.slice.w > SLICE_EPS;
 }

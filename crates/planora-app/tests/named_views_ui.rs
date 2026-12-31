@@ -256,6 +256,38 @@ fn set_home_fit_and_fixed_distance() {
     assert_eq!(s.document.edit_count(), edits);
 }
 
+/// Ein neues Dokument beginnt mit genau dem Blick, den der Haus-Knopf ergibt (wie Fusion); auch ein
+/// geöffnetes, samt eigenem Start und festgelegter Vorderseite.
+#[test]
+fn documents_open_with_the_home_view() {
+    let same = |a: glam::Quat, b: glam::Quat| a.dot(b).abs() > 1.0 - 1e-6;
+    let mut w = ws();
+    w.new_tab();
+    let s = st(&mut w);
+    let start = s.camera().rotation();
+    s.go_home();
+    assert!(same(start, s.camera().rotation()), "neues Dokument");
+
+    let reopen = |s: &AppState| AppState::from_snapshot(s.document.snapshot()).unwrap();
+    s.set_view(ViewFace::Right);
+    s.set_front_from_view(FrontOrTop::Front).unwrap();
+    let mut opened = reopen(s);
+    let start = opened.camera().rotation();
+    opened.go_home();
+    assert!(same(start, opened.camera().rotation()), "Vorderseite");
+
+    let s = st(&mut w);
+    s.set_view(ViewFace::Top);
+    s.camera_mut().distance = 777.0;
+    s.set_home_from_view(false).unwrap();
+    let mut opened = reopen(s);
+    let (start, distance) = (opened.camera().rotation(), opened.camera().distance);
+    assert!(!opened.fit_pending, "fester Start wird nicht eingepasst");
+    opened.go_home();
+    assert!(same(start, opened.camera().rotation()), "eigener Start");
+    assert_eq!((distance, opened.camera().distance), (777.0, 777.0));
+}
+
 #[test]
 fn reset_home_is_factory_iso() {
     let mut w = ws();

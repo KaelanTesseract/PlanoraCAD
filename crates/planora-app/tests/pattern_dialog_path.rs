@@ -72,8 +72,17 @@ fn click(rig: &mut Rig, sketch: FeatureId, curve: CurveId) {
     rig.settle();
 }
 
-/// Offenes Fenster mit Quader 40×30×20 (Mitte 20|15|10) und dem Pfad aus Linie und Bogen.
+/// Offenes Fenster mit Quader 40×30×20 (Mitte 20|15|10) und dem Pfad aus Linie und Bogen, der
+/// an seinem Anfang beginnt.
 fn open() -> (Rig, Track) {
+    let (mut rig, t) = open_preset();
+    form(&mut rig).set_text(FieldKey::Anteil, "0");
+    rig.settle();
+    (rig, t)
+}
+
+/// Wie [`open`], „Startpunkt“ steht aber noch auf der Vorbelegung.
+fn open_preset() -> (Rig, Track) {
     let (mut rig, _) = box_rig();
     let t = track(&mut rig);
     rig.st().selection.add(Pick::Body(0));
@@ -162,6 +171,35 @@ fn the_path_starts_next_to_the_objects_until_it_is_reversed() {
     assert!(!form(&mut rig).path().1);
     rig.settle();
     assert!(!form(&mut rig).path().1, "bleibt umgekehrt");
+}
+
+/// M-D1: „Startpunkt“ ist eine Zahl von 0 bis 1 und beginnt an der Stelle, die den Objekten am
+/// nächsten liegt, gleich welches Stück man anklickt. Was man einträgt, bleibt.
+#[test]
+fn the_start_point_begins_next_to_the_objects() {
+    // Die Mitte des Quaders liegt über x = 20 der 40 mm langen Linie; dahinter kommt der Bogen.
+    let want = 20.0 / (40.0 + 10.0 * std::f64::consts::PI);
+    let (mut rig, t) = open_preset();
+    let start = |rig: &mut Rig| -> f64 {
+        let text = form(rig).start_text();
+        text.replace(',', ".").parse().unwrap()
+    };
+    assert!((start(&mut rig) - want).abs() < 1e-3);
+    // Dasselbe über den Bogen gewählt.
+    click(&mut rig, t.sketch, t.arc);
+    click(&mut rig, t.sketch, t.line);
+    assert!(form(&mut rig).path().0.is_empty());
+    click(&mut rig, t.sketch, t.arc);
+    assert!((start(&mut rig) - want).abs() < 1e-3);
+    // Andersherum bleibt die Stelle, gezählt wird vom anderen Ende.
+    rig.click_text(TITLE, "Umkehren");
+    rig.settle();
+    assert!((start(&mut rig) - (1.0 - want)).abs() < 1e-3);
+    form(&mut rig).set_text(FieldKey::Anteil, "0.1");
+    rig.settle();
+    rig.click_text(TITLE, "Umkehren");
+    rig.settle();
+    assert!((start(&mut rig) - 0.1).abs() < 1e-9);
 }
 
 #[test]
@@ -414,4 +452,53 @@ fn dragging_behind_the_start_point_turns_the_row_round() {
     grip_input(s, full, Some(from), esc);
     f.take_input(s);
     assert_eq!(row(&f, s), before);
+}
+
+/// M-D5: Ein von Hand umgekehrter Pfad bleibt umgekehrt, wenn danach eine Kurve dazukommt oder
+/// herausfällt.
+#[test]
+fn a_manual_reverse_survives_another_pick() {
+    let (mut rig, t) = open();
+    assert_eq!(form(&mut rig).path().0.len(), 2, "Linie und Bogen");
+    let auto = form(&mut rig).path().1;
+    rig.click_text(TITLE, "Umkehren");
+    assert_eq!(form(&mut rig).path().1, !auto, "von Hand umgekehrt");
+    // Die Kette hatte die Linie und den Bogen; der Klick auf den Bogen nimmt ihn heraus.
+    click(&mut rig, t.sketch, t.arc);
+    rig.settle();
+    assert_eq!(form(&mut rig).path().0.len(), 1);
+    assert_eq!(
+        form(&mut rig).path().1,
+        !auto,
+        "bleibt, wie der Nutzer es wollte"
+    );
+}
+
+/// Ein geschlossener Pfad wird als solcher im Schritt vermerkt; öffnet ihn später eine gerundete
+/// Ecke, beginnt er am freien Ende der ersten Linie (M-D6).
+#[test]
+fn a_closed_path_is_remembered_in_the_step() {
+    let (mut rig, t) = open();
+    form(&mut rig).set_text(FieldKey::Abstand1, "10");
+    assert!(!made(&mut rig).closed);
+    let mut s = Sketch::new(Frame::WORLD, "Skizze 2", Tolerance::default());
+    let p = [(0.0, -50.0), (40.0, -50.0), (40.0, -90.0), (0.0, -90.0)];
+    let p = p.map(|(x, y)| s.add_point(x, y).unwrap());
+    let lines = [0, 1, 2, 3].map(|i| s.add_line(p[i], p[(i + 1) % 4]).unwrap());
+    let kind = FeatureKind::Sketch(SketchFeature {
+        sketch: s,
+        plane: SketchPlane::Standard(StandardPlane::XY),
+        copies: vec![],
+        formulas: Default::default(),
+        text_formulas: Default::default(),
+    });
+    let id = rig.st().add_feature(None, kind).unwrap();
+    rig.settle();
+    click(&mut rig, id, lines[0]);
+    assert_eq!(form(&mut rig).path().0.len(), 4);
+    assert!(made(&mut rig).closed);
+    click(&mut rig, id, lines[2]);
+    assert!(!made(&mut rig).closed, "eine Linie herausgenommen");
+    click(&mut rig, t.sketch, t.line);
+    assert!(!made(&mut rig).closed);
 }

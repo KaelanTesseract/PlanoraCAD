@@ -867,3 +867,142 @@ fn a_full_revision_table_never_covers_automatically_placed_views() {
         }
     }
 }
+
+// ---------------------------------------------------------------------------------------------
+// Neue Ansichten liegen nie auf vorhandenen
+
+/// Blattflächen aller Ansichten der Zeichnung.
+fn spans(st: &AppState, id: DrawingId) -> Vec<(ViewKind, Span)> {
+    let d = st.document.drawing(id).unwrap();
+    let of = |v: &planora_drawing::ViewSpec| {
+        let c = drawing_view::center_of(d, v.id, d.views.len()).unwrap();
+        (v.kind, span(st, v.kind, v.scale, (c.x, c.y)))
+    };
+    d.views.iter().map(of).collect()
+}
+
+fn assert_no_overlap(st: &AppState, id: DrawingId, ctx: &str) {
+    let all = spans(st, id);
+    for (i, a) in all.iter().enumerate() {
+        for b in &all[i + 1..] {
+            assert!(!overlaps(a.1, b.1), "{ctx}: {a:?} auf {b:?}");
+        }
+    }
+}
+
+/// Zeichnung A4 quer mit der Grundansicht Vorne.
+fn front_sheet(body: DVec3, projection: Projection, scale: Option<Scale>) -> (AppState, DrawingId) {
+    let mut st = AppState::new();
+    st.create_box(body).unwrap();
+    let mut dialog = NewDrawingDialog::new(&st);
+    dialog.paper = Paper::A4;
+    dialog.landscape = true;
+    dialog.projection = projection;
+    dialog.scale = scale.unwrap_or_else(|| dialog.suggestion(&st));
+    let id = dialog.create(&mut st).unwrap();
+    st.drawing_ui.open(id);
+    (st, id)
+}
+
+fn orders(kinds: &[ViewKind]) -> Vec<Vec<ViewKind>> {
+    if kinds.is_empty() {
+        return vec![vec![]];
+    }
+    let mut out = Vec::new();
+    for (i, k) in kinds.iter().enumerate() {
+        let mut rest = kinds.to_vec();
+        rest.remove(i);
+        for mut tail in orders(&rest) {
+            tail.insert(0, *k);
+            out.push(tail);
+        }
+    }
+    out
+}
+
+/// Handtest dev.10, Teil 6: „Hinten“ lag deckungsgleich auf „Links“.
+#[test]
+fn the_back_view_goes_beside_the_side_view_in_every_order() {
+    use ViewKind::*;
+    for projection in [Projection::First, Projection::Third] {
+        for order in orders(&[Isometric, Top, Left, Right, Back, Bottom]) {
+            let ctx = format!("{projection:?} {order:?}");
+            let (mut st, id) =
+                front_sheet(DVec3::new(80.0, 60.0, 40.0), projection, Some(s(1, 10)));
+            for kind in &order {
+                drawing_view::add_view(&mut st, *kind).unwrap();
+            }
+            assert_no_overlap(&st, id, &ctx);
+            let all = spans(&st, id);
+            let get = |k: ViewKind| all.iter().find(|(v, _)| *v == k).unwrap().1;
+            // Erstwinkel: Links steht rechts von Vorne, Drittwinkel: Rechts. Hinten daneben.
+            let side = match projection {
+                Projection::First => get(Left),
+                Projection::Third => get(Right),
+            };
+            assert!(
+                (side.0.0 - get(Front).1.0 - 20.0).abs() < 1e-6,
+                "{ctx}: {all:?}"
+            );
+            assert!(
+                (get(Back).0.0 - side.1.0 - 20.0).abs() < 1e-6,
+                "{ctx}: {all:?}"
+            );
+            assert!(
+                (get(Back).0.1 - get(Front).0.1).abs() < 1e-6,
+                "{ctx}: {all:?}"
+            );
+            let (lo, hi) =
+                drawing_view::placement_layout(&st, st.document.drawing(id).unwrap()).free;
+            for (k, v) in &all {
+                assert!(inside(*v, lo, hi), "{ctx}: {k:?} {v:?}");
+            }
+        }
+    }
+}
+
+/// Auch auf einem vollen Blatt, auch zweimal dieselbe Ansicht, auch von einer gewählten Ansicht aus.
+#[test]
+fn a_new_view_never_covers_another_on_a_full_sheet() {
+    use ViewKind::*;
+    let bodies = [
+        DVec3::new(150.0, 100.0, 80.0),
+        DVec3::new(100.0, 60.0, 40.0),
+        DVec3::new(20.0, 200.0, 30.0),
+    ];
+    for projection in [Projection::First, Projection::Third] {
+        for body in bodies {
+            for scale in [None, Some(s(1, 1)), Some(s(1, 5))] {
+                for order in orders(&[Back, Left, Right, Isometric]) {
+                    for from_last in [false, true] {
+                        let (mut st, id) = front_sheet(body, projection, scale);
+                        let twice = order.iter().chain(&order).chain([&Top, &Front]);
+                        for (n, kind) in twice.enumerate() {
+                            let new = drawing_view::add_view(&mut st, *kind).unwrap();
+                            if from_last {
+                                st.drawing_ui.selected_view = Some(new);
+                            }
+                            let ctx = format!(
+                                "{projection:?} {body:?} {scale:?} {order:?} {from_last} nach {n}"
+                            );
+                            assert_no_overlap(&st, id, &ctx);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Auch eine frei liegende Normansicht (Zeichnung, die nur eine Isometrie hatte) weicht aus.
+#[test]
+fn free_views_avoid_each_other_without_a_base_view() {
+    let mut st = AppState::new();
+    st.create_box(DVec3::new(40.0, 30.0, 20.0)).unwrap();
+    let id = stamped(&mut st, "Blatt", A4_QUER);
+    st.drawing_ui.open(id);
+    for n in 0..4 {
+        drawing_view::add_view(&mut st, ViewKind::Isometric).unwrap();
+        assert_no_overlap(&st, id, &format!("{n}"));
+    }
+}

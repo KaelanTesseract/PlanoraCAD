@@ -105,11 +105,16 @@ pub(crate) fn stud(d: &mut Document) -> FeatureId {
 }
 
 pub(crate) fn mirror(d: &mut Document, steps: &[FeatureId], compute: Compute) -> FeatureId {
+    mirror_at(d, 50.0, steps, compute)
+}
+
+/// Spiegelt an der Ebene x = `x`.
+fn mirror_at(d: &mut Document, x: f64, steps: &[FeatureId], compute: Compute) -> FeatureId {
     let mid = plane(
         d,
         PlaneDef::Offset {
             base: PlaneBase::Standard(StandardPlane::YZ),
-            distance: 50.0,
+            distance: x,
             to: None,
         },
     );
@@ -622,6 +627,38 @@ fn optimized_threads_without_a_place_are_errors() {
     }
 }
 
+/// Handtest dev.10: Nur das Gewinde ohne seine Bohrung ändert wie in Fusion nichts; der Schritt
+/// sagt es aber. Mit der Bohrung oder an einer schon vorhandenen zweiten Bohrung steht nichts da.
+#[test]
+fn a_thread_without_its_bore_says_that_nothing_happens() {
+    use planora_i18n::tr;
+    let want = tr!("pattern-warning-thread-without-wall");
+    for mirrored in [false, true] {
+        for with_bore in [false, true] {
+            let mut d = Document::new();
+            plate(&mut d);
+            let mut steps = bore_and_thread(&mut d);
+            if !with_bore {
+                steps.remove(0);
+            }
+            let before = volume(d.visible_bodies()[0].solid);
+            let p = if mirrored {
+                mirror(&mut d, &steps, Compute::Identical)
+            } else {
+                add(&mut d, pattern(&steps, 2.0, 40.0, Compute::Identical))
+            };
+            ok(&d, p);
+            let warning = d.feature(p).unwrap().warning();
+            if with_bore {
+                assert_eq!(warning, None);
+            } else {
+                assert_eq!(warning, Some(want.as_str()), "gespiegelt {mirrored}");
+                assert_eq!(volume(d.visible_bodies()[0].solid), before);
+            }
+        }
+    }
+}
+
 #[test]
 fn u5_the_faces_of_a_tapped_hole_are_repeated() {
     let mut d = Document::new();
@@ -858,6 +895,22 @@ fn meeting_another_thread_has_a_clear_error() {
     assert!(text.contains("anderes modelliertes Gewinde"), "{text}");
 }
 
+/// M-G2: Die Kopie endet genau dort, wo das andere Gewinde endet. Ihre Gänge liegen anders, zwischen
+/// beiden bliebe kein Material; auch das sagt die Meldung.
+#[test]
+fn ending_at_the_end_of_another_thread_has_a_clear_error() {
+    for mode in NEW {
+        let mut d = Document::new();
+        plate(&mut d);
+        let h = tapped_at(&mut d, &HERE, true, Some((5.0, 0.0)));
+        let m = upside_down(&mut d, h, mode);
+        let FeatureStatus::Error(text) = &d.feature(m).unwrap().status else {
+            panic!("{mode:?}: Fehler erwartet");
+        };
+        assert!(text.contains("anderes modelliertes Gewinde"), "{text}");
+    }
+}
+
 /// Kosmetisch und ohne Gewinde geht es genauso: Die Kopie auf sich selbst ist kein Fehler.
 #[test]
 fn a_smooth_hole_is_mirrored_onto_itself() {
@@ -925,4 +978,54 @@ fn optimized_patterns_do_not_multiply_the_work() {
     .unwrap();
     // Das Dokument selbst und je Anordnung eines.
     assert_eq!(recompute_runs() - before, 4);
+}
+
+// --- M-G3: Schritt „Gewinde“, Kopie genau auf dem Original ---
+
+/// In Fusion gemessen: Das Loch lässt sich dort nicht noch einmal schneiden (Fehler), der Zapfen
+/// bleibt ohne Fehler unverändert. „Optimiert“ zerstört in Fusion das Loch und lehnt den Zapfen ab;
+/// hier ist beides eine Meldung.
+#[test]
+fn a_thread_step_mirrored_onto_itself() {
+    for compute in [OPT, Compute::Identical, Compute::Adjusted] {
+        let mut d = Document::new();
+        plate(&mut d);
+        let steps = bore_and_thread(&mut d);
+        let before = bodies(&d);
+        let m = mirror_at(&mut d, 20.0, &steps, compute);
+        error(&d, m, "pattern-error-bore-on-itself");
+        assert_eq!(bodies(&d), before, "der Körper bleibt");
+
+        let mut d = Document::new();
+        plate(&mut d);
+        let steps = stud_and_thread(&mut d);
+        let before = bodies(&d);
+        let m = mirror_at(&mut d, 20.0, &steps, compute);
+        if compute == OPT {
+            error(&d, m, "pattern-error-thread-on-itself");
+        } else {
+            ok(&d, m);
+        }
+        assert_eq!(bodies(&d), before, "{compute:?}: unverändert");
+    }
+}
+
+/// Geht wenigstens eine Kopie, fällt nur die auf dem Original weg: 20, 50 und 80 an x = 50
+/// gespiegelt liegen auf sich selbst, die Bohrung bei 35 bekommt ihr Gegenstück.
+#[test]
+fn only_the_copy_on_the_original_is_left_out() {
+    for build in [bore_and_thread, stud_and_thread] {
+        let mut d = Document::new();
+        plate(&mut d);
+        let mut steps = build(&mut d);
+        let row = add(&mut d, pattern(&steps, 3.0, 30.0, Compute::Adjusted));
+        ok(&d, row);
+        let other = pin(&mut d, (35.0, 20.0), 2.0, 0.0, 10.0, BodyOp::Cut);
+        let before = volume(d.visible_bodies()[0].solid);
+        steps.extend([row, other]);
+        let m = mirror(&mut d, &steps, Compute::Adjusted);
+        ok(&d, m);
+        let gone = before - volume(d.visible_bodies()[0].solid);
+        assert!((gone - 125.664).abs() < 1e-2, "{gone}");
+    }
 }

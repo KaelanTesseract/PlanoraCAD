@@ -164,6 +164,34 @@ fn norm_sink(c: &ClearanceChoice, i: usize, bore: f64) -> Option<(f64, f64)> {
     sink.filter(|s| s.0 > bore)
 }
 
+/// Passungen, zu denen die Norm die Größe von `c` hat; alle, wenn sie die Größe gar nicht kennt.
+pub(crate) fn fits(c: &ClearanceChoice) -> Vec<Fit> {
+    let all = vec![Fit::Close, Fit::Normal, Fit::Loose];
+    let known = |f: &Fit| clearance(c.standard, c.fastener, &c.size, *f).is_some();
+    let some: Vec<Fit> = all.iter().copied().filter(known).collect();
+    if some.is_empty() { all } else { some }
+}
+
+/// Wie `c`, aber mit Maßen: Fehlt der Größe die Passung, gilt die erste vorhandene; gibt es die
+/// Größe nur mit einem anderen Kopf, gilt die kleinste dieses Kopfs. Eine Größe, die die Norm gar
+/// nicht kennt (aus einer Datei), bleibt.
+fn offered(mut c: ClearanceChoice) -> ClearanceChoice {
+    let fits = fits(&c);
+    if !fits.contains(&c.fit) {
+        c.fit = fits[0];
+    }
+    let heads = [
+        Fastener::SocketHead,
+        Fastener::Countersunk,
+        Fastener::HexHead,
+    ];
+    let sold = |f: Fastener| clearance_sizes(c.standard, f).contains(&c.size.as_str());
+    if !sold(c.fastener) && heads.into_iter().any(sold) {
+        c.size = smallest(c.standard, c.fastener);
+    }
+    c
+}
+
 /// Die kleinste Größe der Norm.
 fn smallest(s: ClearanceStandard, f: Fastener) -> String {
     let first = clearance_sizes(s, f).into_iter().next();
@@ -872,8 +900,10 @@ impl HoleValues {
     /// Wählt die Schraube und trägt ihre Maße ein. Ohne Normmaß beginnt die Senkung mit den
     /// Startmaßen; bei derselben Größe bleibt, was der Nutzer dort eingegeben hat. Eine unbekannte
     /// Schraube aus der Datei bringt ihre gespeicherten Maße mit; ändern sich an ihr nur
-    /// Schraubenart oder Passung, bleiben die Maße, wie sie sind.
+    /// Schraubenart oder Passung, bleiben die Maße, wie sie sind. Gibt es die Größe nur mit
+    /// anderer Passung oder anderem Kopf, weicht die Wahl aus ([`offered`]).
     pub(crate) fn set_clearance(&mut self, c: ClearanceChoice, scope: &ParamScope) {
+        let c = offered(c);
         if c == self.clearance {
             return;
         }
@@ -1102,6 +1132,28 @@ mod tests {
         v.set_clearance_standard(ClearanceStandard::Iso, &scope);
         assert_eq!(v.clearance, screw(Fastener::SocketHead, "M8", Fit::Normal));
         assert_eq!((v.clear_diameter.value, v.bore_diameter.value), (9.0, 15.0));
+    }
+
+    /// #12 gibt es nur mit Senkkopf, über 1 Zoll nur eine Passung: Kopf und Passung weichen aus,
+    /// statt die Maße der vorigen Schraube stehen zu lassen.
+    #[test]
+    fn screws_without_the_size_or_fit_move_on() {
+        let scope = ParamScope::default();
+        let inch = |fastener, size: &str, fit| ClearanceChoice {
+            standard: ClearanceStandard::Asme,
+            ..screw(fastener, size, fit)
+        };
+        let mut v = HoleValues::new(&scope, DEFAULT_DIAMETER, &Default::default());
+        v.set_tap(HoleTapKind::Clearance, &scope);
+        v.set_clearance(inch(Fastener::SocketHead, "1-1/4", Fit::Close), &scope);
+        assert_eq!(v.clearance.fit, Fit::Normal);
+        assert!((v.clear_diameter.value - 32.542).abs() < 1e-3);
+        assert!((v.bore_diameter.value - 50.8).abs() < 1e-9);
+        v.set_clearance(inch(Fastener::Countersunk, "#12", Fit::Normal), &scope);
+        assert!((v.sink_diameter.value - 11.125).abs() < 1e-3);
+        v.set_clearance(inch(Fastener::SocketHead, "#12", Fit::Normal), &scope);
+        assert_eq!(v.clearance.size, "#0");
+        assert!((v.clear_diameter.value - 0.076 * 25.4).abs() < 1e-9);
     }
 
     /// Eine Schraube aus der Datei, die die Norm nicht kennt: Andere Schraubenart und Passung

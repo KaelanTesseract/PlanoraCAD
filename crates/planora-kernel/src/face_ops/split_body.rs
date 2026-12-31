@@ -1,9 +1,10 @@
 //! Körper teilen (Teilprojekt 13, Etappe 3).
 
-use super::cutter::{Cutter, clear_marks};
+use super::cutter::{Cutter, clear_marks, cut_tag, reach_past};
 use super::error::FaceOpError;
+use super::free_split::{lengthened, split_by_sheet, too_short};
 use crate::BoolOp;
-use crate::boolean::{BooleanError, boolean, boolean_cancellable};
+use crate::boolean::{BooleanError, boolean, boolean_cancellable, budget};
 use crate::lumps::split_lumps;
 use crate::topology::Solid;
 use planora_math::Tolerance;
@@ -26,6 +27,20 @@ pub fn split_body(
     tol: &Tolerance,
     cancel: Option<&AtomicBool>,
 ) -> Result<BodySplit, FaceOpError> {
+    if let Some(sheet) = cutter.free_face() {
+        let _scope = budget::Scope::start(None, cancel);
+        let cap = cut_tag();
+        if extend && let Some(long) = lengthened(&sheet, reach_past(solid, &sheet, tol)) {
+            match split_by_sheet(solid, &long, &cap, tol) {
+                Err(FaceOpError::ToolTooShort) => {}
+                other => return other,
+            }
+        }
+        return match split_by_sheet(solid, &sheet, &cap, tol) {
+            Err(FaceOpError::ToolTooShort) if extend => Err(too_short()),
+            other => other,
+        };
+    }
     let tool = cutter.fill(solid, tol)?;
     let side = |op: BoolOp| -> Result<Vec<Solid>, FaceOpError> {
         let r = match cancel {

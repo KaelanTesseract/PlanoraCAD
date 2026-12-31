@@ -646,8 +646,9 @@ fn second_machine_shows_only_the_warning() {
 
 #[test]
 fn restored_warning_requests_a_repaint() {
-    // Nach Rückgängig sind die Texte wieder ungesetzt; das Neusetzen am Ende des Bildes bringt
-    // die Warnung zurück und fordert dafür ein weiteres Bild an (die Liste ist längst da).
+    // In einem aus dem Bild neu gerechneten Dokument sind die Texte wieder ungesetzt; das Neusetzen
+    // am Ende des Bildes bringt die Warnung zurück und fordert dafür ein weiteres Bild an (die
+    // Liste ist längst da).
     let mut saved = saved_doc(MISSING, &FontLibrary::bundled_only());
     open(&mut saved.w, &saved.path);
     let sk = saved.sketch;
@@ -662,6 +663,15 @@ fn restored_warning_requests_a_repaint() {
     quiet(&mut rig);
     assert_eq!(rig.tab().history().undo_len(), 1);
     rig.tab().undo().unwrap();
+    // Rückgängig übernimmt die unveränderte Skizze samt Warnung.
+    assert_eq!(
+        browser::sketch_row_warning(rig.st(), sk),
+        Some(font_warning(MISSING, 1))
+    );
+    let s = rig.st();
+    let again = planora_feature::Document::from_snapshot(s.document.snapshot(), s.chord_tolerance);
+    s.document = again.unwrap();
+    s.refresh();
     assert_eq!(
         browser::sketch_row_warning(rig.st(), sk),
         None,

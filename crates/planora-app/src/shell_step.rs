@@ -51,6 +51,15 @@ impl AppState {
         if self.document.feature(id).filter(shell).is_none() {
             return self.fail(FeatureError::UnknownFeature.to_string());
         }
+        // Erst prüfen, dann den Marker setzen: Ein Enter vor der fertigen Vorschau (zu dicke Wand)
+        // lässt das Dokument unberührt und das Fenster offen. Ein Schritt, der schon mit einem
+        // Fehler dasteht, darf bearbeitet werden.
+        let broken = |f: &planora_feature::Feature| matches!(f.status, FeatureStatus::Error(_));
+        if !self.document.feature(id).is_some_and(broken)
+            && let Err(e) = check_edit(&self.document, id, &step.kind(), &step.formulas, &[])
+        {
+            return self.fail(e);
+        }
         self.end_sketch_for(None)?;
         self.edit_marker_behind(id);
         self.apply_kind_edit(id, step.kind(), step.formulas, &[])

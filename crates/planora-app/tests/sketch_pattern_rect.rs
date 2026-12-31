@@ -223,6 +223,9 @@ impl Rig {
     /// zeigt).
     fn at_pixel(&mut self, p: Pos2) -> DVec2 {
         self.hover(p);
+        let over = self.ctx.layer_id_at(p);
+        let view = over.is_none_or(|l| l.order == egui::Order::Background);
+        assert!(view, "{p:?} liegt unter einem Feld: {over:?}");
         let se = self.st().sketch_session.as_ref().unwrap();
         se.draw_cursor.as_ref().expect("Zeiger").raw
     }
@@ -360,6 +363,8 @@ fn value_id(sk: &Sketch, id: PatternId, slot: PatternSlot) -> (ConstraintId, f64
 fn rect_pattern_previews_follows_fields_suppresses_by_click_and_is_one_step() {
     with_lang(&german(), || {
         let mut rig = Rig::new(&[]);
+        // Platz nach rechts: Das Muster reicht sonst unter das Skizzenfeld.
+        rig.st().camera_mut().target.x += 10.0;
         let ids = rig.sk().add_rectangle(v(0.0, 0.0), v(10.0, 5.0)).unwrap();
         rig.settle();
         let (px, _) = rig.pixels();
@@ -531,6 +536,8 @@ fn double_click_on_an_instance_corner_opens_the_pattern() {
 fn dragging_the_arrow_follows_the_projection_and_right_click_restores() {
     with_lang(&german(), || {
         let mut rig = Rig::new(&[]);
+        // Platz nach rechts: Das Muster reicht sonst unter das Skizzenfeld.
+        rig.st().camera_mut().target.x += 10.0;
         let ids = rig.sk().add_rectangle(v(0.0, 0.0), v(10.0, 5.0)).unwrap();
         rig.settle();
         let (px, per_px) = rig.pixels();

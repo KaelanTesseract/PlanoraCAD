@@ -37,6 +37,11 @@ pub fn title(plugins: &Plugins, key: &str) -> String {
     }
 }
 
+/// Kennung des Fensters zum Schlüssel `key`.
+pub(crate) fn window_id(key: &str) -> egui::Id {
+    egui::Id::unique(("planora_plugin_log", key))
+}
+
 /// Öffnet das Protokoll zu `key` (ist es schon offen, bleibt es, wie es ist).
 pub fn open(plugins: &mut Plugins, key: &str) {
     if !plugins.log_windows.iter().any(|w| w.key == key) {
@@ -71,7 +76,7 @@ pub fn show(ctx: &egui::Context, plugins: &mut Plugins) -> bool {
 
 /// Ein Fenster; `(offen lassen, gedrückt)`.
 fn show_one(ctx: &egui::Context, plugins: &mut Plugins, w: &mut LogWindow) -> (bool, bool) {
-    let (mut open, mut close) = (true, false);
+    let (mut open, mut close, mut esc) = (true, false, false);
     let title = title(plugins, &w.key);
     let mut min = w.min;
     let mut search = w.search.clone();
@@ -79,7 +84,7 @@ fn show_one(ctx: &egui::Context, plugins: &mut Plugins, w: &mut LogWindow) -> (b
     let key = w.key.clone();
     let response = Dialog::new(title, DialogSize::Wide)
         .dock_key("plugin_log")
-        .id(egui::Id::unique(("planora_plugin_log", &key)))
+        .id(window_id(&key))
         .center_on_open()
         .open(&mut open)
         .show_with_footer(
@@ -87,6 +92,7 @@ fn show_one(ctx: &egui::Context, plugins: &mut Plugins, w: &mut LogWindow) -> (b
             |ui| {
                 // Abgedockt kann dieser Teil in einem Bild mehrmals laufen: es gilt der letzte.
                 let mut actions = Vec::new();
+                esc |= crate::window_escape::pressed_for(ui, window_id(&key));
                 ui.horizontal(|ui| {
                     ui.label(tr!("plugin-log-min-level"));
                     egui::ComboBox::from_id_salt(("planora_plugin_log_level", &key))
@@ -156,5 +162,5 @@ fn show_one(ctx: &egui::Context, plugins: &mut Plugins, w: &mut LogWindow) -> (b
     }
     w.min = min;
     w.search = search;
-    (open && !close, acted)
+    (open && !close && !esc, acted)
 }

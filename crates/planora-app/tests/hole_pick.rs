@@ -4,8 +4,12 @@
 
 mod common;
 
+use common::mischfarbe::streaks;
+use common::vorschaubild::{Painter, SIZE};
 use egui::{Event, Modifiers, PointerButton, Pos2, Rect, pos2};
+use planora_app::extrude_dialog::ExtrudeForm;
 use planora_app::extrude_grip::Pointer;
+use planora_app::extrude_preview::ExtrudePreview;
 use planora_app::hole_dialog::{
     HoleExtentKind, HoleField, HoleForm, HolePlacementKind, HoleShapeKind, HoleTapKind,
 };
@@ -236,12 +240,32 @@ fn drilled() -> (AppState, FeatureId) {
 // ---- Vorauswahl -----------------------------------------------------------------------------
 
 #[test]
-fn nothing_selected_starts_empty_at_a_point() {
+fn nothing_selected_starts_empty_from_sketch() {
     let rig = Rig::new(quader());
-    assert_eq!(rig.f.placement_kind(), HolePlacementKind::AtPoint);
+    assert_eq!(rig.f.placement_kind(), HolePlacementKind::FromSketch);
     assert_eq!((rig.f.plane(), rig.f.point()), (None, None));
     assert_eq!(rig.f.active(), HoleField::Points);
+    assert!(rig.f.sketch_points().is_empty());
     assert!(rig.s.hole_grip.is_none());
+}
+
+/// Messung A1: Eine vorgewählte Kante wird übergangen, das Fenster öffnet leer.
+#[test]
+fn a_selected_edge_is_ignored() {
+    let mut s = quader();
+    let c = context();
+    for e in click_events(screen(&s, DVec3::new(30.0, 0.0, 40.0))) {
+        view_frame(&c, &mut s, e);
+    }
+    assert!(matches!(s.primary_pick(), Some(Pick::Edge(_))));
+    let mut rig = Rig::new(s);
+    assert_eq!(rig.f.placement_kind(), HolePlacementKind::FromSketch);
+    assert_eq!((rig.f.plane(), rig.f.point()), (None, None));
+    assert!(rig.f.sketch_points().is_empty());
+    // Der erste Klick auf eine Fläche bohrt dort „An Punkt“.
+    rig.click(DVec3::new(8.0, -5.0, 40.0));
+    assert_eq!(rig.f.placement_kind(), HolePlacementKind::AtPoint);
+    near(rig.origin(), DVec3::new(8.0, -5.0, 40.0));
 }
 
 #[test]
@@ -439,6 +463,14 @@ fn edges_become_references_with_the_present_distance() {
     rig.click(DVec3::new(30.0, 5.0, 40.0));
     assert!((d(&rig)[1] - 20.0).abs() < 0.01, "{:?}", rig.edges());
     near(rig.origin(), at);
+    // Je Bezug eine Maßlinie von der Bohrung zur Kante (A3).
+    let lines = rig.s.hole_pick.as_ref().unwrap().edge_lines.clone();
+    assert_eq!(lines.len(), 2);
+    for (l, d) in lines.iter().zip([25.0, 20.0]) {
+        near(l.from, at);
+        assert!((l.from.distance(l.to) - d).abs() < 0.01 && (l.distance - d).abs() < 0.01);
+    }
+    near(lines[0].to, DVec3::new(10.0, -30.0, 40.0));
     let second = rig.edges()[1].edge.clone();
     // Ein geänderter Abstand rückt die Bohrung; die nächste Kante misst von dort.
     assert!(rig.f.set_text(FieldKey::Abstand1, "15"));
@@ -595,16 +627,14 @@ fn grips_change_depth_and_diameter_and_replace_the_formula() {
     assert!(rig.f.set_text(FieldKey::Durchmesser, "4+4"));
     rig.window();
     assert_eq!(rig.f.spec(&rig.s).unwrap().formulas.len(), 2);
-    rig.drag(DEPTH, 22.0, Pointer::default());
+    rig.drag(DEPTH, 22.4, Pointer::default());
     let HoleExtent::Distance(depth) = rig.feature().extent else {
         panic!()
     };
-    assert!((depth - 22.0).abs() < 0.11, "{depth}");
-    let steps = depth * 10.0;
-    assert!((steps - steps.round()).abs() < 1e-6, "gerastert: {depth}");
+    // Schritt an diesem Zoom: 2 mm in der Tiefe, 5 mm im Durchmesser.
+    assert_eq!(depth, 22.0);
     rig.drag(DIAMETER, 14.0, Pointer::default());
-    let d = rig.feature().diameter;
-    assert!((d - 14.0).abs() < 0.11, "{d}");
+    assert_eq!(rig.feature().diameter, 15.0);
     assert!(rig.f.spec(&rig.s).unwrap().formulas.is_empty());
 }
 
@@ -617,7 +647,7 @@ fn esc_takes_back_only_the_drag() {
     let before = rig.f.spec(&rig.s).unwrap();
     // Zuerst nur ziehen: Die Tiefe hat sich wirklich geändert.
     let from = hole_grip::grip_point(&rig.s, SCREEN, DEPTH).unwrap();
-    let to = hole_grip::screen_for(&rig.s, SCREEN, DEPTH, from, 25.0).unwrap();
+    let to = hole_grip::screen_for(&rig.s, SCREEN, DEPTH, from, 24.0).unwrap();
     let held = |p, pressed| Pointer {
         down: true,
         pressed,
@@ -631,7 +661,7 @@ fn esc_takes_back_only_the_drag() {
     let HoleExtent::Distance(depth) = rig.feature().extent else {
         panic!()
     };
-    assert!((depth - 25.0).abs() < 0.11, "{depth}");
+    assert_eq!(depth, 24.0);
     let esc = Pointer {
         esc: true,
         ..held(to, false)
@@ -789,7 +819,7 @@ fn a_deleted_sketch_point_is_named_and_can_be_removed() {
     let mut rig = Rig::with(s, f);
     rig.settle_preview();
     assert_eq!(rig.error(), None);
-    rig.f.take_click(&rig.s, PlaneClick::View(gone));
+    // Messung A2: Beim Bearbeiten zählt das Fenster nur noch den vorhandenen Punkt.
     assert_eq!(rig.f.sketch_points(), [(sk, ids[0])]);
     rig.f
         .set_placement(HolePlacement::FromSketch(vec![(sk, ids[1])]));
@@ -1080,7 +1110,7 @@ fn the_diameter_grip_never_points_at_the_camera() {
         assert!(dir.dot(DVec3::Z).abs() < 1e-9, "quer zur Bohrung: {dir}");
         rig.drag(DIAMETER, 14.0, Pointer::default());
         let d = rig.feature().diameter;
-        assert!((d - 14.0).abs() < 0.11, "{yaw}/{pitch}: {d}");
+        assert_eq!(d, 15.0, "{yaw}/{pitch}: Schritt 5 mm");
         // Im Zug hält die Richtung.
         rig.window();
         let from = hole_grip::grip_point(&rig.s, SCREEN, DIAMETER).unwrap();
@@ -1208,7 +1238,8 @@ fn measured_distances_are_stored_as_shown() {
             };
             assert!((depth - shown(&rig, FieldKey::Tiefe)).abs() < 1e-12);
             assert!((h.diameter - shown(&rig, FieldKey::Durchmesser)).abs() < 1e-12);
-            assert!((h.diameter - 13.3).abs() < 0.12, "{}", h.diameter);
+            let unit = planora_i18n::current_unit().mm_per_unit();
+            assert!((h.diameter - 13.3).abs() < 2.6, "{} ({unit})", h.diameter);
         });
     }
 }
@@ -1229,7 +1260,8 @@ const POINT_B: DVec3 = DVec3::new(-10.0, 0.0, 40.0);
 fn a_sketch_point_without_a_face_switches_to_from_sketch() {
     let (s, sk, ids) = with_points();
     let mut rig = Rig::new(s);
-    assert_eq!(rig.f.placement_kind(), HolePlacementKind::AtPoint);
+    rig.f.set_placement_kind(HolePlacementKind::AtPoint);
+    rig.window();
     rig.click(POINT_A);
     assert_eq!(rig.f.placement_kind(), HolePlacementKind::FromSketch);
     assert_eq!(rig.f.sketch_points(), [(sk, ids[0])]);
@@ -1257,6 +1289,7 @@ fn remembered_points_do_not_block_the_switch() {
     let (other, po) = sketch(&mut s, xz, &[DVec2::new(3.0, 3.0)]);
     let mut rig = Rig::new(s);
     rig.f.toggle_sketch_point(&rig.s, other, po[0]).unwrap();
+    rig.f.set_placement_kind(HolePlacementKind::AtPoint);
     rig.window();
     let click = |sketch, point| PlaneClick::View(Pick::SketchPoint { sketch, point });
     // Kein Skizzenpunkt: Das erste Feature ist der Quader.
@@ -1354,4 +1387,175 @@ fn a_refused_click_does_not_switch() {
     rig.f.take_click(&rig.s, PlaneClick::View(wall));
     assert_eq!(rig.f.placement_kind(), HolePlacementKind::FromSketch);
     assert_eq!(rig.error(), Some(tr!("plane-face-not-flat")));
+}
+
+// ---- Handtest dev.10: Streifen in der roten Vorschau ---------------------------------------------
+
+/// Werkzeug und Lochwand liegen aufeinander, mit verschieden feinen Dreiecken: Die Mischfarbe der
+/// Wand ist trotzdem auf ganzer Breite gleich, in jeder Ansicht.
+#[test]
+fn the_red_preview_of_a_round_hole_has_no_streaks() {
+    for tap in [HoleTapKind::Simple, HoleTapKind::Tapered] {
+        let mut rig = Rig::new(quader());
+        rig.click(DVec3::new(0.0, 0.0, 40.0));
+        rig.f.set_extent(HoleExtentKind::All);
+        rig.f.set_tap(&rig.s, tap);
+        rig.window();
+        rig.settle_preview();
+        assert_eq!(rig.error(), None);
+        let o = rig.origin();
+        let pv = rig.s.extrude_preview.as_ref().unwrap();
+        for step in 0..12 {
+            let turn = f64::from(step) * 0.11;
+            let side = DVec3::new(turn.cos(), turn.sin(), 0.0);
+            let eye = o + side * 150.0 + DVec3::Z * 60.0;
+            let across = side.cross(DVec3::Z);
+            // Quer über die Wand, unter der halben Höhe.
+            let points: Vec<DVec3> = (-30..=30)
+                .map(|i| o + across * (f64::from(i) * 0.05) - DVec3::Z * 28.0)
+                .collect();
+            let gap = streaks(&pv.overlay(true, eye), eye, &points);
+            assert!(gap < 0.01, "{tap:?}, Ansicht {step}: {gap}");
+        }
+    }
+}
+
+/// Ausschneiden mit der Skizze `draw` auf der Oberseite des Quaders, 25 mm tief.
+fn cut_preview(draw: impl Fn(&mut planora_sketch::Sketch)) -> ExtrudePreview {
+    let mut s = quader();
+    let body = s.document.visible_bodies()[0].body;
+    let solid = s.document.body(body).unwrap();
+    let top = |f: &_| {
+        planora_sketch::plane_of_face(solid, *f).is_some_and(|p| p.z.z > 0.999 && p.origin.z > 1.0)
+    };
+    let (face, _) = solid.faces.iter().find(|(f, _)| top(f)).unwrap();
+    let face = FaceRef::from_face(solid, face, &Default::default()).unwrap();
+    let sk = s.add_sketch(SketchPlane::OnFace(face)).unwrap();
+    s.open_sketch(sk).unwrap();
+    draw(s.session_sketch_mut().unwrap().1);
+    s.close_sketch();
+    let mut spec = ExtrudeForm::new_create(&s, sk, None).spec(&s).unwrap();
+    spec.height = -25.0;
+    spec.options.op = BodyOp::Cut;
+    spec.options.participants = Participants::Fixed(vec![body]);
+    let mut pv = ExtrudePreview::new();
+    pv.request(&s, spec, None);
+    pv.settle(&s);
+    assert_eq!(pv.error(), None);
+    pv
+}
+
+/// Am echt gerenderten Bild: Wo gleich viele Flächen von Körper und Werkzeug liegen, ist die Farbe
+/// überall gleich, in jeder Ansicht, hell und dunkel. Dieselben Körper wie im Handtest.
+#[test]
+fn the_red_preview_has_one_color_per_stack_of_faces() {
+    let Some(mut painter) = Painter::new() else {
+        return;
+    };
+    let mut rig = Rig::new(quader());
+    rig.click(DVec3::new(0.0, 0.0, 40.0));
+    rig.f.set_tap(&rig.s, HoleTapKind::Tapered);
+    assert!(rig.f.set_text(FieldKey::Tiefe, "30"));
+    rig.window();
+    rig.settle_preview();
+    assert_eq!(rig.error(), None);
+    let shapes = [
+        ("NPT", rig.s.extrude_preview.take().unwrap()),
+        (
+            "Zylinder",
+            cut_preview(|k| {
+                let c = k.frame().to_local(DVec3::new(6.0, 4.0, 40.0));
+                let c = k.add_point(c.x, c.y).unwrap();
+                k.add_circle(c, 8.0).unwrap();
+            }),
+        ),
+        (
+            "Tasche",
+            cut_preview(|k| {
+                let corner = |x, y| k.frame().to_local(DVec3::new(x, y, 40.0)).truncate();
+                let (a, b) = (corner(-14.0, -7.0), corner(12.0, 8.0));
+                k.add_rectangle(a, b).unwrap();
+            }),
+        ),
+    ];
+    let mut bad = Vec::new();
+    for (name, pv) in &shapes {
+        for step in 0..12_i8 {
+            let (yaw, pitch) = (0.2 + f32::from(step) * 0.53, -1.1 + f32::from(step) * 0.2);
+            let target = glam::Vec3::new(0.0, 0.0, 25.0);
+            let mut cam = OrbitCamera::from_yaw_pitch(target, 75.0, yaw, pitch);
+            cam.set_viewport(SIZE as f32, SIZE as f32);
+            for (dark, back) in [(true, 0.35), (false, 0.9)] {
+                let o = pv.overlay(dark, cam.shading_eye().as_dvec3());
+                let (gap, compared) = painter.patches(&o, &cam, back);
+                assert!(compared > 5_000, "{name}, Ansicht {step}: {compared}");
+                if gap > 2 {
+                    bad.push(format!("{name}, Ansicht {step}, dunkel {dark}: {gap}"));
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
+}
+
+/// Kontrast zweier Farben (1…21, wie bei Text im Web).
+fn contrast(a: [f32; 3], b: [f32; 3]) -> f32 {
+    let linear = |v: f32| match v <= 0.04045 {
+        true => v / 12.92,
+        false => ((v + 0.055) / 1.055).powf(2.4),
+    };
+    let light =
+        |c: [f32; 3]| 0.2126 * linear(c[0]) + 0.7152 * linear(c[1]) + 0.0722 * linear(c[2]) + 0.05;
+    let (a, b) = (light(a), light(b));
+    a.max(b) / a.min(b)
+}
+
+/// Handtest dev.10, Teil 6: Im hellen Design standen die Körperkanten der Vorschau hellblau auf
+/// hellblau. Am gerenderten Bild: an jeder Körperkante liegt eine Farbe, die sich vom Körper abhebt.
+/// Das dunkle Design und das Rot des Werkzeugs bleiben.
+#[test]
+fn the_body_edges_of_the_preview_stand_out_in_the_light_design() {
+    use planora_app::extrude_preview::color_of;
+    use planora_feature::BodyOp;
+    let pv = cut_preview(|k| {
+        let c = k.frame().to_local(DVec3::new(6.0, 4.0, 40.0));
+        let c = k.add_point(c.x, c.y).unwrap();
+        k.add_circle(c, 8.0).unwrap();
+    });
+    let eye = DVec3::new(90.0, -80.0, 90.0);
+    let red = color_of(BodyOp::Cut, false);
+    let light = pv.overlay(false, eye);
+    let dark = pv.overlay(true, eye);
+    assert!(light.lines.iter().any(|v| v.color == red), "rote Kanten");
+    let plain = color_of(BodyOp::NewBody, true);
+    let kept = |c: [f32; 4]| c == red || c == plain;
+    assert!(
+        dark.lines.iter().all(|v| kept(v.color)),
+        "dunkel unverändert"
+    );
+
+    let Some(mut painter) = Painter::new() else {
+        return;
+    };
+    let target = glam::Vec3::new(0.0, 0.0, 25.0);
+    let mut cam = OrbitCamera::from_yaw_pitch(target, 110.0, 0.7, 0.5);
+    cam.set_viewport(SIZE as f32, SIZE as f32);
+    let with = painter.image(light.clone(), &cam, 0.93);
+    let mut bare = light;
+    bare.lines.clear();
+    let without = painter.image(bare, &cam, 0.93);
+    let rgb = |c: [u8; 4]| [c[0], c[1], c[2]].map(|v| f32::from(v) / 255.0);
+    // Bildpunkte der Körperkanten: wo die Linien etwas ändern, außerhalb des roten Werkzeugs.
+    let mut best: Vec<f32> = Vec::new();
+    for (a, b) in with.iter().zip(&without) {
+        let (a, b) = (rgb(*a), rgb(*b));
+        if b[0] < b[2] && a != b {
+            best.push(contrast(a, b));
+        }
+    }
+    best.sort_by(f32::total_cmp);
+    assert!(best.len() > 200, "{}", best.len());
+    // Die Ränder der Linien sind geglättet: Es zählt das kräftigste Viertel.
+    let strong = best[best.len() * 3 / 4];
+    assert!(strong > 3.0, "Kontrast der Kanten nur {strong}");
 }

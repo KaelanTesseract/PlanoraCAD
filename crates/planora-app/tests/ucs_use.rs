@@ -29,7 +29,7 @@ use planora_app::spun_profile_dialog::SpunField;
 use planora_app::state::{AppState, IncludePick, PickFilter, StandardPlane};
 use planora_app::surface_project_dialog::{self as spd, Field, ProjectKind, SurfaceDialog};
 use planora_app::ucs_dialog::{UcsDialog, UcsSlot};
-use planora_app::ucs_part::part_label;
+use planora_app::ucs_part::{ORIGIN, part_label};
 use planora_app::{browser, fonts, theme};
 use planora_feature::planes::{AxisRef, PathRef, PlaneBase, PlaneDef, PointRef, StdAxis};
 use planora_feature::points::{PointDef, PointFeature};
@@ -232,6 +232,39 @@ fn sketch_click(s: &mut AppState, p: DVec3) {
     });
 }
 
+/// Achse und Punkt des BKS `u` oder des Ursprungs ([`ORIGIN`]) als Bezug.
+fn axis_of(u: FeatureId, a: StdAxis) -> AxisRef {
+    match u {
+        ORIGIN => AxisRef::Standard(a),
+        _ => AxisRef::Ucs(u, a),
+    }
+}
+
+fn point_of(u: FeatureId) -> PointRef {
+    match u {
+        ORIGIN => PointRef::Origin,
+        _ => PointRef::Ucs(u),
+    }
+}
+
+fn include_of(u: FeatureId, part: UcsPart) -> IncludeRef {
+    match part {
+        UcsPart::Origin if u == ORIGIN => IncludeRef::Origin,
+        UcsPart::Axis(a) if u == ORIGIN => IncludeRef::Axis(a),
+        UcsPart::Origin => IncludeRef::UcsOrigin(u),
+        UcsPart::Axis(a) => IncludeRef::UcsAxis(u, a),
+        UcsPart::Plane(p) => IncludeRef::Plane(PlaneId::Ucs(u, p)),
+    }
+}
+
+fn curve_of(u: FeatureId, part: UcsPart) -> CurveSource {
+    match part {
+        UcsPart::Axis(a) if u == ORIGIN => CurveSource::OriginAxis(a),
+        UcsPart::Axis(a) => CurveSource::UcsAxis(u, a),
+        _ => CurveSource::UcsOrigin(u),
+    }
+}
+
 // ---- Felder der Fenster ----------------------------------------------------------------------
 
 /// Ein Bild des offenen Fensters: holt den Klick ab, meldet das Wahlfeld an und sagt, ob das Feld
@@ -261,11 +294,9 @@ fn field(
 /// Was ein Auswahlfeld der Konstruktionsfenster mit dem Kind `part` enthält.
 fn slot_value(kind: SlotKind, u: FeatureId, part: UcsPart) -> SlotValue {
     match part {
-        UcsPart::Origin => SlotValue::Point(PointRef::Ucs(u)),
-        UcsPart::Axis(a) if kind == SlotKind::Path => {
-            SlotValue::Path(PathRef::Axis(AxisRef::Ucs(u, a)))
-        }
-        UcsPart::Axis(a) => SlotValue::Axis(AxisRef::Ucs(u, a)),
+        UcsPart::Origin => SlotValue::Point(point_of(u)),
+        UcsPart::Axis(a) if kind == SlotKind::Path => SlotValue::Path(PathRef::Axis(axis_of(u, a))),
+        UcsPart::Axis(a) => SlotValue::Axis(axis_of(u, a)),
         UcsPart::Plane(p) => SlotValue::Base(PlaneBase::Ucs(u, p)),
     }
 }
@@ -400,7 +431,7 @@ fn revolve(name: &'static str, part: UcsPart, active: RevolveField) -> DialogFie
             match active {
                 RevolveField::Target(side) => f.target(side) == Some(&target(u)),
                 _ => {
-                    let a = AxisRef::Ucs(u, StdAxis::X);
+                    let a = axis_of(u, StdAxis::X);
                     *f.axis() == AxisChoice::Other(RevolveAxisRef::Axis(a))
                 }
             }
@@ -413,14 +444,14 @@ fn ucs(name: &'static str, part: UcsPart, slot: UcsSlot) -> DialogField {
         let mut d = UcsDialog::new();
         d.set_active(slot);
         let want = match part {
-            UcsPart::Axis(a) => Some(DirRef::Axis(AxisRef::Ucs(u, a))),
+            UcsPart::Axis(a) => Some(DirRef::Axis(axis_of(u, a))),
             UcsPart::Plane(p) => Some(DirRef::Plane(PlaneBase::Ucs(u, p))),
             UcsPart::Origin => None,
         };
         Box::new(move |s| {
             let _ = d.sync(s);
             if slot == UcsSlot::Snap {
-                d.snap() == Some(&SnapRef::Point(PointRef::Ucs(u)))
+                d.snap() == Some(&SnapRef::Point(point_of(u)))
             } else {
                 want.is_some() && d.axis(slot) == want.as_ref()
             }
@@ -433,6 +464,7 @@ fn pull(name: &'static str, part: UcsPart) -> DialogField {
     field(name, part, move |s, u| {
         s.pull_pick = Some(PullPick::new(PickField::Direction));
         let want = match part {
+            UcsPart::Axis(a) if u == ORIGIN => DirectionRef::Axis(a),
             UcsPart::Axis(a) => DirectionRef::UcsAxis(u, a),
             UcsPart::Plane(p) => DirectionRef::Plane(PlaneBase::Ucs(u, p)),
             UcsPart::Origin => unreachable!(),
@@ -964,14 +996,14 @@ fn sketch_fields() -> Vec<SketchField> {
             part: O,
             tool: ToolKind::Include3d,
             focus: |_| {},
-            filled: |s, u| included(s, &IncludeRef::UcsOrigin(u)),
+            filled: |s, u| included(s, &include_of(u, O)),
         },
         SketchField {
             name: "3D-Geometrie einbeziehen: X",
             part: X,
             tool: ToolKind::Include3d,
             focus: |_| {},
-            filled: |s, u| included(s, &IncludeRef::UcsAxis(u, StdAxis::X)),
+            filled: |s, u| included(s, &include_of(u, X)),
         },
         SketchField {
             name: "3D-Geometrie einbeziehen: XY",
@@ -992,14 +1024,14 @@ fn sketch_fields() -> Vec<SketchField> {
             part: O,
             tool: ToolKind::ProjectToSurface,
             focus: |s| focus_project(s, Field::Curves),
-            filled: |s, u| project(s).curves == [CurveSource::UcsOrigin(u)],
+            filled: |s, u| project(s).curves == [curve_of(u, O)],
         },
         SketchField {
             name: "Auf Fläche projizieren: Kurven (Achse)",
             part: X,
             tool: ToolKind::ProjectToSurface,
             focus: |s| focus_project(s, Field::Curves),
-            filled: |s, u| project(s).curves == [CurveSource::UcsAxis(u, StdAxis::X)],
+            filled: |s, u| project(s).curves == [curve_of(u, X)],
         },
         SketchField {
             name: "Auf Fläche projizieren: Richtung",
@@ -1030,7 +1062,7 @@ fn sketch_fields() -> Vec<SketchField> {
                 other => panic!("{other:?}"),
             },
             filled: |s, u| {
-                let want = SpunAxis::Ref(AxisRef::Ucs(u, StdAxis::X));
+                let want = SpunAxis::Ref(axis_of(u, StdAxis::X));
                 matches!(s.surface_dialog.as_ref(), Some(SurfaceDialog::Spun(d))
                     if d.axis.as_ref() == Some(&want))
             },
@@ -1295,4 +1327,129 @@ fn a_lost_child_plane_is_relinked_to_a_construction_plane() {
     s.close_sketch();
     let deps = s.document.feature(sk).unwrap().kind.weak_dependencies();
     assert!(deps.contains(&other), "{deps:?}");
+}
+
+// ---- Punkt und Achsen des Ursprungs (Handtest dev.10, Teil 3) ------------------------------------
+
+/// Leeres Modell mit aufgeklapptem Ordner „Ursprung“.
+fn origin_scene() -> AppState {
+    let mut s = AppState::new();
+    look(&mut s);
+    s.tree_folders.set_open(browser::Folder::Origin, true);
+    s
+}
+
+/// Jedes Feld, das Punkt oder Achse eines BKS nimmt, nimmt auch die des Ursprungs, aus dem Baum
+/// (ohne auf das Auge zu achten) und eingeblendet in der Ansicht; gespeichert wird der alte Bezug.
+#[test]
+fn every_dialog_field_takes_the_origin_point_and_axes() {
+    let mut seen = 0;
+    for f in dialog_fields() {
+        if matches!(f.part, UcsPart::Plane(_)) {
+            continue;
+        }
+        seen += 1;
+        let mut s = origin_scene();
+        let mut probe = (f.open)(&mut s, ORIGIN);
+        probe(&mut s);
+        tree_click(&mut s, f.part);
+        assert_eq!(s.primary_pick(), None, "{}: füllt statt zu wählen", f.name);
+        assert!(probe(&mut s), "{}: Klick im Baum", f.name);
+
+        let mut s = origin_scene();
+        let mut probe = (f.open)(&mut s, ORIGIN);
+        probe(&mut s);
+        let child = PlaneClick::View(Pick::UcsPart(ORIGIN, f.part));
+        let hit = |s: &AppState| {
+            let filter = match (s.pull_pick.as_ref(), s.plane_pick.as_ref()) {
+                (Some(p), _) => pull_pick::filter_for(p.field),
+                (None, Some(p)) => p.filter,
+                _ => panic!("kein Wahlfeld angemeldet"),
+            };
+            s.plane_click_at(screen(s, spot(f.part) - AT), VIEW, filter)
+        };
+        assert_ne!(hit(&s), Some(child), "{}: ausgeblendet", f.name);
+        s.set_ucs_part_shown(ORIGIN, f.part, true);
+        assert_eq!(hit(&s), Some(child), "{}: Ansicht", f.name);
+        s.plane_pick
+            .get_or_insert(bare_pick(PickFilter::BASES))
+            .clicked = Some(child);
+        assert!(probe(&mut s), "{}: Klick in der Ansicht", f.name);
+    }
+    assert!(seen > 10, "{seen}");
+}
+
+#[test]
+fn every_sketch_field_takes_the_origin_axes_from_the_tree() {
+    for f in sketch_fields() {
+        // „Auf Fläche projizieren“ nimmt den Ursprungspunkt auch in der Ansicht nicht.
+        if matches!(f.part, UcsPart::Plane(_)) || f.name == "Auf Fläche projizieren: Kurven" {
+            continue;
+        }
+        let mut s = origin_scene();
+        open_with(&mut s, f.tool);
+        (f.focus)(&mut s);
+        tree_click(&mut s, f.part);
+        assert!((f.filled)(&s, ORIGIN), "{}: {:?}", f.name, s.message);
+    }
+}
+
+/// „Projizieren“ nimmt Punkt und Achse des Ursprungs und eines BKS aus dem Baum.
+#[test]
+fn project_takes_point_and_axis_from_the_tree() {
+    for part in [O, X] {
+        for of_ucs in [false, true] {
+            let (mut s, u) = if of_ucs {
+                scene()
+            } else {
+                (origin_scene(), ORIGIN)
+            };
+            open_with(&mut s, ToolKind::Project);
+            tree_click(&mut s, part);
+            let copies = &s.sketch_draft.as_ref().unwrap().copies;
+            let want = CopySource::Projected(include_of(u, part));
+            assert_eq!(copies.len(), 1, "{part:?}, BKS: {of_ucs}");
+            assert_eq!(copies[0].source, want);
+        }
+    }
+}
+
+/// Ohne wartendes Feld wählt der Klick; das Auge zeigt und verbirgt, auch über den Ordner; jede
+/// Änderung ist rückgängig zu machen.
+#[test]
+fn origin_rows_select_and_have_an_eye() {
+    let mut s = origin_scene();
+    let mut ui = Ui::new();
+    for _ in 0..3 {
+        ui.frame(vec![], &mut |u| browser::show(u, &mut s));
+    }
+    let rows: Vec<String> = browser::row_rects(&ui.ctx)
+        .into_iter()
+        .map(|(n, _)| n)
+        .collect();
+    let at = rows.iter().position(|n| n == "O").expect("Zeile „O“");
+    let want = ["O", "X", "Y", "Z", "XY-Ebene", "XZ-Ebene", "YZ-Ebene"];
+    assert_eq!(rows[at..at + 7], want, "Reihenfolge wie in Fusion");
+    for part in [O, X] {
+        tree_click(&mut s, part);
+        assert_eq!(s.primary_pick(), Some(Pick::UcsPart(ORIGIN, part)));
+        assert!(s.ucs_part_highlighted(ORIGIN, part));
+    }
+    let shown = |s: &AppState| (s.ucs_origins().len(), s.ucs_axis_segments().len());
+    assert_eq!(shown(&s), (0, 0), "anfangs aus");
+    s.set_ucs_part_shown(ORIGIN, X, true);
+    assert_eq!(shown(&s), (0, 1));
+    let (_, axis, a, b) = s.ucs_axis_segments()[0];
+    assert_eq!(axis, StdAxis::X);
+    assert!((a + b).length() < 1e-9 && a.y.abs() + a.z.abs() < 1e-9);
+    // Das Auge am Ordner: etwas ist an, also alles aus; dann alles an.
+    s.toggle_folder_hidden(browser::Folder::Origin);
+    assert_eq!(shown(&s), (0, 0));
+    s.toggle_folder_hidden(browser::Folder::Origin);
+    assert_eq!(shown(&s), (1, 3));
+    assert_eq!(s.origin_plane_rects().len(), 3);
+    let snap = s.snapshot();
+    let mut back = AppState::new();
+    back.restore_document(snap).unwrap();
+    assert_eq!(shown(&back), (1, 3));
 }

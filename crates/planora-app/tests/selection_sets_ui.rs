@@ -729,3 +729,77 @@ fn set_warning_is_resolved_once_per_state() {
     win.settle(st(&mut w));
     assert_eq!(st(&mut w).set_missing_misses(), start + 2, "Browser");
 }
+
+/// Welche Ecke des Quaders `b` ist es (je Achse oben oder unten)?
+fn corner(s: &AppState, b: usize, edge: Id<planora_kernel::Edge>, end: bool) -> [bool; 3] {
+    let solid = &s.bodies[b].solid;
+    let e = solid.edges.get(edge).unwrap();
+    let v = if end { e.end } else { e.start };
+    let p = solid.vertices.get(v).unwrap().point;
+    let (lo, hi) = s.bodies[b].bounds;
+    let mid = (lo + hi) * 0.5;
+    [p.x > mid.x, p.y > mid.y, p.z > mid.z]
+}
+
+/// 4836: Eine Körperecke im Auswahlsatz (Kante und Ende) trifft nach einer Neuberechnung dieselbe
+/// Ecke: Bei einem Quader, dessen Breite sich ändert, bleibt jede der 24 Wahlen auf ihrer Ecke.
+/// (Nicht nachstellbar; abgesichert. Ein Kippen des Endes bei umgekehrter Kantenrichtung bräuchte
+/// einen Ortspunkt je Ecke im Dateiformat und ist deshalb nicht geändert.)
+#[test]
+fn a_set_vertex_keeps_its_corner_after_a_recompute() {
+    let mut w = ws();
+    let p = st(&mut w).add_parameter().unwrap();
+    set_param(st(&mut w), p, "Breite", "40");
+    let q = st(&mut w)
+        .create_box_with(
+            DVec3::new(40.0, 20.0, 10.0),
+            [(FieldKey::Breite, "Breite".to_string())]
+                .into_iter()
+                .collect::<Formulas>(),
+        )
+        .unwrap();
+    observe(&mut w);
+    let s = st(&mut w);
+    let b = body_of(s, q);
+    let edges: Vec<_> = s.bodies[b].solid.edges.iter().map(|(id, _)| id).collect();
+    assert_eq!(edges.len(), 12);
+    let mut sets = Vec::new();
+    for &edge in &edges {
+        for end in [false, true] {
+            let want = corner(s, b, edge, end);
+            let pick = Pick::Vertex { body: b, edge, end };
+            let id = s.create_selection_set_of(&[pick]).unwrap();
+            sets.push((id, want));
+        }
+    }
+    set_param(s, p, "Breite", "60");
+    observe(&mut w);
+    let s = st(&mut w);
+    let b = body_of(s, q);
+    for (id, want) in sets {
+        let (picks, missing) = s.resolve_set(id);
+        assert_eq!(missing, 0);
+        let [Pick::Vertex { body, edge, end }] = picks[..] else {
+            panic!("{picks:?}")
+        };
+        assert_eq!(corner(s, body, edge, end), want);
+        assert_eq!(body, b);
+    }
+}
+
+/// 4837: Ursprungsachsen sind in der Ansicht nicht wählbar (es gibt kein `Pick` dafür); ein Satz
+/// aus einer Datei mit einer solchen Achse löst sie zu nichts auf, ohne sie als verloren zu zählen.
+#[test]
+fn an_origin_axis_in_a_set_is_skipped_without_a_warning() {
+    let mut w = ws();
+    st(&mut w).create_box(DVec3::splat(10.0)).unwrap();
+    observe(&mut w);
+    let s = st(&mut w);
+    let id = s.create_selection_set_of(&[Pick::Body(0)]).unwrap();
+    let mut items = s.document.selection_sets().get(id).unwrap().items.clone();
+    items.push(SetItem::OriginAxis(planora_feature::planes::StdAxis::X));
+    assert!(s.document.update_selection_set(id, items));
+    let (picks, missing) = s.resolve_set(id);
+    assert_eq!(picks, vec![Pick::Body(0)]);
+    assert_eq!(missing, 0, "nicht gewählt und nicht verloren");
+}

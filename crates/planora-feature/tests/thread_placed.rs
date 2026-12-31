@@ -479,6 +479,7 @@ fn a_later_step_on_the_scaled_wall_takes_the_line() {
             extent: HoleExtent::Distance(depth),
             flip: false,
             participants: Participants::Auto,
+            kept: Vec::new(),
         }))
     };
     let h = add(&mut d, "Bohrung", hole(8.0, 20.0));
@@ -538,6 +539,7 @@ fn through(d: &Document, r: BodyRef, x: f64, y: f64, tap: HoleTap) -> FeatureKin
         extent: HoleExtent::All,
         flip: false,
         participants: Participants::Auto,
+        kept: Vec::new(),
     }))
 }
 

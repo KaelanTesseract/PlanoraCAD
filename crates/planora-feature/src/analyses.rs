@@ -719,7 +719,7 @@ pub fn section_base_frame(
 /// der Anzeige oder vom Anklicken, und ergibt beim Laden denselben Schnitt. (Das Rechteck einer
 /// Konstruktionsebene in der App nimmt dieselbe Hüllquader-Regel, aber am Anzeigenetz; bei
 /// geradem Rand sind beide gleich, bei rundem Rand können sie um die Sehnenabweichung
-/// auseinanderliegen.) Teuer (zerlegt den ganzen Körper): Die App merkt sie sich je Körperstand.
+/// auseinanderliegen.) Die App merkt sie sich je Körperstand.
 /// `None`, wenn die Fläche fehlt oder kein Netz hat.
 pub fn section_face_anchor(
     solids: &[&planora_kernel::Solid],

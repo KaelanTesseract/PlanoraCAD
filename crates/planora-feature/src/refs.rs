@@ -440,6 +440,7 @@ pub(crate) fn edge_uses(solid: &Solid) -> EdgeUses {
 /// wenn keine angrenzende Fläche diese Marke trägt.
 pub fn first_face(solid: &Solid, edge: Id<Edge>, r: &FaceRef) -> Option<Id<Face>> {
     let tag = r.tag();
+    solid.edges.get(edge)?;
     edge_uses(solid)
         .get(&edge)?
         .iter()

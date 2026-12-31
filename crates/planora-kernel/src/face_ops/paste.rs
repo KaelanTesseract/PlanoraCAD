@@ -12,9 +12,9 @@ use super::split_body::split_body;
 use crate::blend::topo::outward_normal;
 use crate::blend::{BlendEdge, BlendKind, BlendRequest, blend};
 use crate::boolean::{BoolOp, BooleanError, boolean, face_box, face_geom, face_probe_point};
-use crate::geometry::Surface;
+use crate::geometry::{Curve, Surface};
 use crate::ids::Id;
-use crate::lumps::split_lumps;
+use crate::lumps::{copy_shells, split_lumps};
 use crate::primitives::make_box;
 use crate::topology::{Edge, Face, FaceTag, Loop, Solid, edge_uses};
 use crate::validate::validate_with;
@@ -155,7 +155,7 @@ enum Shape {
         /// tangential, das lässt sich nicht verrechnen.
         core: Option<Box<Solid>>,
         /// Verlängert; `None`: Das ging nicht.
-        long: Option<Solid>,
+        long: Option<Box<Solid>>,
         ways: Vec<Way>,
         rounds: Vec<RimRound>,
         /// Richtungen der offenen Ränder ohne Rundung.
@@ -285,7 +285,7 @@ impl Source {
                 && group.contains(&a)
                 && !group.contains(&b)
             {
-                let e = Id::from_index(i);
+                let e = solid.edges.nth(i);
                 rims.push((e, a, b, bend(solid, e, a)));
             }
         }
@@ -399,7 +399,7 @@ impl Source {
         let mut lids: Vec<(Id<Face>, Loop)> = Vec::new();
         let mut bare: HashSet<Id<Edge>> = HashSet::new();
         for (i, uses) in edge_uses(s).iter().enumerate() {
-            if gaps.contains(&Id::from_index(i)) {
+            if gaps.contains(&s.edges.nth(i)) {
                 continue;
             }
             let inside = uses.iter().filter(|(f, ..)| set.contains(f)).count();
@@ -407,7 +407,7 @@ impl Source {
                 (0, _) => {}
                 (n, all) if n == all => {}
                 (1, 2) => {
-                    bare.insert(Id::from_index(i));
+                    bare.insert(s.edges.nth(i));
                 }
                 _ => return None,
             }
@@ -503,7 +503,7 @@ impl Source {
             self.solid.clone()
         };
         let in_group = |f: &Face| {
-            number(f.tag.as_ref()).is_some_and(|n| self.group.contains(&Id::from_index(n)))
+            number(f.tag.as_ref()).is_some_and(|n| self.group.contains(&self.solid.faces.nth(n)))
         };
         let holds_group = |s: &Solid| s.faces.iter().any(|(_, f)| in_group(f));
         let mut pieces = split_lumps(&base, tol);
@@ -597,7 +597,10 @@ impl Source {
                     break;
                 };
                 ways.push(way);
-                long = long.and_then(|s| pushed(s, n, way, reach, tol));
+                long = long.and_then(|s| {
+                    let tipped = cut.then(|| tipped(&s, way, reach, tol)).flatten();
+                    tipped.or_else(|| pushed(s, n, way, reach, tol))
+                });
             }
         }
         let mut rounds: Vec<RimRound> = Vec::new();
@@ -635,7 +638,7 @@ impl Source {
             cut,
             short,
             core: core.filter(|_| !rounds.is_empty()).map(Box::new),
-            long,
+            long: long.map(Box::new),
             ways,
             rounds,
             sharp,
@@ -655,7 +658,7 @@ impl Source {
             // Nur was glatt in den Nachbarn läuft; eine gerundete Ecke der Wand steht quer zum Rand.
             let round = |f: &Id<Face>| {
                 number(short.faces[*f].tag.as_ref()).is_some_and(|n| {
-                    let smooth = |r: &Rim| r.1 == Id::from_index(n) && r.3 == Bend::Smooth;
+                    let smooth = |r: &Rim| r.1.index() == n && r.3 == Bend::Smooth;
                     self.rims.iter().any(smooth)
                 })
             };
@@ -752,6 +755,84 @@ fn lid_way(s: &Solid, id: Id<Face>, tol: &Tolerance) -> Option<Way> {
     Some(Way::Straight { from, dir })
 }
 
+/// Das Werkzeug eines Kegellochs, das sich zum Deckel hin verjüngt, bis in seine Spitze verlängert:
+/// Liegt sie an der neuen Lage im Material, läuft das Loch dort aus wie in Fusion (M-F3). `None`:
+/// Die Spitze liegt weiter weg als `reach`, oder an den Deckel grenzt mehr als ein Kegel.
+fn tipped(s: &Solid, way: Way, reach: f64, tol: &Tolerance) -> Option<Solid> {
+    let Way::Straight { from, dir } = way else {
+        return None;
+    };
+    let uses = edge_uses(s);
+    let on = |f: &Face| f.surface.implicit(from).abs() <= tol.linear * 100.0;
+    let mut lids = s.faces.iter().filter(|(_, f)| is_lid(f) && on(f));
+    let (lid, face) = lids.next()?;
+    if lids.next().is_some() || !face.inner.is_empty() {
+        return None;
+    }
+    // Ein ganzer Kreis, an dem genau eine Wand endet.
+    let [ring] = face.outer.half_edges[..] else {
+        return None;
+    };
+    let wall = uses[ring.edge.index()]
+        .iter()
+        .map(|u| u.0)
+        .find(|f| *f != lid)?;
+    let Surface::Cone {
+        frame,
+        radius,
+        slope,
+    } = &s.faces[wall].surface
+    else {
+        return None;
+    };
+    let apex = frame.origin - frame.z * (radius / slope);
+    let height = (apex - from).dot(dir);
+    if height <= tol.linear || height > reach || frame.z.dot(dir).abs() < 1.0 - 1e-9 {
+        return None;
+    }
+    // Der Kreis schrumpft auf die Spitze, die Nähte laufen bis zu ihr weiter.
+    let mut out = s.clone();
+    let on_ring = out.edges[ring.edge].start;
+    out.vertices[on_ring].point = apex;
+    let seams: Vec<Id<Edge>> = out
+        .edges
+        .iter()
+        .filter(|(id, e)| *id != ring.edge && (e.start == on_ring || e.end == on_ring))
+        .map(|(id, _)| id)
+        .collect();
+    for id in seams {
+        let e = &mut out.edges[id];
+        let Curve::Line { origin, dir } = &e.curve else {
+            return None;
+        };
+        let t = (apex - *origin).dot(*dir) / dir.length_squared();
+        if e.start == on_ring {
+            e.t0 = t;
+        } else {
+            e.t1 = t;
+        }
+    }
+    let loops = &mut out.faces[wall];
+    for l in std::iter::once(&mut loops.outer).chain(&mut loops.inner) {
+        l.half_edges.retain(|h| h.edge != ring.edge);
+    }
+    if out.faces[wall]
+        .inner
+        .iter()
+        .any(|l| l.half_edges.is_empty())
+    {
+        return None;
+    }
+    let along = |p: DVec3| (p - frame.origin).dot(frame.z);
+    if let Some(patch) = &mut out.faces[wall].patch {
+        patch.v0 = patch.v0.min(along(apex));
+        patch.v1 = patch.v1.max(along(apex));
+    }
+    let kept: Vec<Id<Face>> = face_ids(&out).into_iter().filter(|f| *f != lid).collect();
+    let out = copy_shells(&out, &[&kept]);
+    validate_with(&out, tol).is_ok().then_some(out)
+}
+
 /// Der Körper mit seinem `n`-ten Deckel weit draußen.
 fn pushed(s: Solid, n: usize, way: Way, reach: f64, tol: &Tolerance) -> Option<Solid> {
     // Die schon verschobenen Deckel liegen woanders, ihre Reihenfolge kann sich ändern: Gesucht
@@ -785,6 +866,7 @@ fn pushed(s: Solid, n: usize, way: Way, reach: f64, tol: &Tolerance) -> Option<S
             let plane = Frame::from_origin_normal(from + dir * far, dir);
             let details = Details::find(&s, tol).without_chamfers();
             super::edit::check_input(&s, &lids).ok()?;
+            super::edit::check_round(&s).ok()?;
             replace_with(&s, &lids, ReplaceTarget::Plane(plane), &details, tol, None)
         }
         Way::Ring => {
@@ -976,7 +1058,7 @@ impl PasteTool {
                 (_, true) => (b, a),
                 _ => continue,
             };
-            let edge = Id::from_index(i);
+            let edge = body.edges.nth(i);
             let e = &body.edges[edge];
             let p = e.curve.point(0.5 * (e.t0 + e.t1));
             let n = outward_normal(&body.faces[other], p);

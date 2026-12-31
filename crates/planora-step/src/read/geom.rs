@@ -19,7 +19,7 @@ use crate::read::error::StepReadError;
 use crate::read::index::{RefPath, StepFile};
 use crate::read::spline::{
     clamp_knots, expand_knots, extrusion, finish_nurbs_surface, implicit_knots, normalize_weights,
-    revolution_trimmed,
+    oval_from_nurbs, revolution_trimmed,
 };
 use crate::read::units::Units;
 use crate::read::value::{Entity, Value};
@@ -810,6 +810,9 @@ impl<'f> Resolver<'f> {
             .unzip();
         let ns = NurbsSurface::new(du, dv, ku2, kv2, nu2, nv2, control, weights)
             .map_err(|err| self.not_taken(id, &what, err))?;
+        if let Some((surface, flipped)) = oval_from_nurbs(&ns) {
+            return Ok(SurfaceGeom::Ready { surface, flipped });
+        }
         let (surface, swapped) = finish_nurbs_surface(ns, self.units.weld_tol_mm())
             .map_err(|Skip(m)| self.not_taken(id, &what, m))?;
         Ok(SurfaceGeom::Ready {

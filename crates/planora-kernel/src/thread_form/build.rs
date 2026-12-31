@@ -54,8 +54,8 @@ pub(super) struct ThreadFaces {
 }
 
 /// Freier Gewindekörper von `z0` bis `z1` in `frame`. Beim Innengewinde ist es der Kern, der im
-/// Loch steckt. In der Höhe `anchor` liegt außen die Mitte der Spitze, innen die Mitte der Nut auf
-/// der +Y-Achse.
+/// Loch steckt. In der Höhe `anchor` liegt die Mitte der Nut auf der −Y-Achse, außen also die Mitte
+/// der Spitze auf der +Y-Achse (Fusion, T-D5).
 pub fn thread_body(
     form: &ThreadForm,
     frame: &Frame,
@@ -230,7 +230,13 @@ impl Builder<'_> {
     }
 
     fn section(&self, solid: &mut Solid, z: f64) -> Result<Section, ThreadFormError> {
-        let angle = (FRAC_PI_2 + self.turn(z - self.anchor)).rem_euclid(TAU);
+        // Beim Winkel 0 liegt außen die Spitze auf der X-Achse, innen die Nut.
+        let base = if self.form.is_internal() {
+            -FRAC_PI_2
+        } else {
+            FRAC_PI_2
+        };
+        let angle = (base + self.turn(z - self.anchor)).rem_euclid(TAU);
         let o = &self.outline;
         let corners = o
             .corners()
@@ -262,12 +268,18 @@ impl Builder<'_> {
     }
 
     /// Weg von der Höhe `z0` zur Höhe `z1`; die Drehung zählt ab der Höhe `base`.
-    fn climb(&self, knots: &KnotVector, base: f64, [z0, z1]: [f64; 2]) -> Climb {
+    fn climb(
+        &self,
+        knots: &KnotVector,
+        base: f64,
+        [z0, z1]: [f64; 2],
+    ) -> Result<Climb, ThreadFormError> {
         let height = |x: f64| z0 * (1.0 - x) + z1 * x;
-        Climb {
-            turn: interpolate(knots, |x| DVec2::from_angle(self.turn(height(x) - base))),
+        let turn = |x: f64| DVec2::from_angle(self.turn(height(x) - base));
+        Ok(Climb {
+            turn: interpolate(knots, turn).map_err(out_of_range)?,
             height: greville(knots).into_iter().map(height).collect(),
-        }
+        })
     }
 
     /// Schraubenlinie durch den Umrisspunkt `p`. Kanten und Flächenränder kommen beide von hier
@@ -292,7 +304,7 @@ impl Builder<'_> {
         to: &Section,
         at_end: [bool; 2],
     ) -> Result<[Id<Face>; 4], ThreadFormError> {
-        let climb = self.climb(&self.along, from.z, [from.z, to.z]);
+        let climb = self.climb(&self.along, from.z, [from.z, to.z])?;
         let mut rails = Vec::with_capacity(4);
         for (i, p) in self.outline.corners().into_iter().enumerate() {
             let curve = self.curve(&self.along, self.helix(p, from, &climb))?;
@@ -375,8 +387,8 @@ impl Builder<'_> {
     ) -> Result<(Surface, UvRect, Option<FaceTag>), ThreadFormError> {
         let overhang = 0.5 * OVERHANG * self.form.pitch;
         let short = even_knots(1).map_err(out_of_range)?;
-        let before = self.climb(&short, from.z, [from.z - overhang, from.z]);
-        let after = self.climb(&short, from.z, [to.z, to.z + overhang]);
+        let before = self.climb(&short, from.z, [from.z - overhang, from.z])?;
+        let after = self.climb(&short, from.z, [to.z, to.z + overhang])?;
         let points = &self.outline.flanks[flank];
         let mut control = Vec::new();
         let mut rows = 0;

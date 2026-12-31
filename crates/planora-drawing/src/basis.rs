@@ -23,8 +23,14 @@ impl Basis {
             ViewKind::Right => (v(-1.0, 0.0, 0.0), v(0.0, 0.0, 1.0)),
             ViewKind::Top => (v(0.0, 0.0, -1.0), v(0.0, 1.0, 0.0)),
             ViewKind::Bottom => (v(0.0, 0.0, 1.0), v(0.0, -1.0, 0.0)),
-            ViewKind::Isometric => {
-                let d = v(-1.0, 1.0, -1.0).normalize();
+            ViewKind::Isometric | ViewKind::Corner(_) => {
+                // Auge in der Ecke; (1, −1, 1) ist die übliche Isometrie von vorn rechts oben.
+                let sign = |on: bool| if on { 1.0 } else { -1.0 };
+                let eye = match kind {
+                    ViewKind::Corner(c) => v(sign(c.right), -sign(c.front), sign(c.above)),
+                    _ => v(1.0, -1.0, 1.0),
+                };
+                let d = (-eye).normalize();
                 let eye = -d;
                 let z = v(0.0, 0.0, 1.0);
                 (d, (z - eye * z.dot(eye)).normalize())

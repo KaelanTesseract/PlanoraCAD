@@ -150,6 +150,7 @@ fn track(d: &mut Document) -> PatternLayout {
             .map(|curve| AxisEdgeRef::Sketch { sketch, curve })
             .to_vec(),
         flip: false,
+        closed: false,
         count: 4.0,
         spread: Spread::Spacing,
         value: 20.0,

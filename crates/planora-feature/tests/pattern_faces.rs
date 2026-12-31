@@ -275,6 +275,21 @@ fn optimized_bosses_keep_a_later_bore() {
     };
     check(later(10.0, true, bore), (41742.439, 15));
     check(later(6.0, true, bore), (34116.289, 17));
+    // k2: Vom kopierten Zapfen bleibt genau die Höhe der Fußrundung, sein Mantel entfällt. Fusion
+    // hat 16 Flächen; hier drei mehr, weil die aufgesetzte Stufe (anders als dort) bündige
+    // Seiten behält: 11 statt 8 Flächen schon an der leeren Platte.
+    let mut d = Document::new();
+    step_plate(&mut d, 18.0);
+    expect(&d, &[(56000.0, 11)]);
+    let (d, id) = later(18.0, true, bore);
+    ok(&d, id);
+    let all = d.visible_bodies();
+    // `expect` misst am Netz (0,1 mm³ daneben), hier genau.
+    let v = planora_measure::mass_properties(all[0].solid, 1e-9, &|| false)
+        .unwrap()
+        .volume;
+    assert!((v - 56994.741).abs() < 0.002, "{v}");
+    expect(&d, &[(56994.741, 16 + 3)]);
     check(later(10.0, true, deep), (42017.329, 16));
     check(later(6.0, false, bore), (34046.748, 15));
     check(later(10.0, false, deep), (41947.787, 14));
@@ -463,6 +478,7 @@ fn faces_of_a_drilled_hole() {
         extent: HoleExtent::Distance(5.0),
         flip: false,
         participants: Participants::Auto,
+        kept: Vec::new(),
     };
     let h = add(&mut d, FeatureKind::Hole(Box::new(hole)));
     ok(&d, h);
@@ -475,4 +491,238 @@ fn faces_of_a_drilled_hole() {
     let id = add(&mut d, faces(vec![p], 3.0, 30.0));
     ok(&d, id);
     expect(&d, &[(40000.0 - 3.0 * one, 12)]);
+}
+
+/// Teilt vor dem Schritt `before` die Flächen `faces` des Körpers `body` an der Ebene `base` im
+/// Abstand `at`; der Schritt danach rechnet neu.
+fn split_before(
+    d: &mut Document,
+    before: FeatureId,
+    faces: FacePick,
+    (base, at): (StandardPlane, f64),
+) -> FeatureId {
+    let index = d.features().iter().position(|f| f.id == before).unwrap();
+    d.set_marker(index).unwrap();
+    let plane = PlaneFeature {
+        def: PlaneDef::Offset {
+            base: PlaneBase::Standard(base),
+            distance: at,
+            to: None,
+        },
+        offset: 0.0,
+        size: Default::default(),
+    };
+    let plane = d.add_feature("Ebene", FeatureKind::Plane(plane)).unwrap();
+    let kind = FeatureKind::SplitFace(SplitFaceSpec {
+        faces: vec![faces],
+        tools: vec![SplitTool::Plane(PlaneBase::Plane(plane))],
+        kind: FaceSplitKind::Surface { extend: true },
+    });
+    let split = d.add_feature("Fläche teilen", kind).unwrap();
+    ok(d, split);
+    d.set_marker(d.features().len()).unwrap();
+    split
+}
+
+/// M-F5: Eine gewählte Fläche, die ein früherer Schritt nachträglich teilt, kommt ganz mit: Alle ihre
+/// Stücke zählen, nicht nur das nächste.
+#[test]
+fn a_picked_face_split_later_comes_along_with_all_its_pieces() {
+    let hole = near(10.0, 20.0, 2.0);
+    let wall = |p: DVec3| near(20.0, 20.0, 4.0)(p) && p.z > 10.01 && p.z < 14.9;
+    let top = |p: DVec3| near(20.0, 20.0, 4.0)(p) && p.z > 14.9;
+    let cases: [(&str, &dyn Fn(DVec3) -> bool, _); 4] = [
+        ("Lochwand quer", &hole, (StandardPlane::XY, 5.0)),
+        ("Lochwand längs", &hole, (StandardPlane::XZ, -20.0)),
+        ("Zapfenwand", &wall, (StandardPlane::XY, 12.0)),
+        ("Zapfendeckel", &top, (StandardPlane::YZ, 21.0)),
+    ];
+    for (name, on, plane) in cases {
+        let mut d = Document::new();
+        plate(&mut d);
+        boss(&mut d);
+        pin(&mut d, (10.0, 20.0), 2.0, 0.0, 15.0, BodyOp::Cut);
+        let b = first(&d);
+        let all = |p: DVec3| near(20.0, 20.0, 4.0)(p) && p.z > 10.01 || near(10.0, 20.0, 2.0)(p);
+        let picks = pick(&d, b, all);
+        let id = add(&mut d, faces(vec![picks], 2.0, 50.0));
+        ok(&d, id);
+        let part = pick(&d, b, on);
+        split_before(&mut d, id, part, plane);
+        ok(&d, id);
+        let v: f64 = d
+            .visible_bodies()
+            .iter()
+            .map(|v| exact(d.body(v.body).unwrap()))
+            .sum();
+        assert!(
+            (v - (40000.0 + 2.0 * 251.327 - 2.0 * 125.664)).abs() < 0.5,
+            "{name}: {v}"
+        );
+    }
+}
+
+// --- M-F3: Kegelloch, dessen Kopie höher oder tiefer sitzt ---
+
+/// Platte 50 × 40 × 10, daneben (x 50…100) um `dz` höher oder tiefer.
+fn uneven_plate(d: &mut Document, dz: f64) {
+    if dz == 0.0 {
+        plate(d);
+    } else {
+        step_plate(d, 10.0 + dz);
+    }
+}
+
+/// Dreht das Halbprofil `half` (Abstand von der Achse, Höhe) um die Achse (20 | 20) und zieht es ab.
+fn turned_cut(d: &mut Document, half: &[(f64, f64)]) -> FeatureId {
+    spun_cut(d, half, 0.0, 360.0)
+}
+
+/// Wie [`turned_cut`], nur um `angle` Grad gedreht.
+fn turned_cut_by(d: &mut Document, half: &[(f64, f64)], angle: f64) -> FeatureId {
+    spun_cut(d, half, 0.0, angle)
+}
+
+/// Wie [`turned_cut`], die Achse aber um `tilt` Grad gegen die Senkrechte geneigt.
+fn tilted_cut(d: &mut Document, half: &[(f64, f64)], tilt: f64) -> FeatureId {
+    spun_cut(d, half, tilt, 360.0)
+}
+
+fn spun_cut(d: &mut Document, half: &[(f64, f64)], tilt: f64, angle: f64) -> FeatureId {
+    use planora_feature::revolve_options::{RevolveExtent, RevolveOptions};
+    use planora_sketch::model::Sketch;
+    let plane = PlaneDef::Offset {
+        base: PlaneBase::Standard(StandardPlane::XZ),
+        distance: -20.0,
+        to: None,
+    };
+    let plane = d
+        .add_feature("Ebene", FeatureKind::Plane(PlaneFeature::new(plane)))
+        .unwrap();
+    let frame = d.plane_frame(plane).unwrap();
+    let mut sk = Sketch::new(frame, "Kegel", Tolerance::default());
+    let points: Vec<_> = half
+        .iter()
+        .map(|(r, z)| {
+            let (sin, cos) = tilt.to_radians().sin_cos();
+            let (x, z) = (r * cos + z * sin, z * cos - r * sin);
+            let p = frame.to_local(DVec3::new(20.0 + x, 20.0, z));
+            sk.add_point(p.x, p.y).unwrap()
+        })
+        .collect();
+    let n = points.len();
+    let lines: Vec<_> = (0..n)
+        .map(|i| sk.add_line(points[i], points[(i + 1) % n]).unwrap())
+        .collect();
+    let sketch = FeatureKind::Sketch(SketchFeature {
+        sketch: sk,
+        plane: SketchPlane::OnPlane(plane),
+        copies: vec![],
+        formulas: Default::default(),
+        text_formulas: Default::default(),
+    });
+    let sketch = d.add_feature("Kegel", sketch).unwrap();
+    let kind = FeatureKind::Revolve {
+        sketch,
+        profiles: ProfileSel::Index(0),
+        // Die letzte Linie schließt das Profil auf der Achse.
+        axis: lines[n - 1],
+        options: Some(Box::new(RevolveOptions {
+            op: BodyOp::Cut,
+            participants: planora_feature::extrude_options::Participants::Auto,
+            extent: if angle == 360.0 {
+                RevolveExtent::Full
+            } else {
+                RevolveExtent::Angle
+            },
+            angle,
+            ..Default::default()
+        })),
+    };
+    let id = d.add_feature("Kegelloch", kind).unwrap();
+    ok(d, id);
+    id
+}
+
+fn volume(d: &Document) -> f64 {
+    bodies(d).iter().map(|b| b.0).sum()
+}
+
+/// Senkung von oben, Rand r 4 bei z 10, Spitze bei z 4. In Fusion gemessen (M-F3): „Optimiert“
+/// wächst bis zur neuen Oberseite, sonst bleibt der Kegel gleich groß, auch als Hohlraum im
+/// Material. Trifft die Kopie nichts, ist das ein Fehler.
+#[test]
+fn a_countersink_keeps_its_copy_with_the_tip_in_the_material() {
+    let sink = [(0.0, 10.0), (4.0, 10.0), (0.0, 4.0)];
+    let one = 100.531;
+    for (dz, optimized, same) in [(0.0, one, one), (5.0, 619.475, one), (-3.0, 12.566, 12.566)] {
+        for (compute, gone) in [
+            (OPT, optimized),
+            (Compute::Identical, same),
+            (Compute::Adjusted, same),
+        ] {
+            let mut d = Document::new();
+            uneven_plate(&mut d, dz);
+            let c = turned_cut(&mut d, &sink);
+            let before = volume(&d);
+            let p = add(&mut d, pattern(&[c], 2.0, 55.0, compute));
+            ok(&d, p);
+            let got = before - volume(&d);
+            assert!((got - gone).abs() < 0.1, "{dz} {compute:?}: {got}");
+        }
+    }
+    for compute in [OPT, Compute::Identical, Compute::Adjusted] {
+        let mut d = Document::new();
+        uneven_plate(&mut d, -7.0);
+        let c = turned_cut(&mut d, &sink);
+        let p = add(&mut d, pattern(&[c], 2.0, 55.0, compute));
+        error(&d, p, "pattern-error-no-instance-hits");
+    }
+}
+
+/// Durchgangsloch als Kegel, r 4 bei z 0, r 1 bei z 10. „Identisch“ und „Angepasst“ enden wie
+/// gemessen bei z 10. „Optimiert“ läuft bei +5 in der Spitze (z 13,333) aus (gemessen: 223,403 mm³).
+/// Ein geteilter Kegel kann das noch nicht und sagt es, statt die Kopie still wegzulassen.
+#[test]
+fn a_conical_through_hole_ends_in_the_material() {
+    let through = [(0.0, 0.0), (4.0, 0.0), (1.0, 10.0), (0.0, 10.0)];
+    for (dz, compute, gone) in [
+        (2.0, OPT, 223.179),
+        (2.0, Compute::Identical, 219.912),
+        (2.0, Compute::Adjusted, 219.912),
+        (5.0, OPT, 223.403),
+        (5.0, Compute::Identical, 219.912),
+        (5.0, Compute::Adjusted, 219.912),
+    ] {
+        let mut d = Document::new();
+        uneven_plate(&mut d, dz);
+        let c = turned_cut(&mut d, &through);
+        let before = volume(&d);
+        let p = add(&mut d, pattern(&[c], 2.0, 55.0, compute));
+        ok(&d, p);
+        let got = before - volume(&d);
+        assert!((got - gone).abs() < 0.1, "{dz} {compute:?}: {got}");
+    }
+    // Auch schräg, um 5° geneigt (nachgerechnet: schiefer Kegel über einer Ellipse).
+    let mut d = Document::new();
+    uneven_plate(&mut d, 5.0);
+    let tilted = [(0.0, -2.0), (4.6, -2.0), (0.7, 11.0), (0.0, 11.0)];
+    let c = tilted_cut(&mut d, &tilted, 5.0);
+    let p = add(&mut d, pattern(&[c], 2.0, 55.0, OPT));
+    ok(&d, p);
+    let exact = |feature| {
+        let body = d.body(BodyRef { feature, index: 0 }).unwrap();
+        planora_measure::mass_properties(body, 1e-9, &|| false)
+            .unwrap()
+            .volume
+    };
+    let got = exact(c) - exact(p);
+    assert!((got - 223.633_190).abs() < 1e-4, "geneigt: {got}");
+    // Ein Kegel aus zwei Hälften geht nicht; der Schritt sagt es.
+    let mut d = Document::new();
+    uneven_plate(&mut d, 5.0);
+    let half = turned_cut_by(&mut d, &through, 180.0);
+    let c = turned_cut(&mut d, &through);
+    let p = add(&mut d, pattern(&[half, c], 2.0, 55.0, OPT));
+    error(&d, p, "kernel-face-op-paste-gap");
 }

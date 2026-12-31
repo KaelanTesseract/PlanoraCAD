@@ -22,7 +22,8 @@ use planora_mesh::{
     mass_properties, tessellate, tessellate_with,
 };
 use planora_sketch::{
-    ExtractedProfiles, Sketch, SolveStatus, extrude_profile, extrude_profile_tapered, plane_of_face,
+    ConstraintId, ExtractedProfiles, PointId, Sketch, SolveStatus, extrude_profile,
+    extrude_profile_tapered, plane_of_face,
 };
 use std::sync::atomic::AtomicBool;
 
@@ -56,6 +57,8 @@ pub(crate) struct Computed {
     pub(crate) lost: Vec<crate::model::CopyTarget>,
     /// Koordinatensystem einer Konstruktionsebene.
     pub(crate) plane: Option<planora_math::Frame>,
+    /// Rechteck einer Konstruktionsebene.
+    pub(crate) extent: Option<crate::plane_extent::PlaneExtent>,
     /// Gerade einer Konstruktionsachse.
     pub(crate) axis: Option<crate::axes::AxisLine>,
     /// Lage eines Konstruktionspunkts.
@@ -74,6 +77,8 @@ pub(crate) struct Computed {
     pub(crate) absorbed: Vec<BodyRef>,
     /// Platz der Vereinigung (siehe `FeatureResult::joined`).
     pub(crate) joined: Option<usize>,
+    /// Siehe `FeatureResult::heirs`.
+    pub(crate) heirs: Vec<Option<usize>>,
     /// Kennungen der abgetrennten Stücke (siehe `FeatureResult::piece_keys`).
     pub(crate) piece_keys: Vec<planora_drawing::parts::BodyKey>,
     /// Siehe `FeatureResult::piece_sources`.
@@ -100,12 +105,23 @@ pub(crate) fn compute_feature(
     cancel: Option<&AtomicBool>,
 ) -> Result<Computed, FeatureError> {
     check_parameters(&doc.features[idx].kind)?;
-    let computed = compute_unchecked(doc, idx, visible, cancel)
+    let computed = without_foreign_ids(|| compute_unchecked(doc, idx, visible, cancel))
         .map_err(|e| crate::placement::name_missing_body(doc, idx, e))?;
     for body in &computed.bodies {
         check_extent(body)?;
     }
     Ok(computed)
+}
+
+/// Rechnet einen Schritt. Meint er eine Fläche, Kante oder Ecke, die nicht zu seinem Körper
+/// gehört, scheitert nur dieser Schritt mit einer Meldung, nie das Programm.
+fn without_foreign_ids<R>(
+    step: impl FnOnce() -> Result<R, FeatureError>,
+) -> Result<R, FeatureError> {
+    planora_kernel::catch_foreign(step).unwrap_or_else(|e| {
+        let text = tr!("feature-err-foreign-id", place = e.0.as_str());
+        Err(FeatureError::Kernel(text))
+    })
 }
 
 /// Endlich und betragsmäßig höchstens [`MAX_COORD_MM`]?
@@ -496,7 +512,7 @@ fn compute_unchecked(
                     tools,
                     &o.participants,
                     visible,
-                    o.merge_faces,
+                    crate::combine::Seams::of(o.merge_faces, o.merge_whole),
                 )?;
                 return Ok(Computed {
                     bodies: combined.bodies,
@@ -549,7 +565,7 @@ fn compute_unchecked(
                 tools,
                 &o.participants,
                 visible,
-                o.merge_faces,
+                crate::combine::Seams::of(o.merge_faces, o.merge_whole),
             )?;
             Ok(Computed {
                 bodies: combined.bodies,
@@ -700,8 +716,11 @@ fn compute_unchecked(
             }
             let solids: Vec<&Solid> = visible.iter().filter_map(|r| doc.body(*r)).collect();
             let frame = crate::planes::compute_plane(doc, pf, &solids, &kernel.tolerance)?;
+            let extent =
+                crate::plane_extent::plane_extent(doc, &pf.def, &frame, &solids, &kernel.tolerance);
             Ok(Computed {
                 plane: Some(frame),
+                extent: Some(extent),
                 ..Computed::default()
             })
         }
@@ -882,7 +901,7 @@ pub(crate) fn boolean_error(a: &Solid, b: &Solid, e: &BooleanError) -> FeatureEr
 }
 
 /// Hat der Körper eine Freiformfläche?
-fn is_freeform(s: &Solid) -> bool {
+pub(crate) fn is_freeform(s: &Solid) -> bool {
     s.faces
         .iter()
         .any(|(_, f)| f.surface.kind() == SurfaceKind::Nurbs)
@@ -1112,6 +1131,76 @@ pub(crate) fn check_volume(
     }
 }
 
+/// Löst eine Skizze mit Formeln; `true`: Ein Versatzmaß ging nur auf, indem die Vorlage mitwanderte.
+///
+/// Treibt eine Formel ein Versatzmaß, bleibt die Vorlage stehen wie beim Ändern von Hand: Zuerst
+/// lösen die übrigen Maße mit dem alten Abstand, sie dürfen die Vorlage bewegen, danach geht jeder
+/// Abstand mit festgehaltener Vorlage auf seinen Wert.
+fn solve_formulas(sketch: &mut Sketch, sf: &SketchFeature) -> (SolveStatus, bool) {
+    let tol = sketch.tolerance().linear;
+    let offsets: Vec<(ConstraintId, f64, f64)> = sf
+        .formulas
+        .keys()
+        .filter_map(|&id| {
+            let kind = &sketch.constraint(id)?.kind;
+            let (from, to) = (sketch.measure(kind)?, kind.length_value()?);
+            sketch.offset_hold_points(id)?;
+            ((from - to).abs() > tol).then_some((id, from, to))
+        })
+        .collect();
+    if offsets.is_empty() {
+        return (solve_formula_values(sketch, sf), false);
+    }
+    if let Some(held) = solve_offsets_holding(sketch, sf, &offsets) {
+        *sketch = held;
+        return (SolveStatus::Solved, false);
+    }
+    let status = solve_formula_values(sketch, sf);
+    (status, status == SolveStatus::Solved)
+}
+
+/// Die Skizze mit den Versatzmaßen `offsets` (Maß, alter und neuer Wert) und stehender Vorlage.
+fn solve_offsets_holding(
+    sketch: &Sketch,
+    sf: &SketchFeature,
+    offsets: &[(ConstraintId, f64, f64)],
+) -> Option<Sketch> {
+    use planora_sketch::shapes::{folded_over, sweep_crossed_half_turn};
+    let tol = sketch.tolerance().linear;
+    let mut trial = sketch.clone();
+    for &(id, from, _) in offsets {
+        trial.set_constraint_value(id, from).ok()?;
+    }
+    if solve_formula_values(&mut trial, sf) != SolveStatus::Solved {
+        return None;
+    }
+    for &(id, from, to) in offsets {
+        let before = trial.clone();
+        let hold = trial.offset_hold_points(id)?;
+        if before.offset_problem_at(id, to).is_some() {
+            return None;
+        }
+        trial.set_constraint_value(id, to).ok()?;
+        trial.prepare_dimension_change(id, to);
+        if !trial.solve_holding_in_steps(id, &hold, from, to)
+            || trial.solve().status != SolveStatus::Solved
+        {
+            return None;
+        }
+        let moved = |p: &PointId| match (before.point_xy(*p), trial.point_xy(*p)) {
+            (Ok(a), Ok(b)) => a.distance(b) > tol,
+            _ => true,
+        };
+        if hold.iter().any(moved)
+            || folded_over(&before, &trial)
+            || sweep_crossed_half_turn(&before, &trial)
+        {
+            return None;
+        }
+    }
+    Some(trial)
+}
+
 /// Löst eine Skizze mit Formeln. Scheitert das direkte Lösen, weil ein neuer Formelwert ein großer
 /// Sprung ist, geht es von den bisherigen Werten in Schritten dorthin; gelingt das auch nicht, bleibt
 /// es beim Status des direkten Lösens. Gelingt das direkte Lösen, entsteht keine Mehrarbeit.
@@ -1119,7 +1208,7 @@ pub(crate) fn check_volume(
 /// Ändert eine Formel einen Radius, geht das wie beim Maß in der Oberfläche: tangentiale Bögen neu
 /// legen, wenn es geht, und jedes Ergebnis auf Falten und Bögen über 180° prüfen, gegen den Stand
 /// davor. Von diesem Stand gehen auch die Schritte aus. Ohne geänderten Radius gibt es all das nicht.
-fn solve_formulas(sketch: &mut Sketch, sf: &SketchFeature) -> SolveStatus {
+fn solve_formula_values(sketch: &mut Sketch, sf: &SketchFeature) -> SolveStatus {
     use planora_sketch::shapes::{folded_over, sweep_crossed_half_turn};
     let tol = sketch.tolerance().linear;
     let radius_changes = sf.formulas.keys().any(|&id| {
@@ -1181,7 +1270,7 @@ fn solve_formulas(sketch: &mut Sketch, sf: &SketchFeature) -> SolveStatus {
 /// dem alten Radius. Passt er auch dann nicht, bleibt die Skizze, und es entscheidet das normale
 /// Lösen.
 fn refit_formula_arcs(sketch: &mut Sketch, sf: &SketchFeature) {
-    use planora_sketch::{ConstraintId, DimensionChange};
+    use planora_sketch::DimensionChange;
     let targets: Vec<(ConstraintId, f64)> = sf
         .formulas
         .keys()
@@ -1256,6 +1345,7 @@ fn compute_sketch(
     };
     let followed = follow_copies(&mut sketch, sf, &ctx, previous);
     let copies = followed.copies;
+    let mut template_moved = false;
     let report = if sf.formulas.is_empty() {
         // Ohne Formeln wird der Lösungsstatus bewusst nicht ausgewertet (wie bisher): eine
         // unterbestimmte oder vom Nutzer ungelöst gelassene Skizze ist gültig.
@@ -1265,7 +1355,9 @@ fn compute_sketch(
         // Skizze schon vorher ungelöst war: Ein Parameter kann sie still in eine andere Lage
         // kippen lassen, das Modell darf dann nicht still falsch werden. Eine unterbestimmte
         // Skizze gilt als gelöst.
-        match solve_formulas(&mut sketch, sf) {
+        let (status, moved) = solve_formulas(&mut sketch, sf);
+        template_moved = moved;
+        match status {
             SolveStatus::Solved => {}
             SolveStatus::Conflicting => {
                 return Err(FeatureError::Sketch(tr!("sketch-formula-conflict")));
@@ -1279,6 +1371,10 @@ fn compute_sketch(
     };
     let locked = sketch.is_locked(&report);
     let mut warning = sketch_warning(&followed.counts, &sketch);
+    if template_moved {
+        let line = tr!("feature-sketch-offset-moved");
+        warning = Some(warning.map_or_else(|| line.clone(), |w| format!("{w}\n{line}")));
+    }
     // Parameter im Text (Skizzen 11b): Unbekannte Namen bleiben wörtlich stehen und warnen, der
     // Status bleibt Ok. Ersetzt wird in `Document::reshape_texts`.
     // Den `ParamScope` nur für Skizzen mit Text bauen (Skizzen 12, Task 12).
@@ -1398,7 +1494,26 @@ fn follow_copies(
             .map(|&j| (sf.copies[j].piece as usize + 1).max(sf.copies[j].of as usize))
             .max()
             .unwrap_or(0);
-        match crate::include::source_pieces(ctx, &c.source, points, Some(&*sketch)) {
+        let mut got = crate::include::source_pieces(ctx, &c.source, points, Some(&*sketch));
+        // Schnittkurven aus älteren Dateien haben nur einen Schnittast: Sie folgen ihm weiter.
+        // Passen beide Rechnungen, gilt die, deren Stücke näher an den gespeicherten liegen.
+        if let CopySource::Intersection(spec) = &c.source {
+            let group: Vec<&EdgeCopy> = group.iter().map(|&j| &sf.copies[j]).collect();
+            let off = |got: &Result<(CopySource, Vec<crate::include::Piece>), _>| match got {
+                Ok((_, p)) if p.len() == expected => stored_distance(sketch, ctx.frame, &group, p),
+                _ => None,
+            };
+            let all = off(&got);
+            if all.is_none_or(|d| d > SAME_BRANCH_MM)
+                && !matches!(got, Err(crate::include::Unfollowed::Lost))
+            {
+                let nearest = crate::include::nearest_pieces(ctx, spec);
+                if off(&nearest).is_some_and(|d| all.is_none_or(|a| d < a)) {
+                    got = nearest;
+                }
+            }
+        }
+        match got {
             Err(why) => {
                 for &j in &group {
                     restore_copy(sketch, &sf.copies[j], previous);
@@ -1516,6 +1631,47 @@ impl Document {
         out.extend(followed.unfollowed);
         Ok(out)
     }
+}
+
+/// Bis zu dieser Summe (mm) gelten die Stücke einer Schnittkurve als die gespeicherten.
+const SAME_BRANCH_MM: f64 = 1e-2;
+
+/// Wie weit Anfang, Mitte und Ende der Stücke einer Schnittkurve von den gespeicherten Kurven der
+/// Gruppe entfernt sind (Summe). `None`, wenn eine geschlossene Kurve offen würde oder umgekehrt.
+fn stored_distance(
+    sketch: &Sketch,
+    frame: &planora_math::Frame,
+    group: &[&EdgeCopy],
+    pieces: &[crate::include::Piece],
+) -> Option<f64> {
+    use crate::include::Piece;
+    use planora_sketch::helpers::Included;
+    /// Enden näher als das gelten als eines (mm).
+    const CLOSED_MM: f64 = 1e-3;
+    let mut sum = 0.0;
+    for copy in group {
+        let (crate::model::CopyTarget::Curve(c), Some(Piece::Include(Included::Spline { curve }))) =
+            (copy.target, pieces.get(copy.piece as usize))
+        else {
+            continue;
+        };
+        let Some((old, t0, t1)) = sketch.curve_world(c) else {
+            continue;
+        };
+        let (a, b) = curve.domain();
+        let old = [t0, 0.5 * (t0 + t1), t1].map(|t| frame.to_local(old.point(t)));
+        let new = [a, 0.5 * (a + b), b].map(|t| curve.point(t));
+        let closed = |p: &[planora_math::DVec3; 3]| p[0].distance(p[2]) <= CLOSED_MM;
+        if closed(&old) != closed(&new) {
+            return None;
+        }
+        sum += old
+            .iter()
+            .zip(&new)
+            .map(|(o, n)| o.distance(*n))
+            .sum::<f64>();
+    }
+    Some(sum)
 }
 
 /// Gibt der Kopie ihr neu gerechnetes Stück; geliefert wird die Zahl der dabei entfallenen
@@ -1699,6 +1855,20 @@ fn follow_copy(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Restpunkt 18: Eine Kennung aus einem anderen Körper lässt den Schritt mit Meldung scheitern.
+    #[test]
+    fn a_foreign_id_fails_the_step_with_a_message() {
+        use planora_kernel::Kernel;
+        let k = planora_kernel::AnalyticKernel::default();
+        let [a, b] = [1.0, 2.0].map(|x| k.make_box(DVec3::splat(x)).unwrap());
+        let face = a.faces.iter().next().unwrap().0;
+        assert!(without_foreign_ids(|| Ok(a.faces[face].same_sense)).is_ok());
+        match without_foreign_ids(|| Ok(b.faces[face].same_sense)) {
+            Err(FeatureError::Kernel(text)) => assert!(text.contains("compute.rs"), "{text}"),
+            other => panic!("{other:?}"),
+        }
+    }
 
     /// Nur die Grenzen des Rechners bekommen den Freiform-Hinweis; andere Kernfehler behalten
     /// ihren Text, auch wenn ein Freiformkörper beteiligt ist.

@@ -44,6 +44,8 @@ planora-drawing.workspace = true
 planora-update.workspace = true
 # Genaue Abstände, Einzelwerte und Winkel für „Messen“ (Teilprojekt 10a); eigenes Crate.
 planora-measure = { path = "../planora-measure" }
+# Eigene Rechenfäden der Vorschaubilder: Paniken darin sind dort erwartet (`crash.rs`).
+rayon = "1"
 # Versionen der Plug-ins (Updates über den Repo-Link).
 semver.workspace = true
 # Plug-ins (WebAssembly, Plug-ins Etappe 1): Fundorte, Laufzeit, Rechte; eigenes Crate.

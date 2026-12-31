@@ -13,6 +13,7 @@ use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, Vec2, vec2};
 use planora_app::app::PlanoraApp;
 use planora_app::commands::LastCommand;
 use planora_app::keymap::{Action, Area, Binding, KeyChord, Keymap, SetResult, shortcut_hint};
+use planora_app::sheet_tool::SheetToolKind;
 use planora_app::sketch_kinds::ToolKind;
 use planora_app::sketch_state::{ConstraintAction, Item, Tool};
 use planora_app::state::AppState;
@@ -489,8 +490,11 @@ fn same_letter_means_different_things_in_sketch_and_drawing_and_nothing_in_model
         km.action_for_key(Area::Sketch, &c),
         Some(Action::SketchCircle)
     );
-    // Mittelpunktmarke gibt es (noch) nicht: C ist in der Zeichnung frei, im Modell auch.
-    assert_eq!(km.action_for_key(Area::Drawing, &c), None);
+    // C: Mittelpunktmarke in der Zeichnung (O-A9), im Modell nichts.
+    assert_eq!(
+        km.action_for_key(Area::Drawing, &c),
+        Some(Action::DrawingCenterMark)
+    );
     assert_eq!(km.action_for_key(Area::Model, &c), None);
     assert_eq!(km.action_for_key(Area::All, &c), None);
     // D: Maß in der Zeichnung, Skizzenbemaßung in der Skizze (Skizzen 5), nichts im Modell.
@@ -556,10 +560,14 @@ fn same_letter_means_different_things_in_sketch_and_drawing_and_nothing_in_model
     rig.press(Key::C, NONE);
     assert_eq!(rig.tool(), Tool::Circle);
 
-    // C in der Zeichnung: kein Werkzeug, die Taste bleibt liegen.
+    // C in der Zeichnung: Mittelpunktmarke, kein anderes Werkzeug.
     let mut rig = Rig::new(drawing_ws());
     rig.press(Key::C, NONE);
-    assert!(rig.left_over, "C bleibt in der Zeichnung liegen");
+    assert!(
+        !rig.left_over,
+        "C gehört in der Zeichnung der Mittelpunktmarke"
+    );
+    assert!(rig.st().sheet_tool.is(SheetToolKind::CenterMark));
     assert!(!rig.st().dimension_tool.is_active());
     assert!(!rig.st().balloon_tool.is_active());
     assert!(!rig.st().section_tool.is_active());
@@ -693,19 +701,19 @@ fn drawing_tool_keys_select_the_tools() {
     for (a, k) in [
         (Action::DrawingDimension, Key::D),
         (Action::DrawingBalloon, Key::B),
+        (Action::DrawingCenterMark, Key::C),
+        (Action::DrawingProjectedView, Key::P),
+        (Action::DrawingText, Key::T),
+        (Action::DrawingMove, Key::M),
     ] {
         assert_eq!(a.area(), Area::Drawing, "{a:?}");
         assert_eq!(km.bindings(a), [plain(k)], "{a:?}");
     }
-    // Mittelpunktmarke C, Verschieben M, Projizierte Ansicht P, Text T: gibt es (noch) nicht.
     // Entf behält in der Zeichnung sein festes Verhalten (nicht in der Tabelle).
-    for k in [Key::C, Key::M, Key::P, Key::T, Key::Delete] {
-        assert_eq!(
-            km.action_for_key(Area::Drawing, &chord(k, false)),
-            None,
-            "{k:?}"
-        );
-    }
+    assert_eq!(
+        km.action_for_key(Area::Drawing, &chord(Key::Delete, false)),
+        None
+    );
 
     let mut rig = Rig::new(drawing_ws());
     // D schaltet „Maß“ ein und wieder aus (wie der Schalter).
@@ -727,6 +735,26 @@ fn drawing_tool_keys_select_the_tools() {
     // Esc schaltet wie bisher aus.
     rig.press(Key::Escape, NONE);
     assert!(!rig.st().balloon_tool.is_active());
+    // Die Blattwerkzeuge (O-A9) ebenso, und sie schließen die anderen aus.
+    for (k, kind) in [
+        (Key::C, SheetToolKind::CenterMark),
+        (Key::P, SheetToolKind::ProjectedView),
+        (Key::T, SheetToolKind::Text),
+        (Key::M, SheetToolKind::Move),
+    ] {
+        rig.press(Key::B, NONE);
+        rig.press(k, NONE);
+        assert!(rig.st().sheet_tool.is(kind), "{k:?}");
+        assert!(!rig.st().balloon_tool.is_active());
+        rig.press(Key::D, NONE);
+        assert_eq!(rig.st().sheet_tool.active(), None);
+        rig.press(k, NONE);
+        assert!(!rig.st().dimension_tool.is_active());
+        rig.press(k, NONE);
+        assert_eq!(rig.st().sheet_tool.active(), None);
+        rig.press(Key::D, NONE);
+        rig.press(Key::D, NONE);
+    }
 
     // Tooltip des Schalters mit Taste.
     let seen = rig.settle();
@@ -1005,4 +1033,19 @@ fn dimension_key_does_nothing_on_an_isometric_only_drawing() {
         rig.st().balloon_tool.is_active(),
         "Position bleibt eingeschaltet"
     );
+}
+
+/// Handtest dev.10, Teil 3: F6 passt auch das Zeichnungsblatt ein, über die Tastenbelegung.
+#[test]
+fn f6_fits_the_drawing_sheet() {
+    let km = Keymap::defaults();
+    let action = km.action_for_key(Area::Drawing, &chord(Key::F6, false));
+    assert!(action.is_some(), "F6 ist in der Zeichnung belegt");
+    assert_eq!(action.unwrap().area(), Area::Drawing);
+    let mut rig = Rig::new(drawing_ws());
+    rig.st().drawing_ui.zoom = 3.0;
+    rig.st().drawing_ui.pan = egui::vec2(120.0, -40.0);
+    rig.press(Key::F6, NONE);
+    assert_eq!(rig.st().drawing_ui.zoom, 1.0);
+    assert_eq!(rig.st().drawing_ui.pan, egui::Vec2::ZERO);
 }

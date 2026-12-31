@@ -7,6 +7,7 @@ use crate::annotate::{
     DimEntry, GroupBase, Mark, ResolvedDims, group_base, layout_centerline, layout_dimension_unit,
     layout_lost_in,
 };
+use crate::center_mark::layout_center_mark;
 use crate::dimension::{ChainMode, DimId, Measured};
 use crate::layout::{align_dir, view_extent};
 use crate::model::ViewSpec;
@@ -64,6 +65,8 @@ pub struct SheetModel {
     /// Aufrufer zu).
     pub frame: Option<SheetFrame>,
     pub views: Vec<SheetView>,
+    /// Freie Texte, über den Ansichten.
+    pub texts: Vec<Mark>,
 }
 
 /// Mitte der Ansicht auf dem Blatt: frei platziert `(x, y)`, abgeleitet Mitte des Elternbildes
@@ -159,9 +162,18 @@ pub fn build_sheet_with(
             }
         }
         let mut marks = Vec::new();
+        let own = dims.centers.get(&spec.id).map_or(&[][..], |l| l.as_slice());
         if spec.centerlines {
             for c in &lines.centerlines {
-                marks.extend(layout_centerline(c, &xf));
+                // Eine selbst gesetzte Marke ersetzt das automatische Kreuz an ihrer Stelle.
+                if !own.iter().any(|(_, s)| s.is_some_and(|s| s.covers(c))) {
+                    marks.extend(layout_centerline(c, &xf));
+                }
+            }
+        }
+        for (m, spot) in own {
+            if let Some(spot) = spot {
+                marks.extend(layout_center_mark(spot, &m.over, &xf));
             }
         }
         if let Some(list) = dims.by_view.get(&spec.id) {
@@ -179,6 +191,7 @@ pub fn build_sheet_with(
         sheet: drawing.sheet,
         frame: None,
         views,
+        texts: drawing.texts.iter().flat_map(|t| t.marks()).collect(),
     }
 }
 

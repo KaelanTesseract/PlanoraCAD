@@ -1,16 +1,13 @@
-//! Flächenbefehle an ovalen Zylindern und Kegeln (TP 9): Sie werden mit dem Namen der Fläche
-//! abgelehnt, nie falsch gerechnet.
+//! Flächenbefehle an ovalen Zylindern und Kegeln (TP 9): Was nicht geht, wird abgelehnt, nie falsch
+//! gerechnet.
 
 mod face_common;
 mod shell_common;
 
 use face_common::*;
-use planora_kernel::face_ops::{
-    FaceChange, FaceEdit, FaceOpError, ReplaceTarget, edit_faces, replace_faces, tangent_faces,
-};
+use planora_kernel::face_ops::{FaceOpError, ReplaceTarget, replace_faces, tangent_faces};
 use planora_kernel::*;
-use planora_math::{DMat4, DVec3, Frame, Tolerance};
-use shell_common::*;
+use planora_math::{DVec3, Tolerance};
 
 fn oval_cylinder_and_cone() -> [(Solid, SurfaceKind); 2] {
     let tol = Tolerance::default();
@@ -31,50 +28,38 @@ fn side(s: &Solid, kind: SurfaceKind) -> Id<Face> {
     found.unwrap().0
 }
 
-#[track_caller]
-fn refused(got: Result<Vec<Solid>, FaceOpError>, name: &str) {
-    match got {
-        Err(FaceOpError::Unsupported(msg)) => assert!(msg.contains(name), "{msg}"),
-        Err(e) => panic!("{e:?}"),
-        Ok(_) => panic!("gerechnet"),
-    }
-}
-
-/// Auch wenn nur der ebene Boden gewählt ist: Die ovale Seite müsste mitwachsen.
+/// Der Versatz einer ovalen Fläche ist eine Freiformfläche mit derselben Marke; die Volumen prüft
+/// `face_offset_free`. Die Spitze eines Kegels hat keine Richtung: Meldung.
 #[test]
-fn an_oval_body_is_refused_by_name() {
-    let tol = Tolerance::default();
+fn an_oval_side_becomes_freeform() {
     for (s, kind) in oval_cylinder_and_cone() {
         let side = side(&s, kind);
-        let base = face_at(&s, DVec3::ZERO, -DVec3::Z);
-        let name = boolean::surface_label(boolean::surface_name(&s.faces[side].surface));
-        for face in [side, base] {
-            for d in [1.0, -1.0] {
-                refused(offset(&s, &[face], d), &name);
+        for d in [1.0, -1.0] {
+            let got = offset(&s, &[side], d);
+            if kind == SurfaceKind::EllipticCone {
+                assert!(matches!(
+                    got,
+                    Err(FaceOpError::Unsupported(_) | FaceOpError::Topology)
+                ));
+                continue;
             }
-            let edit = FaceEdit {
-                faces: vec![face],
-                change: FaceChange::Move(DMat4::from_translation(DVec3::Z)),
-            };
-            refused(edit_faces(&s, &edit, &tol, None), &name);
-            let plane = Frame::from_origin_normal(DVec3::Z * -5.0, DVec3::Z);
-            let to = ReplaceTarget::Plane(plane);
-            refused(replace_faces(&s, &[face], to, &tol, None), &name);
-            assert!(tangent_faces(&s, face, &tol).contains(&face));
+            let got = got.unwrap();
+            let new =
+                |f: &Face| matches!(f.surface, Surface::Nurbs(_)) && f.tag == s.faces[side].tag;
+            assert_eq!(got[0].faces.iter().filter(|(_, f)| new(f)).count(), 1);
         }
+        assert!(tangent_faces(&s, side, &Tolerance::default()).contains(&side));
     }
 }
 
-/// Eine ovale Fläche als Ziel, am sonst einfachen Körper.
+/// Eine ovale Fläche als Ziel, die den Deckel nicht abdeckt.
 #[test]
-fn an_oval_target_is_refused_by_name() {
+fn a_small_oval_target_is_refused() {
     let block = pocket();
     let top = plane_at(&block, DVec3::Z, 20.0);
     for (s, kind) in oval_cylinder_and_cone() {
-        let side = side(&s, kind);
-        let name = boolean::surface_label(boolean::surface_name(&s.faces[side].surface));
-        let to = ReplaceTarget::Face(&s, side);
+        let to = ReplaceTarget::Face(&s, side(&s, kind));
         let got = replace_faces(&block, &[top], to, &Tolerance::default(), None);
-        refused(got, &name);
+        assert_eq!(got.err(), Some(FaceOpError::SmoothNeighbour));
     }
 }

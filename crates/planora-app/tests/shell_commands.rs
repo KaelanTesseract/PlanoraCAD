@@ -280,16 +280,20 @@ fn menu_entry(c: &egui::Context, app: &mut PlanoraApp, size: Vec2, menu: &str, e
 /// der App im selben Bild; hier laufen nur die Felder).
 fn dialogs(app: &mut PlanoraApp) -> String {
     let t = app.ws_mut().active_tab_mut();
-    format!(
+    let mut open = format!(
         "{:?} | {:?} | {:?}",
         t.dialog, t.blend_dialog, t.state.sketch_request
-    )
+    );
+    if t.state.move_dialog.is_some() {
+        open.push_str(" | Verschieben/Kopieren");
+    }
+    open
 }
 
 const NONE: &str = "None | None | None";
 
 /// Alle Knöpfe des Befehlsfelds in der Reihenfolge der Anzeige.
-const ALL_LABELS: [&str; 15] = [
+const ALL_LABELS: [&str; 18] = [
     "Vereinigen",
     "Abziehen",
     "Schneiden",
@@ -302,9 +306,12 @@ const ALL_LABELS: [&str; 15] = [
     "Drehen …",
     "Bohrung …",
     "Gewinde …",
+    "Drücken/Ziehen …",
     "Verrunden …",
     "Fase …",
     "Schale …",
+    "Körper teilen …",
+    "Verschieben/Kopieren …",
 ];
 
 // ---------------------------------------------------------------------------------------------
@@ -312,7 +319,7 @@ const ALL_LABELS: [&str; 15] = [
 #[test]
 fn every_bottom_action_matches_a_menu_action() {
     // (Knopf, Menü, Menüeintrag)
-    let cases: [(&str, &str, &str); 14] = [
+    let cases: [(&str, &str, &str); 17] = [
         ("Quader …", "Erzeugen", "Quader …"),
         ("Zylinder …", "Erzeugen", "Zylinder …"),
         ("Kugel …", "Erzeugen", "Kugel …"),
@@ -324,6 +331,13 @@ fn every_bottom_action_matches_a_menu_action() {
         ("Verrunden …", "Bearbeiten", "Verrunden …"),
         ("Fase …", "Bearbeiten", "Fase …"),
         ("Schale …", "Bearbeiten", "Schale …"),
+        ("Drücken/Ziehen …", "Bearbeiten", "Drücken/Ziehen …"),
+        ("Körper teilen …", "Bearbeiten", "Körper teilen …"),
+        (
+            "Verschieben/Kopieren …",
+            "Bearbeiten",
+            "Verschieben/Kopieren …",
+        ),
         ("Vereinigen", "Bearbeiten", "Vereinigen …"),
         ("Abziehen", "Bearbeiten", "Abziehen …"),
         ("Schneiden", "Bearbeiten", "Schneiden …"),
@@ -446,6 +460,8 @@ fn tooltips_name_the_action_in_german() {
             "Extrudieren …" => format!("{label} (E)"),
             "Bohrung …" => format!("{label} (H)"),
             "Verrunden …" => format!("{label} (F)"),
+            "Drücken/Ziehen …" => format!("{label} (Q)"),
+            "Verschieben/Kopieren …" => format!("{label} (M)"),
             other => other.to_string(),
         };
         let texts = hover_texts(&c, &mut app, p);
@@ -687,6 +703,39 @@ fn status_stays_readable_with_the_real_bottom_field() {
     );
 }
 
+/// Handtest dev.10, Teil 3: Eine lange Meldung verkürzt die Werkzeugleiste nicht, und Esc räumt
+/// sie weg.
+#[test]
+fn a_long_message_keeps_the_toolbar_whole_and_escape_clears_it() {
+    let size = vec2(1920.0, 1080.0);
+    let c = context(true);
+    let mut app = app_with(1, false);
+    let bottom = |c: &egui::Context, app: &mut PlanoraApp| {
+        let (shot, _) = settle(c, app, size);
+        fields_of(&shot, true, size).bottom.expect("Befehlsfeld")
+    };
+    let before = bottom(&c, &mut app);
+    let long =
+        "Die Bohrung lässt sich nicht erzeugen, weil sie den Körper nicht berührt. ".repeat(6);
+    app.ws_mut().active_tab_mut().state.message = Some(long.clone());
+    assert_eq!(bottom(&c, &mut app), before, "alle Knöpfe bleiben");
+    let mut f = eframe::Frame::_new_kittest();
+    let raw = egui::RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+        events: vec![egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+        ..Default::default()
+    };
+    c.run_ui(raw, |ui| eframe::App::ui(&mut app, ui, &mut f))
+        .drop_without_applying_deltas();
+    assert_eq!(app.ws_mut().active_tab().state.message, None);
+}
+
 /// Bei 800 × 600 steht das Befehlsfeld mit der ganzen verfügbaren Breite zwischen den Spalten
 /// (die Lage der oberen Leiste ist dort die bekannte Grenze von Aufgabe 2).
 #[test]
@@ -827,12 +876,12 @@ fn chips_show_hover_and_pressed_feedback_from_the_palette() {
     }
 }
 
-/// Bei 1200 × 700 und 1100 × 700 sind alle Knöpfe sichtbar; bei 800 × 600 lassen sich die hinteren
-/// per Mausrad in die Sicht rollen.
+/// Bei 1920 × 1080 und 1366 × 768 sind alle Knöpfe sichtbar; in schmaleren Fenstern lassen sich die
+/// hinteren per Mausrad in die Sicht rollen.
 #[test]
 fn every_button_is_reachable_at_narrow_widths() {
-    for width in [1200.0, 1100.0] {
-        let size = vec2(width, 700.0);
+    for size in [vec2(1920.0, 1080.0), vec2(1366.0, 768.0)] {
+        let width = size.x;
         let c = context(true);
         let mut app = app_with(2, true);
         let (shot, _) = settle(&c, &mut app, size);
@@ -845,51 +894,54 @@ fn every_button_is_reachable_at_narrow_widths() {
         }
     }
 
-    let size = vec2(800.0, 600.0);
-    let c = context(true);
-    let mut app = app_with(2, true);
-    let (shot, _) = settle(&c, &mut app, size);
-    let bottom = shot
-        .fields(true)
-        .into_iter()
-        .find(|r| r.height() == shell::BOTTOM_H && r.bottom() > size.y - 20.0 && r.left() > 100.0)
-        .expect("Befehlsfeld");
-    let last = |c: &egui::Context| {
-        shell_panels::bottom_buttons(c)
+    for size in [vec2(1200.0, 700.0), vec2(1100.0, 700.0), vec2(800.0, 600.0)] {
+        let c = context(true);
+        let mut app = app_with(2, true);
+        let (shot, _) = settle(&c, &mut app, size);
+        let bottom = shot
+            .fields(true)
             .into_iter()
-            .find(|(l, _)| l == "Schale …")
-            .unwrap()
-            .1
-    };
-    assert!(
-        !bottom.contains_rect(last(&c)),
-        "800: Schale zunächst verdeckt"
-    );
-    let at = bottom.center();
-    run(&c, &mut app, size, vec![moved(at)], false);
-    for _ in 0..30 {
-        run(
-            &c,
-            &mut app,
-            size,
-            vec![Event::MouseWheel {
-                unit: egui::MouseWheelUnit::Point,
-                delta: vec2(-40.0, 0.0),
-                phase: egui::TouchPhase::Move,
-                source: egui::MouseWheelSource::Unknown,
-                modifiers: Modifiers::NONE,
-            }],
-            false,
+            .find(|r| {
+                r.height() == shell::BOTTOM_H && r.bottom() > size.y - 20.0 && r.left() > 100.0
+            })
+            .expect("Befehlsfeld");
+        let last = |c: &egui::Context| {
+            shell_panels::bottom_buttons(c)
+                .into_iter()
+                .find(|(l, _)| l == "Verschieben/Kopieren …")
+                .unwrap()
+                .1
+        };
+        assert!(
+            !bottom.contains_rect(last(&c)),
+            "{size}: der letzte Knopf ist zunächst verdeckt"
+        );
+        let at = bottom.center();
+        run(&c, &mut app, size, vec![moved(at)], false);
+        for _ in 0..30 {
+            run(
+                &c,
+                &mut app,
+                size,
+                vec![Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: vec2(-40.0, 0.0),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                    modifiers: Modifiers::NONE,
+                }],
+                false,
+            );
+        }
+        for _ in 0..10 {
+            run(&c, &mut app, size, vec![], false);
+        }
+        assert!(
+            bottom.contains_rect(last(&c)),
+            "{size}: nach dem Rollen {:?}",
+            last(&c)
         );
     }
-    for _ in 0..10 {
-        run(&c, &mut app, size, vec![], false);
-    }
-    assert!(
-        bottom.contains_rect(last(&c)),
-        "800: Schale nach dem Rollen {:?}",
-        last(&c)
-    );
 }
 
 /// Gegenprobe zum Routing: dieselbe Klick- und Ziehgeste in der freien Mitte wählt und dreht, auf

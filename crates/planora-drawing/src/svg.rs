@@ -126,6 +126,14 @@ pub fn svg_string(model: &SheetModel) -> Result<String, DrawError> {
             sheet_scale(model.sheet),
         )?;
     }
+    if !model.texts.is_empty() {
+        let id = unique_name(&mut used, &tr!("drawing-group-texts"));
+        let mut body = String::new();
+        for m in &model.texts {
+            mark_element(&mut body, m, 1.0)?;
+        }
+        s.push_str(&format!("<g id=\"{}\">\n{body}</g>\n", escape(&id)));
+    }
     s.push_str("</g>\n</svg>\n");
     Ok(s)
 }
@@ -146,6 +154,7 @@ fn color(kind: MarkKind) -> &'static str {
         | MarkKind::CenterLine
         | MarkKind::Sheet(_)
         | MarkKind::Position(_)
+        | MarkKind::Note
         | MarkKind::Hatch
         | MarkKind::SectionLine(_) => MARK_COLOR,
     }
@@ -244,7 +253,9 @@ fn stroke_path(d: &str, kind: MarkKind, sheet_scale: f64) -> Result<String, Draw
             ),
         ),
         MarkKind::SectionLine(SectionPen::End) => (SECTION_END_W, String::new()),
-        MarkKind::Dimension | MarkKind::Lost | MarkKind::Hatch => (DIM_LINE_W, String::new()),
+        MarkKind::Dimension | MarkKind::Lost | MarkKind::Hatch | MarkKind::Note => {
+            (DIM_LINE_W, String::new())
+        }
         MarkKind::Sheet(pen) => (pen.width_at(sheet_scale), String::new()),
         MarkKind::Position(pen) => (pen.width_at(sheet_scale), String::new()),
     };

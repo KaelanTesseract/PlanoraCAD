@@ -14,6 +14,8 @@ pub enum MeshError {
     MissingPatch(usize),
     TooLarge,
     OffSurface(usize),
+    /// Abgebrochen ([`planora_kernel::boolean::with_cancel`]).
+    Cancelled,
 }
 
 impl fmt::Display for MeshError {
@@ -23,6 +25,7 @@ impl fmt::Display for MeshError {
             MeshError::MissingPatch(n) => tr!("mesh-missing-patch", face = *n),
             MeshError::TooLarge => tr!("mesh-too-large"),
             MeshError::OffSurface(n) => tr!("mesh-off-surface", face = *n),
+            MeshError::Cancelled => planora_kernel::boolean::cancelled(),
         };
         f.write_str(&text)
     }
@@ -56,7 +59,7 @@ pub fn tessellate(solid: &Solid, options: &TessellationOptions) -> Result<Mesh, 
 /// daran eine Fläche, bekommen die beteiligten Kanten dort mehr Punkte (`separate`).
 pub fn tessellate_with(solid: &Solid, disc: &Discretizer) -> Result<Mesh, MeshError> {
     let mut polylines: Vec<Vec<DVec3>> = (0..solid.edges.len())
-        .map(|i| disc.edge_polyline(solid, Id::from_index(i)))
+        .map(|i| disc.edge_polyline(solid, solid.edges.nth(i)))
         .collect();
     let mut mesh = separating(
         solid,
@@ -65,6 +68,9 @@ pub fn tessellate_with(solid: &Solid, disc: &Discretizer) -> Result<Mesh, MeshEr
         |polylines| {
             let mut mesh = Mesh::default();
             for (fid, face) in solid.faces.iter() {
+                if planora_kernel::boolean::stop_requested() {
+                    return Err(MeshError::Cancelled);
+                }
                 mesh_face(solid, fid, face, disc, polylines, &mut mesh)?;
             }
             Ok(mesh)
@@ -89,7 +95,7 @@ pub fn tessellate_with(solid: &Solid, disc: &Discretizer) -> Result<Mesh, MeshEr
         .zip(adjacent)
         .enumerate()
         .map(|(i, (points, faces))| EdgeLine {
-            edge: Id::from_index(i),
+            edge: solid.edges.nth(i),
             points,
             faces,
         })
@@ -145,7 +151,8 @@ pub fn tessellate_face(
     face: Id<Face>,
     disc: &Discretizer,
 ) -> Result<Mesh, MeshError> {
-    let f = &solid.faces[face];
+    let fail = || MeshError::Triangulation(face.index());
+    let f = solid.faces.get(face).ok_or_else(fail)?;
     // Nur die eigenen Kantenzüge; die übrigen Einträge bleiben leer (werden nie gelesen).
     let mut polylines: Vec<Vec<DVec3>> = vec![Vec::new(); solid.edges.len()];
     let mut own: Vec<Id<Edge>> = Vec::new();

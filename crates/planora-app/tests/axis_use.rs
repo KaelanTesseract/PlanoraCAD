@@ -579,3 +579,108 @@ fn revolve_construction_axis_replaces_chosen_axis() {
     );
     assert_eq!(f.active(), RevolveField::Profiles);
 }
+
+// ---- Baumklick in der offenen Skizze (Restpunkte M-B6) ---------------------------------------------
+
+/// Offene Skizze auf XZ mit dem Werkzeug `kind` nach der Achse „Achse 1“ und dem Punkt „Punkt 1“.
+fn sketch_with_axis_and_point(
+    kind: planora_app::sketch_kinds::ToolKind,
+) -> (AppState, FeatureId, FeatureId) {
+    use planora_feature::planes::PlaneBase;
+    use planora_feature::points::{PointDef, PointFeature};
+    let mut s = AppState::new();
+    let axis = z_axis(&mut s);
+    let planes = [StandardPlane::XY, StandardPlane::XZ, StandardPlane::YZ];
+    let point = s
+        .document
+        .add_feature(
+            "Punkt 1",
+            FeatureKind::Point(PointFeature {
+                def: PointDef::ThreePlanes(planes.map(PlaneBase::Standard)),
+            }),
+        )
+        .unwrap();
+    s.refresh();
+    let sk = s
+        .add_sketch(SketchPlane::Standard(StandardPlane::XZ))
+        .unwrap();
+    s.open_sketch(sk).unwrap();
+    s.observe_sketch(false);
+    let (se, sketch) = s.session_sketch_mut().unwrap();
+    se.choose_kind(sketch, kind);
+    planora_app::surface_project_dialog::sync(&mut s);
+    (s, axis, point)
+}
+
+/// „3D-Geometrie einbeziehen“ und „Projizieren“ nehmen Achse und Punkt auch aus dem Baum, wie
+/// beim Klick in der Ansicht.
+#[test]
+fn tree_click_feeds_include_and_project() {
+    use planora_app::sketch_kinds::ToolKind;
+    use planora_feature::{CopySource, IncludeRef};
+    let sources = |s: &AppState| -> Vec<CopySource> {
+        let copies = &s.sketch_draft.as_ref().unwrap().copies;
+        copies.iter().map(|c| c.source.clone()).collect()
+    };
+    let (mut s, axis, _) = sketch_with_axis_and_point(ToolKind::Include3d);
+    Tree::new().click_row(&mut s, "Achse 1");
+    let include = CopySource::Include(IncludeRef::ConstructionAxis(axis));
+    assert_eq!(sources(&s), vec![include]);
+
+    let (mut s, _, point) = sketch_with_axis_and_point(ToolKind::Include3d);
+    Tree::new().click_row(&mut s, "Punkt 1");
+    let include = CopySource::Include(IncludeRef::ConstructionPoint(point));
+    assert_eq!(sources(&s), vec![include]);
+
+    let (mut s, axis, _) = sketch_with_axis_and_point(ToolKind::Project);
+    Tree::new().click_row(&mut s, "Achse 1");
+    let projected = CopySource::Projected(IncludeRef::ConstructionAxis(axis));
+    assert_eq!(sources(&s), vec![projected]);
+
+    // Ohne passendes Werkzeug bleibt der Klick eine gewöhnliche Wahl im Baum.
+    let (mut s, ..) = sketch_with_axis_and_point(ToolKind::Silhouette);
+    Tree::new().click_row(&mut s, "Achse 1");
+    assert_eq!(sources(&s), vec![]);
+}
+
+/// „Auf Fläche projizieren“, Feld „Kurven“: Achse und Punkt aus dem Baum werden Quellen.
+#[test]
+fn tree_click_feeds_the_curves_field_of_project_to_surface() {
+    use planora_app::sketch_kinds::ToolKind;
+    use planora_app::surface_project_dialog::Field;
+    use planora_feature::surface_project::CurveSource;
+    let (mut s, axis, point) = sketch_with_axis_and_point(ToolKind::ProjectToSurface);
+    let Some(SurfaceDialog::Project(d)) = s.surface_dialog.as_mut() else {
+        panic!("Dialog „Auf Fläche projizieren“ fehlt");
+    };
+    d.focus = Field::Curves;
+    Tree::new().click_row(&mut s, "Achse 1");
+    Tree::new().click_row(&mut s, "Punkt 1");
+    let Some(SurfaceDialog::Project(d)) = s.surface_dialog.as_ref() else {
+        panic!("Dialog „Auf Fläche projizieren“ fehlt");
+    };
+    assert_eq!(
+        d.curves,
+        vec![
+            CurveSource::ConstructionAxis(axis),
+            CurveSource::ConstructionPoint(point)
+        ]
+    );
+}
+
+/// Der Hinweis der Richtungswahl nennt auch die Konstruktionsachsen und -ebenen (O-A12), die
+/// Ansicht und Baum annehmen.
+#[test]
+fn the_direction_hint_names_construction_geometry() {
+    use planora_i18n::{english, german, tr, with_lang};
+    with_lang(&german(), || {
+        let text = tr!("draft-pick-direction");
+        assert!(text.contains("Konstruktionsachse"), "{text}");
+        assert!(text.contains("Konstruktionsebene"), "{text}");
+    });
+    with_lang(&english(), || {
+        let text = tr!("draft-pick-direction");
+        assert!(text.contains("construction axis"), "{text}");
+        assert!(text.contains("construction plane"), "{text}");
+    });
+}

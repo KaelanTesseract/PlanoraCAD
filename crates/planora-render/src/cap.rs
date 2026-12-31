@@ -1,4 +1,4 @@
-//! Querschnittanalyse (10c), Bild B: Füllung der Schnittflächen. Reine Geometrie ohne GPU; die
+//! Querschnittanalyse (10c), Bild B, und Slice der offenen Skizze: Füllung der Schnittflächen. Reine Geometrie ohne GPU; die
 //! Pipelines `cap_mark` und `cap_fill` in `gpu.rs` zeichnen damit je geschnittenem Körper.
 //!
 //! Ablauf je Körper aus [`cap_bodies`]: (1) Markieren: alle Dreiecke des Körpers mit demselben
@@ -26,6 +26,8 @@ pub struct BodyRange {
     /// `false`: Körper, der nur ausgeblendet und nie gefüllt wird (offene oder gekürzt angezeigte
     /// Netzkörper; offene Netze füllten falsch).
     pub cap: bool,
+    /// Liegt bei bündigen Flächen vor den anderen Körpern ([`crate::BodyStyle::front`]).
+    pub front: bool,
 }
 
 /// Farbe der Schnittflächen.
@@ -70,6 +72,19 @@ pub const SECTION_DARKEN: f32 = 0.82;
 pub const HATCH_DARKEN: f32 = 0.70;
 /// Abstand der Schraffurlinien in Bildpunkten. Muss zu `shader.wgsl` passen (Test).
 pub const HATCH_SPACING_PX: f32 = 8.0;
+
+/// Füllfarbe (sRGB) der Schnittflächen von Slice (Skizzen 12): hellgelb wie in Fusion, dazu die
+/// Schraffur in Schwarz.
+pub const SLICE_FILL: [f32; 3] = [0.98, 0.94, 0.76];
+
+/// Welcher der beiden Schnitte ein Füllrechteck erzeugt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CapCut {
+    /// Querschnittanalyse: Schraffur in der abgedunkelten Füllfarbe.
+    Section,
+    /// Slice der offenen Skizze: Schraffur in Schwarz.
+    Slice,
+}
 
 /// Positionen in `bodies` der Körper, die einen Füll-Durchgang kosten: `cap == true` und der
 /// Hüllquader liegt auf beiden Seiten der Ebene. Eine Berührung innerhalb [`SLICE_EPS`] zählt
@@ -147,12 +162,20 @@ pub struct CapVertex {
     pub color: [f32; 4],
     /// 1,0 = Schraffur zeigen.
     pub hatch: f32,
+    /// 0,0 = [`CapCut::Section`], 1,0 = [`CapCut::Slice`]: Der andere Schnitt verwirft Teile des
+    /// Rechtecks, der eigene nie.
+    pub slice: f32,
 }
 
 /// Füllrechtecke aller Körper aus [`cap_bodies`] (je sechs Ecken, in dieser Reihenfolge) und
 /// deren Positionen in `bodies`.
-pub fn cap_vertices(bodies: &[BodyRange], section: &SectionDraw) -> (Vec<CapVertex>, Vec<usize>) {
+pub fn cap_vertices(
+    bodies: &[BodyRange],
+    section: &SectionDraw,
+    cut: CapCut,
+) -> (Vec<CapVertex>, Vec<usize>) {
     let hit = cap_bodies(bodies, section.plane);
+    let slice = if cut == CapCut::Slice { 1.0 } else { 0.0 };
     let hatch = if section.hatch { 1.0 } else { 0.0 };
     let mut vertices = Vec::with_capacity(hit.len() * 6);
     for &i in &hit {
@@ -165,6 +188,7 @@ pub fn cap_vertices(bodies: &[BodyRange], section: &SectionDraw) -> (Vec<CapVert
                     position,
                     color: [r, g, b, 1.0],
                     hatch,
+                    slice,
                 }),
         );
     }

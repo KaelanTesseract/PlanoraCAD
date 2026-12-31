@@ -256,6 +256,12 @@ impl PlaneBase {
     pub(crate) fn reads_bodies(&self) -> bool {
         matches!(self, PlaneBase::Face(_))
     }
+
+    /// Hängt die Größe des Rechtecks an den Körpern? Außer an Flächen auch bei Kinderebenen eines
+    /// BKS ([`crate::plane_extent::ucs_plane_extent`]).
+    pub(crate) fn size_reads_bodies(&self) -> bool {
+        self.reads_bodies() || matches!(self, PlaneBase::Ucs(..))
+    }
 }
 
 pub(crate) fn edge_dependencies(e: &EdgeRef, out: &mut Vec<FeatureId>) {
@@ -365,13 +371,13 @@ impl PlaneFeature {
     pub(crate) fn reads_bodies(&self) -> bool {
         match &self.def {
             PlaneDef::Offset { base, to, .. } => {
-                base.reads_bodies()
+                base.size_reads_bodies()
                     || to
                         .as_ref()
                         .is_some_and(|p| matches!(p, PointRef::EdgeEnd { .. }))
             }
             PlaneDef::Angle { axis, .. } => matches!(axis, AxisRef::Edge(_)),
-            PlaneDef::Mid { a, b } => a.reads_bodies() || b.reads_bodies(),
+            PlaneDef::Mid { a, b } => a.size_reads_bodies() || b.size_reads_bodies(),
             PlaneDef::ThreePoints(points) => {
                 points.iter().any(|p| matches!(p, PointRef::EdgeEnd { .. }))
             }
@@ -380,7 +386,7 @@ impl PlaneFeature {
                 base, reference, ..
             } => {
                 let base = match base {
-                    PerpBase::Flat(b) => b.reads_bodies(),
+                    PerpBase::Flat(b) => b.size_reads_bodies(),
                     PerpBase::Curved(_) => true,
                 };
                 base || reference
@@ -604,19 +610,16 @@ pub(crate) fn resolve_axis(
             let Some(CurveKind::Line { a, b }) = sk.curve(*curve).map(|c| c.kind.clone()) else {
                 return Err(FeatureError::InvalidInput(tr!("feature-plane-not-line")));
             };
-            let frame = *sk.frame();
             let at = |p: PointId| -> Result<DVec3, FeatureError> {
-                let xy = sk
-                    .point_xy(p)
-                    .map_err(|_| FeatureError::InvalidInput(tr!("feature-plane-not-line")))?;
-                Ok(frame.point(xy.x, xy.y, 0.0))
+                sk.point_world(p)
+                    .map_err(|_| FeatureError::InvalidInput(tr!("feature-plane-not-line")))
             };
             let (p0, p1) = (at(a)?, at(b)?);
             let dir = (p1 - p0).normalize_or_zero();
             if dir == DVec3::ZERO {
                 return Err(FeatureError::InvalidInput(tr!("feature-plane-not-line")));
             }
-            Ok((p0, dir, frame.z))
+            Ok((p0, dir, line_reference(sk.frame(), dir, sk.frame().z)))
         }
         AxisRef::Construction(id) => {
             let line = doc.axis_line(*id).ok_or_else(|| {
@@ -711,7 +714,8 @@ fn fusion_def_normal(
                 | AxisRef::Construction(_)
                 | AxisRef::Ucs(_, StdAxis::X | StdAxis::Y) => frame_reference,
                 AxisRef::SketchLine { sketch, .. } => {
-                    sketch_fusion_normal(doc, *sketch, solids, tol)?
+                    let normal = sketch_fusion_normal(doc, *sketch, solids, tol)?;
+                    line_reference(computed_sketch(doc, *sketch)?.frame(), dir, normal)
                 }
             };
             Ok(angle_frame(origin, dir, reference, *angle).z)
@@ -886,6 +890,17 @@ pub(crate) fn resolve_point(
             .point_pos(*id)
             .ok_or_else(|| doc.no_place(*id, |name| tr!("feature-point-not-point", name = name))),
         PointRef::Ucs(id) => Ok(require_ucs_frame(doc, *id)?.origin),
+    }
+}
+
+/// Bezugsnormale einer Skizzenlinie mit der Richtung `dir`: die Skizzennormale `normal`. Steht die
+/// Linie (nur in einer 3D-Skizze) senkrecht auf der Skizze `frame`, wie bei der z-Achse des
+/// Ursprungs die Normale der XZ-Ebene im System der Skizze (Annahme, in Fusion nicht gemessen).
+fn line_reference(frame: &Frame, dir: DVec3, normal: DVec3) -> DVec3 {
+    if dir.dot(normal).abs() > 1.0 - 1e-6 {
+        child_plane(frame, StandardPlane::XZ).z
+    } else {
+        normal
     }
 }
 

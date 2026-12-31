@@ -5,8 +5,8 @@
 //!
 //! Das Ziel ist das zuletzt gewählte Element. Sind mehrere Arten gewählt, bleiben nur Einträge,
 //! die in der Zeile jeder gewählten Art stehen. Läuft ein Befehl, gelten nur OK und Abbrechen.
-//! Einträge, für die es noch keine Aktion gibt (Drehpunkt, Umbenennen, Profilskizze
-//! bearbeiten), fehlen; ihre Aktionen bringen spätere Aufgaben.
+//! Einträge, für die es noch keine Aktion gibt (Gruppen, Konfigurieren), fehlen; ihre Aktionen
+//! bringen spätere Aufgaben.
 
 use crate::appearance_dialog::{AppearanceRemoval, any_override, face_ref_of};
 use crate::command_box::{HitAction, pins};
@@ -16,7 +16,7 @@ use crate::sketch_state::Item;
 use crate::state::{AppState, pick_body_of};
 use crate::workspace::Workspace;
 use planora_drawing::BodyKey;
-use planora_feature::FeatureId;
+use planora_feature::{BodyRef, FeatureId, FeatureKind};
 use planora_i18n::tr;
 use planora_render::Pick;
 
@@ -46,10 +46,12 @@ pub enum CustomKind {
     RemoveFaceAppearance(AppearanceRemoval),
     /// Haken „Maße anzeigen“ der fertigen Skizze.
     ShowDimensions(FeatureId),
-    /// „Leinwand bearbeiten“ (Menü der Leinwand im Browser).
-    CanvasEdit(FeatureId),
-    /// „Umbenennen“ der Leinwand.
-    CanvasRename(FeatureId),
+    /// Diesen Schritt bearbeiten: Leinwand, Konstruktionselement oder die Profilskizze.
+    Edit(FeatureId),
+    /// „Umbenennen“ dieses Schritts.
+    Rename(FeatureId),
+    /// „Umbenennen“ des Körpers.
+    RenameBody(BodyRef),
 }
 
 /// Ein Sondereintrag: eigener Text, optional mit Haken, und eine Ausführung ([`CustomItem::run`]).
@@ -86,11 +88,16 @@ impl CustomItem {
                 state.appearance_removal = Some(r.clone());
             }
             CustomKind::ShowDimensions(id) => state.toggle_finished_dimensions(*id),
-            CustomKind::CanvasEdit(id) => crate::browser::edit(state, *id),
-            CustomKind::CanvasRename(id) => {
+            CustomKind::Edit(id) => crate::browser::edit(state, *id),
+            CustomKind::Rename(id) => {
                 if let Some(f) = state.document.feature(*id) {
                     state.rename_draft = Some((*id, f.name.clone()));
+                    state.rename_copy = None;
                 }
+            }
+            CustomKind::RenameBody(r) => {
+                state.rename_draft = Some((r.feature, state.body_ref_name(*r)));
+                state.rename_copy = Some(*r);
             }
         }
     }
@@ -223,6 +230,48 @@ fn material_group(state: &AppState) -> Vec<ListItem> {
     g
 }
 
+/// Der zuletzt gewählte Körper.
+fn picked_body(state: &AppState) -> Option<BodyRef> {
+    match state.selection.primary()? {
+        Pick::Body(b) | Pick::Vertex { body: b, .. } => state.bodies.get(b).map(|b| b.source),
+        _ => None,
+    }
+}
+
+/// Die Skizze des Profils, aus dem die gewählte Fläche entstand.
+fn profile_sketch(state: &AppState) -> Option<FeatureId> {
+    let id = crate::browser::face_feature(state).ok()?;
+    match &state.document.feature(id)?.kind {
+        FeatureKind::Extrude { sketch, .. } | FeatureKind::Revolve { sketch, .. } => Some(*sketch),
+        _ => None,
+    }
+}
+
+/// Das gewählte Konstruktionselement, wenn es ein Schritt des Dokuments ist.
+fn picked_construction(state: &AppState) -> Option<FeatureId> {
+    match state.selection.primary()? {
+        Pick::Plane(id) | Pick::Axis(id) | Pick::Point(id) => {
+            state.document.feature(id).map(|f| f.id)
+        }
+        _ => None,
+    }
+}
+
+fn edit_construction(state: &AppState, label: String) -> Vec<ListItem> {
+    let item = |id| custom(state, CustomKind::Edit(id), label, None);
+    picked_construction(state).map(item).into_iter().collect()
+}
+
+fn rename_construction(state: &AppState) -> Option<ListItem> {
+    let id = picked_construction(state)?;
+    Some(custom(
+        state,
+        CustomKind::Rename(id),
+        tr!("tree-rename"),
+        None,
+    ))
+}
+
 /// Die Gruppen der Zeile `kind` (Trennstriche stehen zwischen den Gruppen).
 fn row(state: &AppState, kind: Kind) -> Vec<Vec<ListItem>> {
     use Action as A;
@@ -237,9 +286,20 @@ fn row(state: &AppState, kind: Kind) -> Vec<Vec<ListItem>> {
     let search2 = || find(&[A::FindInBrowser, A::FindInWindow]);
     match kind {
         Kind::Body => vec![
-            head(),
+            {
+                let mut g = head();
+                g.extend(find(&[A::MoveCopy]));
+                g
+            },
             material_group(state),
-            find(&[A::DeleteSelection, A::RemoveBody]),
+            {
+                let mut g = find(&[A::DeleteSelection, A::RemoveBody]);
+                if let Some(r) = picked_body(state) {
+                    let kind = CustomKind::RenameBody(r);
+                    g.push(custom(state, kind, tr!("tree-rename"), None));
+                }
+                g
+            },
             find(&[A::ToggleVisibility, A::ToggleSelectable, A::Isolate]),
             search3(),
         ],
@@ -254,9 +314,15 @@ fn row(state: &AppState, kind: Kind) -> Vec<Vec<ListItem>> {
                 ]));
                 g
             },
-            // Fusion: „Element bearbeiten“ (das Feature der Fläche); „Profilskizze bearbeiten“
-            // fehlt noch (offene Punkte).
-            find(&[A::EditFeature]),
+            // Fusion: „Element bearbeiten“ (das Feature der Fläche) und die Skizze seines Profils.
+            {
+                let mut g = find(&[A::EditFeature]);
+                if let Some(id) = profile_sketch(state) {
+                    let label = tr!("list-edit-profile-sketch");
+                    g.push(custom(state, CustomKind::Edit(id), label, None));
+                }
+                g
+            },
             material_group(state),
             vis_sel(),
             search2(),
@@ -310,9 +376,9 @@ fn row(state: &AppState, kind: Kind) -> Vec<Vec<ListItem>> {
                         reason: lock.clone(),
                     })
                 };
-                g.push(item(CustomKind::CanvasEdit(id), tr!("tree-canvas-edit")));
+                g.push(item(CustomKind::Edit(id), tr!("tree-canvas-edit")));
                 g.push(act(A::CanvasCalibrate));
-                g.push(item(CustomKind::CanvasRename(id), tr!("tree-rename")));
+                g.push(item(CustomKind::Rename(id), tr!("tree-rename")));
                 g.push(act(A::DeleteSelection));
             }
             vec![head(), g, find(&[A::ToggleSelectable]), search3()]
@@ -320,12 +386,34 @@ fn row(state: &AppState, kind: Kind) -> Vec<Vec<ListItem>> {
         Kind::Plane => vec![
             head(),
             find(&[A::CreateSketch, A::PlaneOffset]),
+            {
+                let mut g = edit_construction(state, tr!("list-edit-plane"));
+                g.push(act(A::DeleteSelection));
+                g.extend(rename_construction(state));
+                g
+            },
             vis_sel(),
             search3(),
         ],
-        // BKS: dieselben Einträge wie Achse und Punkt (Browserzeile: Bearbeiten, Umbenennen,
-        // Unterdrücken, Löschen, Auswählbar, Suchen).
-        Kind::Axis | Kind::Point | Kind::Ucs => vec![head(), vis_sel(), search3()],
+        // Gemessen in Fusion (G36): ohne „Auswählbar“, nur der Punkt mit „Umbenennen“.
+        Kind::Axis => vec![
+            head(),
+            edit_construction(state, tr!("list-edit-axis")),
+            find(&[A::ToggleVisibility]),
+            search3(),
+        ],
+        Kind::Point => vec![
+            head(),
+            {
+                let mut g = edit_construction(state, tr!("list-edit-point"));
+                g.extend(rename_construction(state));
+                g
+            },
+            find(&[A::ToggleVisibility]),
+            search3(),
+        ],
+        // BKS (nicht gemessen): Die Browserzeile hat Bearbeiten, Umbenennen, Unterdrücken, Löschen.
+        Kind::Ucs => vec![head(), vis_sel(), search3()],
         // Kinder eines BKS (Browserzeile: Auge, bei Ebenen „Skizze erstellen“): ohne eigenes
         // „Auswählbar“ (sie folgen dem BKS); die Suche findet das BKS.
         Kind::UcsPlane => vec![
@@ -435,9 +523,8 @@ pub fn list_with_pins(state: &AppState, in_sketch: bool, pinned: &[HitAction]) -
     join(groups)
 }
 
-/// „Nichts gewählt“ (Modell wie Skizze): OK, Abbrechen und die Ansichtswerkzeuge, Alle anzeigen,
-/// Isolierung aufheben und die angehefteten Befehle. „Drehpunkt festlegen/zurücksetzen“ fehlt, bis
-/// es die Aktionen gibt.
+/// „Nichts gewählt“ (Modell wie Skizze): OK, Abbrechen, die Ansichtswerkzeuge samt
+/// Orbitmittelpunkt, Alle anzeigen, Isolierung aufheben und die angehefteten Befehle.
 fn nothing_selected(pinned: &[HitAction]) -> Vec<ListItem> {
     use Action as A;
     let mut head = ok_cancel();
@@ -445,6 +532,8 @@ fn nothing_selected(pinned: &[HitAction]) -> Vec<ListItem> {
         A::ViewPanTool,
         A::ViewZoomTool,
         A::ViewOrbitConstrained,
+        A::ViewSetOrbitCenter,
+        A::ViewResetOrbitCenter,
     ]));
     let pins: Vec<ListItem> = pinned
         .iter()

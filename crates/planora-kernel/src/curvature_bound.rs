@@ -44,7 +44,7 @@ use crate::curvature::{
     Cancelled, DEGENERATE_SIN, FLAT_CURVATURE, NurbsSearch, POLE_TANGENT_RATIO, nurbs_curvature_of,
     pole_scale,
 };
-use crate::geometry::Surface;
+use crate::geometry::{Surface, UvRect};
 use crate::nurbs_surface::NurbsSurfaceData;
 use planora_math::DVec2;
 use planora_math::nurbs::BezierPatch;
@@ -99,6 +99,34 @@ pub(crate) fn nurbs_max(
     let mut search = NurbsSearch::new(data, geom);
     search.run(seeds, cancel)?;
     Bound::new(&search).run(rel, max_cells, cancel)
+}
+
+/// Größte Krümmung einer NURBS-Fläche über dem ganzen Rechteck `range` (ohne Berandung), mit
+/// Schranke. `None`: keine NURBS-Fläche oder keine zählende Stelle.
+pub(crate) fn nurbs_max_in_range(
+    surface: &Surface,
+    range: UvRect,
+    rel: f64,
+    max_cells: usize,
+) -> Option<BoundedMax> {
+    let Surface::Nurbs(data) = surface else {
+        return None;
+    };
+    let geom = FaceGeom {
+        surface: surface.clone(),
+        same_sense: true,
+        domain: Some(range),
+        loops: vec![],
+        tag: None,
+    };
+    let mut search = NurbsSearch::new(data, &geom);
+    // Ein Hauch größer: Auch die Stellen auf dem Rand zählen.
+    let (lo, hi) = (search.lo, search.hi);
+    let (a, b) = (lo - (hi - lo) * 1e-6, hi + (hi - lo) * 1e-6);
+    search.polys = vec![vec![a, DVec2::new(b.x, a.y), b, DVec2::new(a.x, b.y)]];
+    search.run(&[], &|| false).ok()?;
+    let found = Bound::new(&search).run(rel, max_cells, &|| false);
+    found.ok().flatten()
 }
 
 // ---------------------------------------------------------------------------------------------

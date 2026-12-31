@@ -32,6 +32,28 @@ fn count(s: &Snapshot) -> usize {
     s.features.len()
 }
 
+/// Handtest dev.10, Teil 5: Ein Dokument aus einem anderen Programmzweig (Platinen) öffnete
+/// ohne Hinweis leer; Speichern ließ seine Teile weg.
+#[test]
+fn parts_of_another_program_are_reported_when_reading() {
+    let p = dir();
+    drop(DocStore::create(&p, &snap(1), "").unwrap());
+    assert_eq!(read_version_noted(&p, 1).unwrap().1, Vec::<String>::new());
+    let file = std::fs::read_dir(p.join("versionen"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|f| f.extension().is_some_and(|x| x == "json"))
+        .unwrap();
+    let text = std::fs::read_to_string(&file).unwrap();
+    let foreign = text.replacen('{', r#"{"bauteile":[{"id":1}],"entwuerfe":[{"id":2}],"#, 1);
+    std::fs::write(&file, foreign).unwrap();
+    let (s, notes) = read_version_noted(&p, 1).unwrap();
+    assert_eq!(count(&s), 1);
+    assert_eq!(notes.len(), 1);
+    assert!(notes[0].contains("bauteile, entwuerfe"), "{notes:?}");
+    std::fs::remove_dir_all(&p).unwrap();
+}
+
 #[test]
 fn create_save_and_load_back_versions() {
     let p = dir();
@@ -70,6 +92,7 @@ fn a_document_with_a_hole_is_saved_and_loads_back() {
             extent: HoleExtent::Distance(20.0),
             flip: false,
             participants: Participants::Auto,
+            kept: Vec::new(),
         })),
     )
     .unwrap();
@@ -328,22 +351,22 @@ fn newer_files_with_changed_structure_report_too_new() {
     st.write_autosave(Some(1), &snap(2)).unwrap();
     std::fs::write(
         p.join(".autosave.json"),
-        r#"{"format": 54,"basiert_auf":{"neu":1}}"#,
+        r#"{"format": 55,"basiert_auf":{"neu":1}}"#,
     )
     .unwrap();
     assert!(matches!(
         st.read_autosave(),
-        Err(ProjectError::TooNew { found: 54, .. })
+        Err(ProjectError::TooNew { found: 55, .. })
     ));
     drop(st);
     std::fs::write(
         p.join("dokument.json"),
-        r#"{"format": 54,"versionen":{"neu":true}}"#,
+        r#"{"format": 55,"versionen":{"neu":true}}"#,
     )
     .unwrap();
     assert!(matches!(
         peek(&p),
-        Err(ProjectError::TooNew { found: 54, .. })
+        Err(ProjectError::TooNew { found: 55, .. })
     ));
     assert!(matches!(
         DocStore::open(&p, LockMode::Acquire),

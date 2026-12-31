@@ -75,6 +75,7 @@ use planora_step::{
 };
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
@@ -1258,7 +1259,7 @@ fn prepare_counted(
             keys.push(key);
         }
     }
-    let with_dims = !drawing.dimensions.is_empty();
+    let with_dims = !drawing.dimensions.is_empty() || !drawing.center_marks.is_empty();
     let kinds_empty = keys.is_empty();
     progress.set_total((keys.len() as u64 + u64::from(with_dims)).max(1));
     // Kreise an ausgeblendeten Körpern ruhen: Sie fehlen auf dem Blatt und sind nicht verloren.
@@ -1822,8 +1823,8 @@ pub(crate) fn file_name(path: &Path) -> String {
 }
 
 /// Stand, zu dem ein Ergebnis gehört: Qualität (`None` bei STEP), Umfang, Änderungszahl des
-/// Dokuments, gewählter Körper.
-type Key = (Option<Quality>, Scope, u64, Option<BodyRef>);
+/// Dokuments, gewählter Körper, Prüfzahl der Körper im Umfang (das Auge zählt nicht als Änderung).
+type Key = (Option<Quality>, Scope, u64, Option<BodyRef>, u64);
 type PrepJob = Job<Result<Prepared, Msg>>;
 type PrepResult = Result<Arc<Prepared>, Msg>;
 type StepJob = Job<Result<StepPrepared, Msg>>;
@@ -1990,11 +1991,15 @@ impl ExportDialog {
         state.selected_body.is_some_and(|i| i < state.bodies.len())
     }
 
-    /// Indizes der Körper im Umfang (Spec E4: der gewählte, sonst alle sichtbaren).
+    /// Indizes der Körper im Umfang (Spec E4: der gewählte, sonst alle sichtbaren). Auch Fusion
+    /// gibt nur aus, was beim Ausgeben zu sehen ist (Autodesk-Supportartikel „Hidden objects and
+    /// sketches are included when exporting to STEP or DWG“).
     fn chosen(&self, state: &AppState) -> Vec<usize> {
         match (self.scope, state.selected_body) {
             (Scope::Selected, Some(i)) if i < state.bodies.len() => vec![i],
-            _ => (0..state.bodies.len()).collect(),
+            _ => (0..state.bodies.len())
+                .filter(|&i| !state.is_body_hidden(i))
+                .collect(),
         }
     }
 
@@ -2027,7 +2032,10 @@ impl ExportDialog {
             Scope::Visible => None,
         };
         let quality = (!self.format.is_step()).then_some(self.quality);
-        (quality, self.scope, state.document.edit_count(), selected)
+        let mut chosen = DefaultHasher::new();
+        self.chosen(state).hash(&mut chosen);
+        let count = state.document.edit_count();
+        (quality, self.scope, count, selected, chosen.finish())
     }
 
     /// Ersetzt die Rechnung einer Ansicht (nur für Tests: Fehler, lange Rechnungen).
@@ -2569,6 +2577,9 @@ impl ExportDialog {
         if self.format.is_drawing() {
             return self.drawing_status(state);
         }
+        if !state.bodies.is_empty() && self.chosen(state).is_empty() {
+            return ExportStatus::Unavailable(tr!("export-all-hidden"));
+        }
         let key = self.key(state);
         if self.format.is_step() {
             if let Some((k, job)) = &self.step_job
@@ -2808,6 +2819,9 @@ impl ExportDialog {
             Vec::new()
         };
         let has_selection = Self::has_selection(state);
+        let hidden = (0..state.bodies.len())
+            .filter(|&i| state.is_body_hidden(i))
+            .count();
         let before = self.format;
         let (mut format, mut quality, mut scope) = (self.format, self.quality, self.scope);
         let mut with_frame = self.with_frame;
@@ -2896,7 +2910,7 @@ impl ExportDialog {
         let writing_file = self.is_writing_file();
         let (mut open, mut close, mut cancel, mut recompute, mut begin, mut drop_chooser) =
             (true, false, false, false, false, false);
-        let mut cancel_write = false;
+        let (mut cancel_write, mut esc) = (false, false);
         let mut chosen: Option<PathBuf> = None;
         let mut cards = Vec::new();
         // Die Dateiauswahl zeichnet oben (rollt) und in der Fußzeile (Speichern, Abbrechen).
@@ -2909,6 +2923,7 @@ impl ExportDialog {
             .show_with_footer(
                 ctx,
                 |ui| {
+                    esc |= crate::window_escape::pressed(ui);
                     let mut format_card = |ui: &mut egui::Ui| {
                         ui.strong(tr!("export-format"));
                         for f in ExportFormat::ALL {
@@ -2941,6 +2956,9 @@ impl ExportDialog {
                             scope = Scope::Selected;
                         }
                         ui.radio_value(&mut scope, Scope::Visible, tr!("export-scope-visible"));
+                        if scope == Scope::Visible && hidden > 0 {
+                            ui.weak(tr!("export-scope-hidden", n = hidden));
+                        }
                         ui.weak(tr!("export-scope-note"));
                     };
                     let mut drawing_card = |ui: &mut egui::Ui| {
@@ -3179,6 +3197,18 @@ impl ExportDialog {
                 ChooserAction::Chosen(p) => chosen = Some(p),
                 ChooserAction::Cancel => drop_chooser = true,
                 ChooserAction::None => {}
+            }
+        }
+        // Esc: erst die Dateiauswahl, dann laufendes Schreiben oder Rechnen, dann das Fenster.
+        if esc {
+            if self.chooser.is_some() {
+                drop_chooser = true;
+            } else if writing_file {
+                cancel_write = true;
+            } else if matches!(status, ExportStatus::Computing(_)) {
+                cancel = true;
+            } else {
+                close = true;
             }
         }
         let want_close = !open || close;

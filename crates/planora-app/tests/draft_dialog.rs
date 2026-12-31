@@ -880,8 +880,8 @@ fn pick_sphere_is_rejected_with_status() {
 fn origin_plane_and_axis_from_the_browser() {
     let mut a = App::cubes("planora-entform-ursprung", 1);
     a.open_via_menu(&[0]);
-    // Ordner „Ursprung“ aufklappen: dann stehen Grundebenen und, beim Wählen der Richtung, die
-    // Achsen darin.
+    // Ordner „Ursprung“ aufklappen: dann stehen Achsen und Grundebenen darin.
+    let axis_x = browser::ucs_part_name(planora_feature::UcsPart::Axis(StdAxis::X));
     a.state().tree_folders.toggle(browser::Folder::Origin);
     a.settle(3);
     let row = |a: &App, name: &str| {
@@ -891,7 +891,7 @@ fn origin_plane_and_axis_from_the_browser() {
             .map(|(_, r)| r.center())
             .unwrap_or_else(|| panic!("row {name:?} missing"))
     };
-    let at = row(&a, &tr("plane-axis-x"));
+    let at = row(&a, &axis_x);
     a.click(at);
     assert_eq!(
         a.dialog().unwrap().form.direction,
@@ -905,14 +905,14 @@ fn origin_plane_and_axis_from_the_browser() {
             planora_feature::planes::PlaneBase::Standard(planora_feature::StandardPlane::XY)
         ))
     );
-    // Im Feld „Körper“ stehen keine Achsen im Ordner.
+    // Die Achsen stehen seit dem Handtest dev.10 immer im Ordner, wie in Fusion. Im Feld „Körper“
+    // ändert ein Klick darauf nichts an der Richtung.
     a.dialog_mut().pick = PickField::Bodies;
     a.settle(3);
-    assert!(
-        !browser::row_rects(&a.ctx)
-            .iter()
-            .any(|(n, _)| *n == tr("plane-axis-x"))
-    );
+    let before = a.dialog().unwrap().form.direction;
+    let at = row(&a, &axis_x);
+    a.click(at);
+    assert_eq!(a.dialog().unwrap().form.direction, before);
 }
 
 // TP 10 Paket 3 Task 11: Die Toleranzfelder zeigen den Versatz zum Winkel wie Fusion, 0 bis 5°;

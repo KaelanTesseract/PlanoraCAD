@@ -12,6 +12,7 @@
 //! und das Ziel über [`AppState::plane_pick`] (wie die Felder des Fensters „Extrudieren“). Die
 //! Ursprungsachsen stehen in der Liste der Achse.
 
+use crate::background;
 use crate::create_dialog::axis_candidates;
 use crate::dialog::{Dialog, DialogSize};
 use crate::extrude_dialog::{
@@ -29,6 +30,7 @@ use crate::state::suggest_op_revolve_with;
 use crate::state::{
     AppState, PickFilter, RevolveSpec, affected_later_steps_revolve, check_revolve,
 };
+use crate::touch_probe::TouchProbe;
 use crate::ucs_part::check_click;
 use planora_feature::planes::{AxisRef, StdAxis};
 use planora_feature::{
@@ -99,6 +101,8 @@ struct Editing {
     /// Merker „gleiche Flächen zusammenführen“ eines gespeicherten Verbindens; `None`, wenn das
     /// Feature nicht verbunden hat (dann gilt wie beim Anlegen: zusammenführen).
     merge_faces: Option<bool>,
+    /// Ebenso [`RevolveOptions::merge_whole`].
+    merge_whole: Option<bool>,
 }
 
 /// Eingaben der Seite 2 bei „Zwei Seiten“: Winkel oder Ziel.
@@ -137,6 +141,8 @@ pub struct RevolveForm {
     /// Zuletzt gesehene Körperwahl: Nur eine neu getroffene Wahl zählt als Ziel.
     seen_body: Option<usize>,
     touch: Option<Touch>,
+    /// Rechnet [`Self::touch`] zu neuen Eingaben.
+    probe: TouchProbe,
     /// Lage der Achse und Profilseite für die Griffe, gerechnet zum Stand von `geo_key`.
     geo: Option<RevolveAxisGeometry>,
     geo_key: Option<GeoKey>,
@@ -153,17 +159,22 @@ pub struct RevolveForm {
 /// Woran sich die Lage der Achse erkennen lässt: Profilwahl, Achse, Projektion und Modellstand.
 type GeoKey = (ProfileSel, CurveId, Option<RevolveAxisRef>, bool, u64);
 
-/// Die erste Linie der Skizze, die als Achse taugt (Konstruktionslinien zuerst).
+/// Die Achse, die das Fenster vorwählt: wie Fusion eine Linie neben den Profilen (O-A5),
+/// Konstruktions- und Mittellinien zuerst. Eine Kante des Profils nur, wenn es keine andere gibt.
 fn default_axis(state: &AppState, sketch: FeatureId) -> AxisChoice {
-    state
-        .document
-        .sketch_of(sketch)
-        .and_then(|sk| {
-            axis_candidates(sk)
-                .first()
-                .map(|(id, _)| AxisChoice::Sketch(*id))
-        })
-        .unwrap_or(AxisChoice::None)
+    let Some(sk) = state.document.sketch_of(sketch) else {
+        return AxisChoice::None;
+    };
+    let lines = axis_candidates(sk);
+    let found = state.profile_cache.get(sk);
+    let edges = found
+        .refs
+        .iter()
+        .flat_map(|r| r.outer.iter().chain(&r.holes));
+    let edges: Vec<CurveId> = edges.map(|p| p.curve).collect();
+    let beside = lines.iter().find(|(id, _)| !edges.contains(id));
+    let line = beside.or(lines.first());
+    line.map_or(AxisChoice::None, |(id, _)| AxisChoice::Sketch(*id))
 }
 
 impl RevolveForm {
@@ -197,6 +208,7 @@ impl RevolveForm {
             seen_select: state.browser_select,
             seen_body: state.selected_body,
             touch: None,
+            probe: TouchProbe::default(),
             geo: None,
             geo_key: None,
             shown: [None; 2],
@@ -226,6 +238,14 @@ impl RevolveForm {
             f.profiles = ProfileInput::Faces(vec![r]);
             f.axis = AxisChoice::None;
             f.active = RevolveField::Axis;
+            // Die übrigen gewählten ebenen Flächen gehören dazu (wie Fusion).
+            if picked == state.primary_pick() {
+                for other in state.selection.items() {
+                    if matches!(other, Pick::Face(_)) && Some(*other) != picked {
+                        let _ = f.toggle_profile(state, PlaneClick::View(*other));
+                    }
+                }
+            }
         }
         f.refresh(state);
         f
@@ -322,6 +342,7 @@ impl RevolveForm {
             profiles: profiles.clone(),
             stored,
             merge_faces: (o.op == BodyOp::Join).then_some(o.merge_faces),
+            merge_whole: (o.op == BodyOp::Join).then_some(o.merge_whole),
         });
         f.refresh(state);
         Some(f)
@@ -597,6 +618,7 @@ impl RevolveForm {
             participants: Participants::default(),
             // Setzt `spec` zur gewählten Operation.
             merge_faces: false,
+            merge_whole: false,
         };
         let mut spec = RevolveSpec {
             sketch: self.sketch,
@@ -683,19 +705,39 @@ impl RevolveForm {
         let op = self
             .choice
             .effective(self.touch.as_ref().map(|t| t.suggestion));
-        spec.options.op = op;
         spec.options.participants =
             self.choice
                 .participants(op, self.editing.is_some(), self.body_list(state));
+        self.set_op_of(&mut spec, op);
+        Ok(spec)
+    }
+
+    /// Setzt die Operation und ihre Merker.
+    fn set_op_of(&self, spec: &mut RevolveSpec, op: BodyOp) {
+        spec.options.op = op;
         // Neues Verbinden führt gleiche Flächen zusammen; ein gespeichertes behält seinen Merker
         // (alte Dateien rechnen wie bisher, Fix-Runde 1 I1).
-        spec.options.merge_faces = op == BodyOp::Join
-            && self
-                .editing
-                .as_ref()
-                .and_then(|e| e.merge_faces)
-                .unwrap_or(true);
-        Ok(spec)
+        let kept = |flag: fn(&Editing) -> Option<bool>| {
+            op == BodyOp::Join && self.editing.as_ref().and_then(flag).unwrap_or(true)
+        };
+        spec.options.merge_faces = kept(|e| e.merge_faces);
+        spec.options.merge_whole = kept(|e| e.merge_whole);
+    }
+
+    /// Der vermutliche Schritt, solange die berührten Körper noch nicht feststehen: `spec`, beim
+    /// ersten Mal mit dem Vorschlag, als berührte das Werkzeug alle Körper.
+    fn guess(&self, state: &AppState, mut spec: RevolveSpec) -> RevolveSpec {
+        if self.choice.is_chosen() || self.touch.is_some() {
+            return spec;
+        }
+        let all = state.document.visible_bodies();
+        let all: Vec<BodyRef> = all.iter().map(|v| v.body).collect();
+        let op = suggest_op_revolve_with(state, &spec, self.editing(), || all.clone());
+        if op != BodyOp::NewBody {
+            self.set_op_of(&mut spec, op);
+            spec.options.participants = Participants::Fixed(all);
+        }
+        spec
     }
 
     /// Meldung zum Stand des Fensters: der Fehler des letzten Anlegens bzw. Übernehmens, sonst
@@ -738,6 +780,7 @@ impl RevolveForm {
             .map(|r| r.0)
             .or(self.shown[1]);
         let Ok(base) = self.base_spec(state) else {
+            self.probe.clear();
             self.geo = None;
             self.geo_key = None;
             return;
@@ -767,8 +810,18 @@ impl RevolveForm {
         let key = (probe.kind(), state.document.model_edit_count());
         if self.touch.as_ref().is_none_or(|t| t.key != key) {
             let editing = self.editing();
-            match planora_feature::extrude_touched_bodies(&state.document, &key.0, editing) {
-                Ok(touched) => {
+            match self.probe.ask(state, &key, editing) {
+                // Rechnet noch: Die Liste bleibt vom letzten Stand, Vorschlag und Anzeige der
+                // Operation folgen schon den Eingaben wie die Vorschau.
+                None => {
+                    if let Some(t) = self.touch.as_mut() {
+                        let touched = t.touched.clone();
+                        t.suggestion = suggest_op_revolve_with(state, &base, editing, || touched);
+                        self.choice.follow(t.suggestion);
+                    }
+                    return;
+                }
+                Some(Ok(touched)) => {
                     let suggestion =
                         suggest_op_revolve_with(state, &base, editing, || touched.clone());
                     self.touch = Some(Touch {
@@ -779,7 +832,7 @@ impl RevolveForm {
                 }
                 // Das Werkzeug lässt sich nicht bauen: Liste und Vorschlag bleiben vom letzten
                 // Stand, statt still auf „Neuer Körper“ zu springen.
-                Err(_) => match self.touch.as_mut() {
+                Some(Err(_)) => match self.touch.as_mut() {
                     Some(t) => t.key = key,
                     None => {
                         let suggestion = suggest_op_revolve_with(state, &base, editing, Vec::new);
@@ -792,6 +845,7 @@ impl RevolveForm {
                 },
             }
         }
+        self.probe.settled();
         if let Some(t) = &self.touch {
             self.choice.follow(t.suggestion);
         }
@@ -875,6 +929,10 @@ impl RevolveForm {
     pub fn sync_preview(&self, state: &mut AppState) {
         let mut pv = state.extrude_preview.take().unwrap_or_default();
         match self.spec(state) {
+            // Die Körper stehen noch nicht fest.
+            Ok(spec) if self.probe.pending() => {
+                pv.wait(state, self.guess(state, spec), self.editing());
+            }
             Ok(spec) => {
                 pv.request(state, spec, self.editing());
             }
@@ -1017,7 +1075,9 @@ impl RevolveForm {
             }
             PlaneClick::View(Pick::UcsPart(id, UcsPart::Axis(a))) => {
                 check_click(state, click, self.editing())?;
-                Ok(AxisChoice::Other(RevolveAxisRef::Axis(AxisRef::Ucs(id, a))))
+                Ok(AxisChoice::Other(RevolveAxisRef::Axis(
+                    crate::ucs_part::axis_ref(id, a),
+                )))
             }
             _ => Err(wrong()),
         }
@@ -1143,6 +1203,9 @@ impl RevolveForm {
     pub fn run(&mut self, state: &mut AppState) -> bool {
         self.refresh(state);
         state.message = None;
+        if self.probe.defer_confirm() {
+            return false;
+        }
         let spec = match self.spec(state) {
             Ok(s) => s,
             Err(e) => {
@@ -1187,14 +1250,24 @@ impl RevolveForm {
             RevolveForm::finish(state);
             return false;
         }
+        if background::window_done(state, &mut self.error) {
+            RevolveForm::finish(state);
+            return false;
+        }
+        // Rechnet der Befehl noch, ist das Fenster gesperrt ([`background`]).
+        let busy = background::running(state);
         // Hat Esc in diesem Bild nur einen Zug am Griff abgebrochen, bleibt das Fenster offen.
         let esc_taken = state
             .revolve_grip
             .as_ref()
             .is_some_and(RevolveGrips::esc_taken);
-        self.take_clicks(state);
-        self.take_grip(state);
+        if !busy {
+            self.take_clicks(state);
+            self.take_grip(state);
+        }
         self.refresh(state);
+        self.probe.request_frames(ctx);
+        self.probe.show_waiting(ctx);
         let later = self.later_steps(state);
         let bodies: Vec<(BodyRef, String, bool)> = self
             .body_list(state)
@@ -1202,7 +1275,7 @@ impl RevolveForm {
             .map(|(r, on)| (r, state.body_ref_name(r), on))
             .collect();
         let mut open = true;
-        let (mut run, mut cancel) = (false, false);
+        let (mut run, mut cancel) = (self.probe.take_confirm(), false);
         let mut errors: Vec<String> = Vec::new();
         let mut field_enter = false;
         let mut ready = false;
@@ -1220,6 +1293,9 @@ impl RevolveForm {
             .id(self.window_id())
             .open(&mut open)
             .show(ctx, |ui| {
+                if busy {
+                    ui.disable();
+                }
                 // Abgedockt läuft der Inhalt mehrmals je Bild: neu sammeln.
                 errors.clear();
                 field_enter = false;
@@ -1283,12 +1359,15 @@ impl RevolveForm {
                                 editing.is_some(),
                                 &mut self.choice,
                                 &bodies,
+                                self.probe.pending(),
                             );
                         })
                         .response
                         .rect
                         .width(),
                     );
+                } else if self.probe.pending() {
+                    ui.weak(tr!("background-running"));
                 }
                 if let Some(hint) = names_hint(&scope) {
                     ui.add_space(4.0);
@@ -1312,7 +1391,7 @@ impl RevolveForm {
                     },
                 );
                 ui.add_space(6.0);
-                ui.horizontal(|ui| {
+                crate::dialog::button_row(ui, |ui| {
                     let label = if self.editing.is_some() {
                         tr!("tree-apply")
                     } else {
@@ -1324,6 +1403,7 @@ impl RevolveForm {
                     if ui.button(tr!("common-cancel")).clicked() {
                         cancel = true;
                     }
+                    operation_ui::computing_note(ui, st);
                 });
                 // Wie in Fusion: Eingabe übernimmt (wenn bereit), Esc bricht ab, solange kein
                 // Feld tippt; abgedockt zählt auch Esc im Hauptfenster.
@@ -1345,11 +1425,18 @@ impl RevolveForm {
         let was_busy = crate::extrude_preview::busy(state);
         self.sync_preview(state);
         crate::extrude_preview::request_frames(ctx, state, was_busy);
+        if busy && open {
+            if cancel {
+                background::cancel(state);
+            }
+            return true;
+        }
         if run {
             if self.run(state) {
                 RevolveForm::finish(state);
                 return false;
             }
+            self.probe.request_frames(ctx);
             return true;
         }
         let stays = open && !cancel;

@@ -638,7 +638,7 @@ fn key_i_in_the_sketch_keeps_it_open_and_closing_returns_to_the_tool() {
     assert!(a.state().sketch_session.is_some(), "Skizze bleibt offen");
     assert!(a.state().measure_pick.is_some());
     // Ein Klick auf die Linie wählt sie zum Messen, nicht in der Skizze.
-    let on_line = screen(a.state(), DVec3::new(6.0, 8.0, 0.0));
+    let on_line = screen(a.state(), DVec3::new(18.0, 24.0, 0.0));
     a.click(on_line);
     let sel = a.app.ws().active_tab().measure_dialog.as_ref().unwrap().sel;
     assert_eq!(

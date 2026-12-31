@@ -9,6 +9,7 @@ use planora_kernel::face_ops::{FaceOpError, face_groups, paste_tool};
 use planora_kernel::*;
 use planora_math::{DMat4, DVec2, DVec3, Frame, Tolerance};
 use shell_common::*;
+use std::f64::consts::PI;
 
 const TOL: Tolerance = Tolerance {
     linear: 1e-6,
@@ -525,12 +526,10 @@ fn holes_with_a_round_rim() {
     };
     let all = (5.0, 0.0, 10.0);
     copy("g5", hole(plate()), all, far(), 38983.301, 10);
-    // Halb über der Kante rundet Fusion auch die senkrechten Kanten (39234,525). Diese Ecke kann
-    // der Kernel nicht: lieber eine Meldung als ein anderes Ergebnis.
-    let s = named(hole(plate()));
-    let f = round_faces(&s, 5.0, 0.0, 10.0);
-    let got = paste_at(&s, &f, &[shift(80.0, 0.0, 0.0)]);
-    assert!(matches!(got, Err(FaceOpError::Unsupported(_))), "g5b");
+    // Halb über der Kante rundet Fusion auch die senkrechten Kanten. Gerechnet sind es
+    // 39234,5422 (Integral wie in `blend_miter`); Fusion zeigt 39234,525.
+    let by = shift(80.0, 0.0, 0.0);
+    copy("g5b", hole(plate()), all, by, 39234.5422, 13);
     copy("g5c", hole(stepped(6.0)), all, far(), 31184.363, 12);
 }
 
@@ -610,6 +609,55 @@ fn cones_keep_their_slope() {
     let r = 8.0 - 8.0 * tan;
     let want_mm3 = 32000.0 + stump(r, 8.0) + stump(r, 12.0);
     want("e6b", paste_at(&s, &f, &[far()]), want_mm3, 12);
+}
+
+/// Kegeliges Durchgangsloch, r 4 bei z 0 und r 1 bei z 10, Spitze gedacht bei z 13,333. In Fusion
+/// gemessen (M-F3): Liegt die Spitze der Kopie im Material, läuft das Loch in ihr aus.
+#[test]
+fn a_cone_hole_ends_in_its_tip() {
+    let frame = Frame {
+        origin: v3(20.0, 20.0, 0.0),
+        ..Frame::WORLD
+    };
+    let disc = Profile {
+        outer: ProfileLoop::circle(DVec2::ZERO, 4.0),
+        holes: vec![],
+    };
+    let bit = k()
+        .extrude_tapered(&disc, &frame, 10.0, -0.3f64.atan().to_degrees())
+        .unwrap();
+    for (top, volume, faces) in [
+        (12.0, 43556.910, 10),
+        (15.0, 49556.686, 10),
+        (30.0, 79556.686, 10),
+        // Niedriger (nicht in Fusion gemessen): bis zur neuen Oberseite, r 1,9 bei z 7.
+        (
+            7.0,
+            34000.0 - 219.911 - 7.0 * PI / 3.0 * (16.0 + 7.6 + 3.61),
+            10,
+        ),
+    ] {
+        let s = named(minus(&stepped(top), &bit));
+        let f = faces_where(&s, |p, n| {
+            (p.x - 20.0).hypot(p.y - 20.0) < 4.1 && n.z.abs() < 0.9
+        });
+        assert_eq!(f.len(), 1);
+        want(
+            &format!("bis {top}"),
+            paste_at(&s, &f, &[far()]),
+            volume,
+            faces,
+        );
+        // Dasselbe überkopf.
+        let turn = DMat4::from_axis_angle(DVec3::X, PI);
+        let (s, by) = (moved(&s, &turn), turn * far() * turn.inverse());
+        want(
+            &format!("überkopf {top}"),
+            paste_at(&s, &same_faces(&s, &f), &[by]),
+            volume,
+            faces,
+        );
+    }
 }
 
 /// Drei Exemplare, die einander und das Original überlappen, in jeder Reihenfolge dasselbe.

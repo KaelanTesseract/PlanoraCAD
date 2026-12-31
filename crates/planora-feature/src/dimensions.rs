@@ -8,6 +8,7 @@ use crate::georef::resolve_geo_cached;
 use crate::model::Document;
 use crate::refs::RefCache;
 use planora_drawing::annotate::ResolvedDims;
+use planora_drawing::center_mark::MarkSpot;
 use planora_drawing::dimension::{
     ChainMode, DimId, DimKind, DimSpec, Geo3, GeoRef, GeoRefData, TagData,
     Tolerance as DimTolerance, ref_count,
@@ -74,6 +75,11 @@ fn roles_ok(r: &GeoRef) -> bool {
         GeoRefData::Face(t) => short(t),
         GeoRefData::Edge { a, b, .. } => short(a) && short(b),
     }
+}
+
+/// Ist der Bezug einer Mittelpunktmarke gültig (wie bei Maßen)?
+pub(crate) fn geo_ref_ok(r: &GeoRef) -> bool {
+    ref_ok(r) && roles_ok(r)
 }
 
 /// Prüft die Zahlen und Texte eines einzelnen Maßes.
@@ -377,6 +383,35 @@ pub fn resolve_drawing_dimensions_views<'a, E>(
             .or_default()
             .push((m.clone(), result));
     }
+    for m in &d.center_marks {
+        check()?;
+        let Some(view) = d.view(m.view) else {
+            continue;
+        };
+        let (bodies, extent): (&[&'a Solid], f64) = if view.section.is_some() {
+            let Some(cut) = view_solids.get(&m.view) else {
+                continue;
+            };
+            let e = *extents
+                .entry(m.view)
+                .or_insert_with(|| extent_of_solids(cut));
+            (cut.as_slice(), e)
+        } else {
+            (solids, extent)
+        };
+        // Wie ein Radiusmaß: Mittelpunkt und Radius des runden Bezugs.
+        let spot = resolve_geo_cached(bodies, &m.geo, &tol, &cache)
+            .and_then(|g| {
+                let basis = Basis::of(view.kind);
+                measure(DimKind::Radius, &[g], &basis, view.kind, extent)
+            })
+            .ok()
+            .and_then(|r| MarkSpot::of(&r.anchor));
+        out.centers
+            .entry(m.view)
+            .or_default()
+            .push((m.clone(), spot));
+    }
     Ok((out, keys))
 }
 
@@ -410,6 +445,15 @@ pub fn rest_hidden_dimensions(
             !rests
         });
     }
+    for (view, entries) in dims.centers.iter_mut() {
+        if d.view(*view).is_none_or(|v| v.section.is_some()) {
+            continue;
+        }
+        entries.retain(|(m, _)| {
+            let whole = resolve_geo_cached(all, &m.geo, &tol, &cache_all);
+            whole.is_err() || resolve_geo_cached(shown, &m.geo, &tol, &cache_shown) == whole
+        });
+    }
     dims.resting.extend(resting);
 }
 
@@ -433,14 +477,24 @@ pub fn rest_hidden_section_dimensions(
     }
     let tol = Tolerance::default();
     let mut resting = BTreeSet::new();
-    for (view, entries) in dims.by_view.iter_mut() {
+    let ResolvedDims {
+        by_view, centers, ..
+    } = dims;
+    let views: BTreeSet<ViewId> = by_view.keys().chain(centers.keys()).copied().collect();
+    for view in &views {
+        let (mut none, mut no_marks) = (Vec::new(), Vec::new());
+        let entries = by_view.get_mut(view).unwrap_or(&mut none);
+        let marks = centers.get_mut(view).unwrap_or(&mut no_marks);
         let Some((spec, kind)) = d
             .view(*view)
             .and_then(|v| v.section.as_ref().map(|s| (s, v.kind)))
         else {
             continue;
         };
-        let Some(shown) = view_solids.get(view).filter(|_| !entries.is_empty()) else {
+        let Some(shown) = view_solids
+            .get(view)
+            .filter(|_| !entries.is_empty() || !marks.is_empty())
+        else {
             continue;
         };
         let plane = spec.plane(kind);
@@ -466,6 +520,10 @@ pub fn rest_hidden_section_dimensions(
                 resting.insert(spec.id);
             }
             !rests
+        });
+        marks.retain(|(m, _)| {
+            let whole = resolve_geo_cached(&all, &m.geo, &tol, &cache_all);
+            whole.is_err() || resolve_geo_cached(shown, &m.geo, &tol, &cache_shown) == whole
         });
     }
     dims.resting.extend(resting);

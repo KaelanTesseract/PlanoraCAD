@@ -256,6 +256,22 @@ impl PointDialog {
         self.f.extent
     }
 
+    /// Wie [`Self::set_extent`], rechnet aber beim Wechsel zwischen „Proportional“ und „Absolut“
+    /// die Zahl um (Anteil mal Pfadlänge und zurück), statt bei 0 zu beginnen.
+    pub fn set_extent_in(&mut self, state: &AppState, e: ExtentChoice) {
+        let command = self.command;
+        let kept = self
+            .f
+            .converted_for(state, e, |x| number_field_of(command, x).map(|(_, u)| u));
+        self.set_extent(e);
+        if let Some(v) = kept
+            && self.f.extent == Some(e)
+            && let Some((_, unit)) = self.number_field()
+        {
+            self.f.set_number(v, unit, &state.document.param_scope());
+        }
+    }
+
     /// Wählt die Größe `e` (nur Einträge der Methode). „Auf Objekt“ bringt ein Feld für das
     /// Objekt, das aktiv wird; die anderen nehmen es wieder weg.
     pub fn set_extent(&mut self, e: ExtentChoice) {
@@ -564,7 +580,7 @@ impl PointDialog {
                                 ui.selectable_value(&mut e, *o, o.label());
                             }
                         });
-                    self.set_extent(e);
+                    self.set_extent_in(state, e);
                     ui.end_row();
                 }
                 // Objekt von „Auf Objekt“ (die Liste darüber kann es eben erst ein- oder

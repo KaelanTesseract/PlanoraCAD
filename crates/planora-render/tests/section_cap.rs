@@ -42,6 +42,7 @@ fn range(body: usize, lo: [f32; 3], hi: [f32; 3], cap: bool) -> BodyRange {
         bounds: (Vec3::from(lo), Vec3::from(hi)),
         color: [0.5, 0.5, 0.5, 1.0],
         cap,
+        front: false,
     }
 }
 
@@ -222,7 +223,7 @@ fn cap_vertices_carry_fill_and_hatch_per_body() {
         fill: SectionFill::FromBody,
         hatch: true,
     };
-    let (vertices, hit) = cap_vertices(&[a, b, c], &section);
+    let (vertices, hit) = cap_vertices(&[a, b, c], &section, CapCut::Section);
     assert_eq!(hit, vec![0, 2]);
     assert_eq!(vertices.len(), 12, "sechs Ecken je getroffenem Körper");
     let d = SECTION_DARKEN;
@@ -241,7 +242,8 @@ fn cap_vertices_carry_fill_and_hatch_per_body() {
         hatch: false,
         ..section
     };
-    let (vertices, _) = cap_vertices(&[a], &plain);
+    let (vertices, _) = cap_vertices(&[a], &plain, CapCut::Slice);
+    assert!(vertices.iter().all(|v| v.slice == 1.0));
     assert!(vertices.iter().all(|v| v.hatch == 0.0));
     assert!(vertices.iter().all(|v| v.color == [0.2, 0.3, 0.4, 1.0]));
 }

@@ -233,6 +233,25 @@ fn never_loaded_fails() {
     assert!(matches!(c.state(), CatalogState::Failed(t) if !t.is_empty()));
 }
 
+/// Handtest dev.10: Ohne Anmeldung sind bei GitHub nur 60 Abfragen je Stunde frei. Danach stand
+/// nur „Status 403“ im Fenster, nicht, dass es später wieder geht.
+#[test]
+fn exhausted_github_limit_says_try_later() {
+    fn limit(_: &str, _: u64, _: Duration) -> Answer {
+        Ok((403, br#"{"message":"API rate limit exceeded"}"#.to_vec()))
+    }
+    fn verboten(_: &str, _: u64, _: Duration) -> Answer {
+        Ok((403, b"Forbidden".to_vec()))
+    }
+    let _g = anfang();
+    let mut c = Catalog::new(ordner("limit"));
+    holen(&mut c, limit, JETZT);
+    assert!(matches!(c.state(), CatalogState::Failed(t) if t.contains("später erneut versuchen")));
+    let mut c = Catalog::new(ordner("verboten"));
+    holen(&mut c, verboten, JETZT);
+    assert!(matches!(c.state(), CatalogState::Failed(t) if t.contains("403")));
+}
+
 #[test]
 fn broken_cache_is_never() {
     let _g = anfang();

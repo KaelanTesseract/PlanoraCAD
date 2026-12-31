@@ -645,7 +645,8 @@ fn edit_dialog_errors_speak_english() {
 fn blend_dialog_speaks_english() {
     with_lang(&english(), || {
         let mut d = Draw::new();
-        let (mut s, _, e) = box_with_fillet();
+        let (mut s, _, _) = box_with_fillet();
+        let e = edge_between(&s.bodies[0].solid, "Deckel", "Wand 3");
         s.set_selection(Some(Pick::Edge(EdgeRef { body: 0, edge: e })));
         let mut fillet = BlendDialog::fillet();
         let seen = d.show(&mut |ctx| {
@@ -711,7 +712,7 @@ fn blend_dialog_speaks_english() {
         check(
             "Ohne Kante",
             &seen,
-            &["Click an edge in the view (Shift: several)."],
+            &["Click edges in the view; a second click takes an edge out again."],
         );
         assert!(none.execute(&mut empty));
         assert_eq!(
@@ -1578,7 +1579,7 @@ fn stored_messages_follow_the_language() {
     let mut d = Draw::new();
 
     // Bearbeiten: veraltetes Fenster.
-    let (mut s, id, e) = box_with_fillet();
+    let (mut s, id, _) = box_with_fillet();
     let mut a = FeatureDialog::new(&s, id).unwrap();
     let mut b = FeatureDialog::new(&s, id).unwrap();
     with_lang(&german(), || {
@@ -1625,7 +1626,9 @@ fn stored_messages_follow_the_language() {
             &["Please click an edge in the view first."],
         );
     });
-    s.set_selection(Some(Pick::Edge(EdgeRef { body: 0, edge: e })));
+    // Die Kante des jetzigen Körpers: Die der Rundung gibt es nicht mehr.
+    let edge = s.bodies[0].solid.edges.iter().next().unwrap().0;
+    s.set_selection(Some(Pick::Edge(EdgeRef { body: 0, edge })));
     let mut small = BlendDialog::fillet();
     small.first = "0,00001".into();
     with_lang(&german(), || {

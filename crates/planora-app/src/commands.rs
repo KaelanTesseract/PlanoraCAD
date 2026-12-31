@@ -220,6 +220,8 @@ fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuReques
         | Action::ViewZoomTool
         | Action::ViewWindowZoom
         | Action::ViewLookAt
+        | Action::ViewSetOrbitCenter
+        | Action::ViewResetOrbitCenter
         | Action::CameraOrthographic
         | Action::CameraPerspective
         | Action::CameraPerspectiveOrthoFaces
@@ -954,6 +956,17 @@ fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuReques
                 return run_action(ws, last);
             }
         }
+        Action::DrawingCenterMark
+        | Action::DrawingProjectedView
+        | Action::DrawingText
+        | Action::DrawingMove => {
+            let tab = ws.active_tab_mut();
+            let editable = !tab.read_only;
+            if let Some(kind) = crate::sheet_tool::SheetToolKind::of_action(a) {
+                crate::sheet_tool::key(&mut tab.state, kind, editable);
+            }
+        }
+        Action::DrawingFit => crate::drawing_view::fit(&mut ws.active_tab_mut().state),
         Action::DrawingDimension | Action::DrawingBalloon => {
             let tab = ws.active_tab_mut();
             let editable = !tab.read_only;
@@ -1089,6 +1102,18 @@ fn delete_selection(state: &mut AppState) {
         .filter_map(|j| state.bodies.get(j))
         .map(|b| b.source)
         .collect();
+    // 4832: Körper, Skizzen und Konstruktionsobjekte zusammen gehen auf einmal.
+    let steps = state.selected_steps();
+    if !steps.is_empty() && steps.len() + bodies.len() > 1 {
+        if let Some(text) = steps.iter().find_map(|id| state.copy_delete_hint(*id)) {
+            hint(state, &text);
+            return;
+        }
+        crate::background::run(state, move |state| {
+            crate::browser::request_delete_mixed(state, &steps, &bodies);
+        });
+        return;
+    }
     if bodies.len() > 1 {
         crate::browser::request_delete_bodies(state, &bodies);
         return;
@@ -1096,7 +1121,9 @@ fn delete_selection(state: &mut AppState) {
     // Zeitleiste (Spec §4.9): Entf löscht die ganze Auswahl, mit einer gemeinsamen Rückfrage.
     let picked = crate::history_bar::effective_selection(state);
     if picked.len() > 1 {
-        crate::browser::request_delete_many(state, &picked);
+        crate::background::run(state, move |state| {
+            crate::browser::request_delete_many(state, &picked);
+        });
         return;
     }
     let copy = state.selected_feature;
@@ -1108,7 +1135,9 @@ fn delete_selection(state: &mut AppState) {
         .selected_feature
         .filter(|id| state.document.feature(*id).is_some());
     if let Some(id) = step {
-        crate::browser::request_delete(state, id);
+        crate::background::run(state, move |state| {
+            crate::browser::request_delete(state, id);
+        });
         return;
     }
     let body = state.chosen_body().and_then(|j| state.bodies.get(j));

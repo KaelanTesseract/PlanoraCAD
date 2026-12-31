@@ -2,6 +2,7 @@
 //! Dokument der App: anlegen, bearbeiten und für die Vorschau auf einer Kopie rechnen; dazu der
 //! gemeinsame Ablauf ihrer Fenster ([`FaceWindow`]).
 
+use crate::background;
 use crate::dialog::{Dialog, DialogSize};
 use crate::extrude_dialog::ExtrudeForm;
 use crate::extrude_preview::PreviewSpec;
@@ -282,11 +283,20 @@ pub fn show<F: FaceWindow>(f: &mut F, ctx: &egui::Context, state: &mut AppState)
         ExtrudeForm::finish(state);
         return false;
     }
+    if background::window_done(state, f.error_slot()) {
+        f.done(state);
+        ExtrudeForm::finish(state);
+        return false;
+    }
+    // Rechnet der Befehl noch, ist das Fenster gesperrt ([`background`]).
+    let busy = background::running(state);
     // Hat Esc in diesem Bild nur einen Zug am Griff abgebrochen, bleibt das Fenster offen.
     let esc_taken = state.extrude_grip.as_ref().is_some_and(|g| g.esc_taken())
         || state.taper_grip.as_ref().is_some_and(|g| g.esc_taken())
         || state.pattern_grip.as_ref().is_some_and(|g| g.esc_taken());
-    f.take_input(state);
+    if !busy {
+        f.take_input(state);
+    }
     let mut open = true;
     let (mut run_now, mut cancel, mut ready) = (false, false, false);
     let mut errors: Vec<String> = Vec::new();
@@ -297,6 +307,9 @@ pub fn show<F: FaceWindow>(f: &mut F, ctx: &egui::Context, state: &mut AppState)
         .id(egui::Id::unique(F::KEY))
         .open(&mut open)
         .show(ctx, |ui| {
+            if busy {
+                ui.disable();
+            }
             // Abgedockt läuft der Inhalt mehrmals je Bild: neu sammeln.
             errors.clear();
             field_enter = false;
@@ -318,8 +331,12 @@ pub fn show<F: FaceWindow>(f: &mut F, ctx: &egui::Context, state: &mut AppState)
                     preview: st.extrude_preview.as_ref().and_then(|p| p.error()),
                 },
             );
+            if let Some(text) = st.extrude_preview.as_ref().and_then(|p| p.warning()) {
+                let color = crate::mesh_body::warning_color(ui.visuals().dark_mode);
+                ui.colored_label(color, text);
+            }
             ui.add_space(6.0);
-            ui.horizontal(|ui| {
+            crate::dialog::button_row(ui, |ui| {
                 let label = if editing.is_some() {
                     tr!("tree-apply")
                 } else {
@@ -336,6 +353,12 @@ pub fn show<F: FaceWindow>(f: &mut F, ctx: &egui::Context, state: &mut AppState)
     let was_busy = crate::extrude_preview::busy(state);
     sync_preview(f, state);
     crate::extrude_preview::request_frames(ctx, state, was_busy);
+    if busy && open {
+        if cancel {
+            background::cancel(state);
+        }
+        return true;
+    }
     if run_now {
         let done = run(f, state);
         if done {

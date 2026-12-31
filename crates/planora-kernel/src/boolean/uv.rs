@@ -17,6 +17,9 @@ use planora_math::{DVec2, DVec3, TAU, Tolerance, orient2d};
 use std::cell::Cell;
 use std::sync::OnceLock;
 
+/// Näher am Pol (Parameter `v`, bei großen Werten anteilig) liegt ein Punkt auf dem Pol.
+const ON_POLE: f64 = 1e-7;
+
 /// Geometrische Beschreibung einer (ggf. beschnittenen) Fläche, unabhängig vom `Solid`.
 #[derive(Clone, Debug)]
 pub struct FaceGeom {
@@ -72,7 +75,7 @@ pub fn loop_points(lp: &[Seg]) -> Vec<DVec3> {
 }
 
 /// Wie [`loop_points`], Kreis- und Ellipsenbögen aber `refine`-mal so fein.
-pub(super) fn loop_points_refined(lp: &[Seg], refine: usize) -> Vec<DVec3> {
+pub(crate) fn loop_points_refined(lp: &[Seg], refine: usize) -> Vec<DVec3> {
     let mut pts = Vec::new();
     for s in lp {
         let n = match s.curve {
@@ -88,7 +91,7 @@ pub(super) fn loop_points_refined(lp: &[Seg], refine: usize) -> Vec<DVec3> {
 
 /// Feinste Abtastung (Vielfaches von [`samples`]), mit der Randpolygone flacher Bögen nachgerechnet
 /// werden. Der Sehnenpfeil fällt mit dem Quadrat, hier also auf rund ein Viertausendstel.
-pub(super) const MAX_ARC_REFINE: usize = 64;
+pub(crate) const MAX_ARC_REFINE: usize = 64;
 
 /// So weit kann das Randpolygon (Abtastung [`samples`]) auf `surface` höchstens neben dem Bogen
 /// `s` liegen: der Sehnenpfeil mit Sicherheitsfaktor. Er wächst mit dem Radius (R 1000: bis rund
@@ -278,7 +281,7 @@ pub fn points_to_uv_indexed(
                 }
                 None => (v - pv).abs(),
             };
-            d < 1e-7 * (1.0 + pv.abs())
+            d < ON_POLE * (1.0 + pv.abs())
         })
     };
     // Liegt der Punkt (u, v), auf `u_at` gedreht, im Raum noch bei sich selbst?

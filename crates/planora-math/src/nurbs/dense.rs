@@ -16,7 +16,7 @@ const SINGULAR_PIVOT_RATIO: f64 = 1e-12;
 /// Löst `A·x = b` an Ort und Stelle: `a` ist zeilenweise `n × n`, `b` hat `n` Einträge und enthält
 /// danach die Lösung; `a` wird dabei überschrieben. Für mehrere rechte Seiten wird die Funktion je
 /// Seite mit einer Kopie der Matrix aufgerufen.
-pub(crate) fn solve_dense(a: &mut [f64], b: &mut [f64], n: usize) -> Result<(), NurbsError> {
+pub fn solve_dense(a: &mut [f64], b: &mut [f64], n: usize) -> Result<(), NurbsError> {
     if n == 0 || n > MAX_FIT_CONTROL_POINTS {
         return Err(NurbsError::TooLarge(tr!(
             "math-system-size",

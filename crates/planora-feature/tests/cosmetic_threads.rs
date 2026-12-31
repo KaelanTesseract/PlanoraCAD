@@ -57,6 +57,7 @@ fn drill(d: &mut Document, q: BodyRef, tap: HoleTap, extent: HoleExtent) -> Body
         extent,
         flip: false,
         participants: Participants::Auto,
+        kept: Vec::new(),
     };
     let id = d
         .add_feature("Bohrung", FeatureKind::Hole(Box::new(hole)))

@@ -748,12 +748,24 @@ fn addins_request_leaves_window_alone_while_prompt_open() {
 /// Eingabe).
 #[test]
 fn finished_net_result_requests_repaint() {
+    // Der Netzweg wartet, bis der laufende Auftrag geprüft ist: Ohne das konnte er schon in dem
+    // Bild enden, in dem er begann.
+    static FREI: AtomicBool = AtomicBool::new(false);
+    fn netz(_: &str) -> Result<(u16, Vec<u8>), String> {
+        let start = Instant::now();
+        while !FREI.load(Ordering::SeqCst) && start.elapsed() < Duration::from_secs(30) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        Ok((200, Vec::new()))
+    }
     let (mut ws, ctx) = arbeitsbereich("netz-neuzeichnen", &["test-faelle"], Config::default());
+    ws.plugins.fetch = netz;
     ws.plugins.host.run_command("planora.test-faelle", "netz");
     bild(&mut ws, &ctx, vec![]);
     ws.plugins.answer(Answer::Allow);
     bild(&mut ws, &ctx, vec![]);
     assert_eq!(ws.plugins.net_jobs.len(), 1);
+    FREI.store(true, Ordering::SeqCst);
     let start = Instant::now();
     loop {
         let raw = egui::RawInput {

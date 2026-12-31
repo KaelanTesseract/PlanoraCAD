@@ -36,16 +36,30 @@ mod blend_freeform_seam;
 mod blend_freeform_series;
 #[path = "blend_march.rs"]
 mod blend_march;
+#[path = "blend_miter.rs"]
+mod blend_miter;
+#[path = "blend_open_end.rs"]
+mod blend_open_end;
+#[path = "blend_oval.rs"]
+mod blend_oval;
+#[path = "blend_seams.rs"]
+mod blend_seams;
 #[path = "blend_section.rs"]
 mod blend_section;
+#[path = "blend_spine.rs"]
+mod blend_spine;
 #[path = "blend_stage1_fixes.rs"]
 mod blend_stage1_fixes;
 #[path = "blend_topo.rs"]
 mod blend_topo;
+#[path = "blend_vanish.rs"]
+mod blend_vanish;
 #[path = "boolean_basic.rs"]
 mod boolean_basic;
 #[path = "boolean_cancel.rs"]
 mod boolean_cancel;
+#[path = "boolean_chain_freeform.rs"]
+mod boolean_chain_freeform;
 #[path = "boolean_cone_sphere.rs"]
 mod boolean_cone_sphere;
 #[path = "boolean_cross_hole.rs"]
@@ -92,14 +106,22 @@ mod face_edit_review;
 mod face_edit_sharp;
 #[path = "face_merge.rs"]
 mod face_merge;
+#[path = "face_offset_free.rs"]
+mod face_offset_free;
 #[path = "face_ops_arrange.rs"]
 mod face_ops_arrange;
 #[path = "face_ops_skin.rs"]
 mod face_ops_skin;
+#[path = "face_oval.rs"]
+mod face_oval;
 #[path = "face_paste.rs"]
 mod face_paste;
 #[path = "face_profile.rs"]
 mod face_profile;
+#[path = "face_reblend.rs"]
+mod face_reblend;
+#[path = "face_skins.rs"]
+mod face_skins;
 #[path = "face_taper.rs"]
 mod face_taper;
 #[path = "geometry.rs"]
@@ -134,8 +156,12 @@ mod nurbs_ray;
 mod nurbs_ssi;
 #[path = "nurbs_ssi_stress.rs"]
 mod nurbs_ssi_stress;
+#[path = "offset_fit.rs"]
+mod offset_fit;
 #[path = "parting.rs"]
 mod parting;
+#[path = "parting_free.rs"]
+mod parting_free;
 #[path = "profile.rs"]
 mod profile;
 #[path = "properties.rs"]
@@ -164,6 +190,8 @@ mod scale;
 mod section_cone;
 #[path = "seg_closest.rs"]
 mod seg_closest;
+#[path = "shell_free.rs"]
+mod shell_free;
 #[path = "shell_fusion.rs"]
 mod shell_fusion;
 #[path = "shell_guard.rs"]
@@ -180,6 +208,10 @@ mod split;
 mod split_body;
 #[path = "split_faces.rs"]
 mod split_faces;
+#[path = "split_oval.rs"]
+mod split_oval;
+#[path = "stretched_corner_cases.rs"]
+mod stretched_corner_cases;
 #[path = "surface_ops.rs"]
 mod surface_ops;
 #[path = "surfsurf.rs"]
@@ -188,8 +220,14 @@ mod surfsurf;
 mod tags;
 #[path = "tags_boolean.rs"]
 mod tags_boolean;
+#[path = "tangent_corners.rs"]
+mod tangent_corners;
+#[path = "thread_end_blend.rs"]
+mod thread_end_blend;
 #[path = "thread_form.rs"]
 mod thread_form;
+#[path = "thread_fusion.rs"]
+mod thread_fusion;
 #[path = "thread_insert.rs"]
 mod thread_insert;
 #[path = "thread_later_cuts.rs"]
@@ -200,10 +238,14 @@ mod thread_resize;
 mod thread_trimmed;
 #[path = "topology.rs"]
 mod topology;
+#[path = "touching_curved.rs"]
+mod touching_curved;
 #[path = "transform.rs"]
 mod transform;
 #[path = "uv.rs"]
 mod uv;
+#[path = "validate_layout.rs"]
+mod validate_layout;
 // --- END Testliste ---
 
 /// Schlägt fehl, wenn eine Datei in `tests/` nicht in der Liste oben steht (sie liefe sonst

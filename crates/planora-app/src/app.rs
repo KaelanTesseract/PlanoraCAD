@@ -303,6 +303,9 @@ impl PlanoraApp {
         Self::setup_context(&cc.egui_ctx);
         // Gleich zu Beginn, damit die Liste möglichst früh da ist; der Start wartet nicht darauf.
         let font_state = crate::fonts_library::start(&cc.egui_ctx);
+        // Ebenso die Laufwerke: Kämen sie erst nach dem Öffnen der ersten Dateiauswahl, bräche deren
+        // Leiste um und die Knöpfe rutschten unter dem Zeiger weg.
+        let _ = crate::places::system_drives();
         // Ob die Analyse (Zebra) genaue Normalen rechnet; der Dialog weist sonst darauf hin.
         let analysis_exact = GpuScene::install(
             render_state,
@@ -350,6 +353,8 @@ impl PlanoraApp {
         // Nur hier geht das Programm ins Netz und startet den Installer; Tests bekommen
         // Nachbildungen.
         let source = Arc::new(HttpSource::new(&running));
+        let mut ws = ws;
+        ws.background_on = true;
         let mut app = Self::with_workspace(ws, source);
         app.fonts = font_state;
         app.downloader = Arc::new(HttpDownloader::new(&running));
@@ -1494,6 +1499,7 @@ impl PlanoraApp {
             if viewport::draw_field_has_keyboard(ctx) {
                 self.undo_keys(ctx);
             }
+            self.fit_key_while_typing(ctx);
             return;
         }
         // Nur mit dem Feature `absturz-test` (nie in Release-Builds, nicht in der Übersicht der
@@ -1526,7 +1532,9 @@ impl PlanoraApp {
             !is_history_key(a)
                 && a != Action::SketchLockZ
                 && (!is_triad_cycle(a) || triad_shown)
-                && !(windows && a.area() != keymap::Area::All)
+                && (!windows
+                    || a.area() == keymap::Area::All
+                    || (is_fit(a) && self.only_tab_windows_open()))
         };
         let extra_area = keymap::dispatch::extra_area(&self.ws.active_tab().state);
         // Offene Skizze im Tab einer Plug-in-Fläche: Eingepasst wird die Fläche (ihr eigenes
@@ -1555,6 +1563,31 @@ impl PlanoraApp {
         let plugin_keys = keymap::dispatch::pressed_plugin(ctx, &self.ws.keymap, scope.as_deref());
         crate::plugins::run_keys(&mut self.ws, &plugin_keys);
         self.undo_keys(ctx);
+    }
+
+    /// Sind höchstens Fenster des aktiven Tabs offen (Befehlsfenster), also keines, das vor dem
+    /// Modell steht? Dann passt F6 die Ansicht ein, wie der Knopf der Navigationsleiste.
+    fn only_tab_windows_open(&self) -> bool {
+        !(self.update_dialog.open || self.projects.is_open() || self.app_windows_open())
+    }
+
+    /// Einpassen auch, während ein Feld eines Befehlsfensters die Tastatur hat (es öffnet mit dem
+    /// Zeiger im ersten Feld): nur mit einer Funktionstaste, die nie Text ist.
+    fn fit_key_while_typing(&mut self, ctx: &egui::Context) {
+        // Im Tab einer Plug-in-Fläche ist die 3D-Kamera nicht zu sehen.
+        let extra = keymap::dispatch::extra_area(&self.ws.active_tab().state);
+        if !self.only_tab_windows_open() || extra == Some(keymap::Area::Canvas) {
+            return;
+        }
+        let area = keymap::dispatch::current_area(&self.ws.active_tab().state);
+        let pressed = keymap::dispatch::pressed_if(ctx, &self.ws.keymap, area, |a| {
+            is_fit(a)
+                && self.ws.keymap.bindings(a).iter().all(|b| match b {
+                    keymap::Binding::Key(c) => (egui::Key::F1..=egui::Key::F35).contains(&c.key),
+                    _ => true,
+                })
+        });
+        self.run_pressed(ctx, &pressed, false);
     }
 
     /// Führt die gedrückten Aktionen in der Reihenfolge der Tabelle aus. `strip_text`: Öffnet
@@ -1888,6 +1921,11 @@ fn is_history_key(a: Action) -> bool {
     matches!(a, Action::Undo | Action::Redo)
 }
 
+/// Einpassen in Modell, Skizze und Zeichnung (F6): ändert nur die Ansicht.
+fn is_fit(a: Action) -> bool {
+    matches!(a, Action::ViewFit | Action::SketchFit | Action::DrawingFit)
+}
+
 /// Rückgängig im aktiven Tab (bei offener Skizze in der Skizze). Die Statuszeile nennt danach
 /// den Schritt als Hinweis in normaler Farbe (`state.info`, „Rückgängig: Quader anlegen“) oder
 /// sagt als Meldung, warum es nicht geht (etwa „Es gibt nichts rückgängig zu machen.“).
@@ -1955,6 +1993,14 @@ fn history_step(ws: &mut Workspace, undo: bool) {
 /// Der Schritt im Verlauf des aktiven Tabs ([`history_step`] ohne das Ende der Werkzeuge).
 fn step_history(ws: &mut Workspace, undo: bool) {
     let tab = ws.active_tab_mut();
+    if tab.jump_ahead(undo) {
+        return;
+    }
+    jump_history(tab, undo);
+}
+
+/// Der Sprung selbst; ein lange rechnender kommt erst hierher, wenn er fertig ist.
+pub(crate) fn jump_history(tab: &mut crate::workspace::DocTab, undo: bool) {
     let blocked = if undo {
         tab.undo_blocked()
     } else {
@@ -1969,6 +2015,7 @@ fn step_history(ws: &mut Workspace, undo: bool) {
     // (etwa „Rückgängig ist nicht möglich.“) und bleibt.
     tab.state.message = None;
     tab.state.info = None;
+    tab.state.info_until = None;
     let (label, done, word) = if undo {
         (tab.undo_label(), tab.undo(), Action::Undo.label())
     } else {
@@ -3976,7 +4023,9 @@ pub fn edit_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
     .clicked()
     {
         commands::timed("Roll to end of timeline", || {
-            let _ = browser::roll_to_end(&mut tab.state);
+            crate::background::run(&mut tab.state, |state| {
+                let _ = browser::roll_to_end(state);
+            });
         });
         ui.close();
     }
@@ -4456,6 +4505,36 @@ impl eframe::App for PlanoraApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.ws.take_background_escape(&ctx);
+        prompts::take_escape(&ctx, &mut self.ws);
+        let tab = self.ws.active_tab();
+        let front = self.projects.is_open()
+            || self.settings.is_open()
+            || tab.export_dialog.is_some()
+            || tab.import_dialog.is_some()
+            || tab.step_import_dialog.is_some();
+        if self.ws.prompt.is_none() {
+            // Das zuletzt geöffnete Protokoll zuerst.
+            let mut beside = Vec::new();
+            if self.ws.about_open {
+                beside.push(about_dialog::window_id());
+            }
+            let logs = self.ws.plugins.log_windows.iter().rev();
+            beside.extend(logs.map(|w| crate::plugin_log_window::window_id(&w.key)));
+            if self.addins.is_open() {
+                beside.push(crate::addins_window::window_id());
+            }
+            let owner = crate::window_escape::owner(&ctx, front, &beside);
+            let held = self.ws.plugins.takes_escape();
+            crate::window_escape::reserve(&ctx, owner, held);
+        }
+        // Esc räumt am Bildende auch die Meldung unten links weg, die schon vorher dort stand.
+        let dismiss = (!crate::viewport::typing(&ctx)
+            && ctx.input(|i| i.key_pressed(egui::Key::Escape)))
+        .then(|| {
+            let tab = self.ws.active_tab();
+            (tab.id, tab.state.message.clone())
+        });
         // Der Abdock-Zustand liegt für dieses Bild in `ctx.data`, damit jeder `Dialog` ihn
         // erreicht; am Ende kommt er zurück nach `ws.detach`.
         crate::detach::install(&ctx, &mut self.ws.detach);
@@ -4481,6 +4560,8 @@ impl eframe::App for PlanoraApp {
             crate::marking_menu::view::close_on_change(&mut self.ws, windows);
         }
         crate::marking_menu::view::take_escape(&ctx, &mut self.ws.active_tab_mut().state);
+        // Esc schließt das Fenster nach „Klicken und Halten“ und sonst nichts (4831).
+        crate::hold_menu::take_escape(&ctx, &mut self.ws.active_tab_mut().state);
         // Esc einer laufenden Ziehauswahl bricht nur sie ab, vor Tasten und Dialogen (TP 8).
         crate::select_drag::take_escape(&ctx, &mut self.ws.active_tab_mut().state);
         // Esc beendet ein Navigationswerkzeug und lässt einen offenen Befehl stehen (TP 8 E2).
@@ -4565,6 +4646,7 @@ impl eframe::App for PlanoraApp {
         // deren Stelle die Skizzenfelder von `sketch_panel::show` (weiter unten) einnehmen. Menü und Tabs sind bei
         // offener Rückfrage gesperrt, Baum und Eigenschaften in alten Versionen.
         let free = shell_panels::show_fields(&ctx, self);
+        crate::dialog::set_view_area(&ctx, free);
         // Darunter der Arbeitsbereich über das ganze Fenster: das Modell mit der Bildmitte in der
         // freien Fläche, ebenso das Blatt der Zeichnung (über das ganze Fenster gemalt, in die
         // freie Fläche eingepasst; Werkzeug-, Ansichts- und Hinweisfeld zeichnet `show_with`).
@@ -4898,6 +4980,7 @@ impl eframe::App for PlanoraApp {
             ctx.request_repaint();
         }
         self.ws.serve_menu_commands();
+        self.ws.serve_background(&ctx);
         // Verbund-Körper im Hintergrund bauen (vor den Schritten: ein Befehl wird erst danach einer).
         self.ws.serve_compound_builds(&ctx);
         let gesture = ctx.input(|i| i.pointer.any_down())
@@ -4923,6 +5006,13 @@ impl eframe::App for PlanoraApp {
             self.first_frame = Some(ctx.cumulative_frame_nr());
         }
         crate::detach::uninstall(&ctx, &mut self.ws.detach);
+        if let Some((id, Some(old))) = dismiss {
+            let tab = self.ws.active_tab_mut();
+            if tab.id == id && tab.state.message.as_ref() == Some(&old) {
+                tab.state.message = None;
+                ctx.request_repaint();
+            }
+        }
         // Abdock-Zustand nur bei Änderung schreiben; ein Fehler bricht nichts ab, die Änderung
         // bleibt aber vorgemerkt.
         self.ws.detach.save_if_dirty(&self.ws.config_path);

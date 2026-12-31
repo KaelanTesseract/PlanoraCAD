@@ -38,6 +38,10 @@ mod read_assembly;
 mod read_exact_quadric;
 #[path = "read_geometry.rs"]
 mod read_geometry;
+#[path = "read_heal.rs"]
+mod read_heal;
+#[path = "read_heal_occ.rs"]
+mod read_heal_occ;
 #[path = "read_hostile.rs"]
 mod read_hostile;
 #[path = "read_import.rs"]

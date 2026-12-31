@@ -1,20 +1,8 @@
-//! Das Rechteck einer Konstruktionsebene (Skizzen 6) als gemeinsame Regel für die Anzeige der
-//! App und für „3D-Geometrie einbeziehen“ (Skizzen 10, Spec 5, Fix-Runde Task 16): Mitte und
-//! halbe Kantenlänge.
-//!
-//! - **Mitte:** Bei einer Ebene auf einer Fläche (Versatz von einer Fläche, Tangentialebene) die
-//!   Mitte des Hüllquaders der Fläche, senkrecht in die Ebene gelegt; sonst der Fußpunkt des
-//!   Ursprungs ([`plane_rect_center`], [`outline_anchor`]).
-//! - **Größe:** das Größere aus 25 mm und 0,6 × Diagonale der Hüllquader der Körper
-//!   ([`plane_half_for_bounds`]). Die App misst an den Netzen aller eingeblendeten Körper;
-//!   Einbeziehen und Neuberechnung messen reproduzierbar an den Netzen der Körper **vor** der
-//!   Skizze ([`solid_bounds`], feste Sehnentoleranz). Spätere Körper zählen dort nicht mit
-//!   (bekannte Abweichung zur Anzeige).
+//! Hüllen von Körpern und Flächen an ihren Netzen mit fester Sehnentoleranz (reproduzierbar,
+//! unabhängig von der Anzeige), dazu die Größe der Kinderebenen eines BKS und der Achsen ohne
+//! eigene Strecke ([`plane_half_for_bounds`]). Die Größe der Konstruktionsebenen steht in
+//! [`crate::plane_extent`].
 
-use crate::model::{Document, FeatureId};
-use crate::pattern::construct::ConstructionRef;
-use crate::planes::{PerpBase, PlaneBase, PlaneDef, resolve_plane_base};
-use crate::refs::FaceRef;
 use planora_kernel::{Face, Id, Solid, Surface};
 use planora_math::{DVec3, Frame, Tolerance};
 use planora_mesh::{Discretizer, Mesh, TessellationOptions, tessellate, tessellate_face};
@@ -48,26 +36,6 @@ pub fn plane_rect_center(frame: &Frame, anchor: Option<DVec3>) -> DVec3 {
     a - frame.z * (a - frame.origin).dot(frame.z)
 }
 
-/// Anker der Ebenenkopie `id`: die mitbewegte Mitte ihrer Quelle. `plane` liefert den Anker einer
-/// Konstruktionsebene; `None`, wenn `id` keine berechnete Kopie ist.
-pub fn copy_anchor(
-    doc: &Document,
-    id: FeatureId,
-    tol: &Tolerance,
-    plane: impl FnOnce(FeatureId) -> Option<DVec3>,
-) -> Option<DVec3> {
-    let (ConstructionRef::Plane(base), motion) = doc.copy_origin(id)? else {
-        return None;
-    };
-    let frame = resolve_plane_base(doc, base, &[], tol).ok()?;
-    let anchor = match base {
-        PlaneBase::Plane(id) => plane(*id),
-        PlaneBase::Ucs(..) => Some(frame.origin),
-        PlaneBase::Standard(_) | PlaneBase::Face(_) => None,
-    };
-    Some(motion.transform_point3(plane_rect_center(&frame, anchor)))
-}
-
 /// Anker aus den Punkten des Umrisses einer Fläche: die Mitte ihres Hüllquaders.
 pub fn outline_anchor(points: &[DVec3]) -> Option<DVec3> {
     let first = *points.first()?;
@@ -75,23 +43,6 @@ pub fn outline_anchor(points: &[DVec3]) -> Option<DVec3> {
         .iter()
         .fold((first, first), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
     Some((lo + hi) * 0.5)
-}
-
-/// Die Fläche, auf der eine Ebene mit der Definition `def` sitzt (Versatz von einer Fläche,
-/// Tangentialebene, lotrechte Ebene auf einer Fläche); sonst `None`.
-pub fn plane_base_face(def: &PlaneDef) -> Option<&FaceRef> {
-    match def {
-        PlaneDef::Offset {
-            base: PlaneBase::Face(r),
-            ..
-        }
-        | PlaneDef::Tangent { face: r, .. }
-        | PlaneDef::Perpendicular {
-            base: PerpBase::Flat(PlaneBase::Face(r)) | PerpBase::Curved(r),
-            ..
-        } => Some(r),
-        _ => None,
-    }
 }
 
 /// Netz eines Körpers mit der festen Sehnentoleranz der Dokumentrechnung (unabhängig von der
@@ -134,9 +85,12 @@ pub fn mesh_face_points(mesh: &Mesh, face: Id<Face>) -> Option<Vec<DVec3>> {
     (!pts.is_empty()).then_some(pts)
 }
 
-/// Die Punkte der Fläche `face` des Körpers `solid` im Netz mit fester Sehnentoleranz.
+/// Die Punkte der Fläche `face` des Körpers `solid` im Netz mit fester Sehnentoleranz. Vernetzt nur
+/// diese Fläche: Die Fenster fragen je Bild danach, und an einem modellierten Gewinde mit
+/// hunderten Flächen kostet das ganze Netz Sekunden.
 pub(crate) fn solid_face_points(solid: &Solid, face: Id<Face>) -> Option<Vec<DVec3>> {
-    mesh_face_points(&fixed_mesh(solid)?, face)
+    let disc = Discretizer::new(solid, TessellationOptions::default().chord_tolerance);
+    face_points(solid, face, &disc)
 }
 
 /// So weit (mm) darf die Hülle einer Fläche über die Randpunkte ragen, ohne dass sie vernetzt wird
@@ -194,7 +148,7 @@ impl BodyPoints {
     fn new(solid: &Solid) -> Self {
         let disc = Discretizer::new(solid, TessellationOptions::default().chord_tolerance);
         let edges = (0..solid.edges.len())
-            .flat_map(|i| disc.edge_polyline(solid, Id::from_index(i)))
+            .flat_map(|i| disc.edge_polyline(solid, solid.edges.nth(i)))
             .collect();
         let curved = solid
             .faces
@@ -612,6 +566,18 @@ mod tests {
                     want.0.abs_diff_eq(got.0, 1e-8) && want.1.abs_diff_eq(got.1, 1e-8),
                     "{name}: {got:?} statt {want:?}"
                 );
+            }
+        }
+    }
+
+    /// Die Punkte einer einzelnen Fläche sind die aus dem Netz des ganzen Körpers.
+    #[test]
+    fn face_points_match_the_whole_mesh() {
+        for (name, s) in bodies() {
+            let mesh = fixed_mesh(&s).unwrap();
+            for (face, _) in s.faces.iter() {
+                let want = mesh_face_points(&mesh, face);
+                assert_eq!(solid_face_points(&s, face), want, "{name}, {face:?}");
             }
         }
     }

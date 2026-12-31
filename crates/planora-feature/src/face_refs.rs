@@ -642,6 +642,7 @@ mod tests {
             extent: HoleExtent::To { target },
             flip: false,
             participants: Participants::Auto,
+            kept: Vec::new(),
         }));
         let mut out = String::new();
         for_each_face_ref(&mut kind, &mut |r| out += &r.role);

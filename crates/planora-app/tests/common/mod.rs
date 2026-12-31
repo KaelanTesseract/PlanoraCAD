@@ -1,7 +1,11 @@
 //! Gemeinsame Hilfen der Oberflächentests.
 
 #[allow(dead_code)]
+pub mod mischfarbe;
+#[allow(dead_code)]
 pub mod plugin_rig;
+#[allow(dead_code)]
+pub mod vorschaubild;
 #[allow(dead_code)]
 pub mod window_rig;
 
@@ -9,6 +13,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 /// Löscht den Bibliotheksordner eines Tests, wenn der Test (genauer: sein Thread) endet.
 struct TempRoots(Vec<PathBuf>);
@@ -56,6 +61,18 @@ pub struct Seen {
     pub text: String,
     pub rect: egui::Rect,
     pub clip: egui::Rect,
+}
+
+/// Wartet, bis die Laufwerkssuche (eigener Faden, echte Zeit) fertig ist. Vor jedem Klick in eine
+/// Dateiauswahl der App nötig: Kommen die Laufwerke erst zwischen Suchen und Klicken an, bricht die
+/// Leiste der Schnellzugriffe um, das Fenster wächst und der Klick trifft neben den Knopf.
+#[allow(dead_code)]
+pub fn wait_for_drives() {
+    let drives = planora_app::places::system_drives();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !drives.is_done() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 /// Alle Texte der Formen eines Bilds (mit Rechteck und Ausschnitt).
@@ -440,11 +457,12 @@ impl Screen {
             .viewport_output
             .get(&egui::ViewportId::ROOT)
             .map_or(std::time::Duration::MAX, |v| v.repaint_delay);
-        // Befehle an Kindfenster gibt egui erst mit dem Bild des Hauptfensters aus.
+        // Befehle an Kindfenster gibt egui erst mit dem Bild des Hauptfensters aus (die an das
+        // Hauptfenster selbst stehen unter `ViewportId::ROOT`).
         if let Some(c) = &self.children {
             let mut c = c.borrow_mut();
             for (id, v) in &mut out.viewport_output {
-                if *id != egui::ViewportId::ROOT && !v.commands.is_empty() {
+                if !v.commands.is_empty() {
                     c.commands.entry(*id).or_default().append(&mut v.commands);
                 }
             }

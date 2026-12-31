@@ -95,6 +95,13 @@ impl AppState {
             .is_some_and(|iso| iso.hidden_origin[origin_index(p)])
     }
 
+    /// Blendet die Isolierung den Ursprungspunkt oder die Ursprungsachse mit dem Platz `i` aus
+    /// ([`planora_feature::origin_part_index`])?
+    pub(crate) fn layer_hides_origin_part(&self, i: usize) -> bool {
+        self.isolation()
+            .is_some_and(|iso| iso.hidden_origin_parts[i])
+    }
+
     /// Zeigt das Auge der Skizzengruppe `g` „aus“ (eigenes Auge oder Isolierung)?
     pub fn own_group_hidden(&self, g: SketchGroupId) -> bool {
         self.document
@@ -159,6 +166,7 @@ impl AppState {
             hidden_features,
             hidden_groups,
             hidden_origin: v.origin_planes,
+            hidden_origin_parts: v.origin_parts,
         });
         self.apply_visibility_named(v, || tr!("action-isolate"));
     }

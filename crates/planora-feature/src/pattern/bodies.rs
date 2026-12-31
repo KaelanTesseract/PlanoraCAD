@@ -4,11 +4,13 @@ use std::collections::HashMap;
 use std::sync::atomic::AtomicBool;
 
 use planora_drawing::parts::BodyKey;
+use planora_i18n::tr;
 use planora_kernel::{AnalyticKernel, Solid, copy_role};
 use planora_math::DMat4;
 
 use super::faces::repeat_faces;
 use super::features::repeat;
+use super::layout::{MAX_COPIED_FACES, MIN_COPY_FACES};
 use super::step::{CopyNames, PatternStep, PlacedObjects, middle_of};
 use crate::combine::{PIECE_KEY_BIT, piece_key};
 use crate::compute::{Computed, visible_body};
@@ -76,6 +78,20 @@ impl PatternStep {
         };
         let mut motions = self.layout.motions(doc, &solids, tol, middle)?;
         motions.retain(|(at, _)| self.is_copy(at));
+        let mut faces = 0;
+        for r in self.objects.bodies() {
+            faces += visible_body(doc, visible, *r)?
+                .faces
+                .len()
+                .max(MIN_COPY_FACES);
+        }
+        if faces.saturating_mul(motions.len()) > MAX_COPIED_FACES {
+            let count = motions.len() * self.objects.bodies().len();
+            return Err(FeatureError::InvalidInput(tr!(
+                "pattern-error-too-big",
+                count = count.to_string()
+            )));
+        }
         let mut out = Computed::default();
         for r in self.objects.bodies() {
             let solid = visible_body(doc, visible, *r)?;

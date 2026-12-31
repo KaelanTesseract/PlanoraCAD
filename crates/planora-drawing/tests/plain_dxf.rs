@@ -28,6 +28,7 @@ fn sheet_model() -> SheetModel {
         marks: Vec::new(),
     };
     SheetModel {
+        texts: Vec::new(),
         sheet: Sheet {
             paper: Paper::A3,
             landscape: true,

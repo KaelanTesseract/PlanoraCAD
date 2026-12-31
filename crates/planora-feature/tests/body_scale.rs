@@ -38,13 +38,6 @@ fn error(d: &Document, id: FeatureId) -> String {
     }
 }
 
-/// Meldung von Rundung und Schale an einem ovalen Zylinder.
-fn oval_refused() -> String {
-    let surface = tr!("kernel-surface-elliptic-cylinder");
-    let detail = tr!("kernel-elliptic-unsupported", surface = surface);
-    tr!("feature-err-kernel", detail = detail)
-}
-
 /// Fügt den Schritt hinzu; er muss sich berechnen lassen.
 #[track_caller]
 fn add(d: &mut Document, name: &str, kind: FeatureKind) -> FeatureId {
@@ -719,8 +712,8 @@ fn references_to_round_faces_survive_or_name_the_reason() {
     assert!(text.contains(&tr!("feature-plane-tangent-kind")), "{text}");
 }
 
-/// Ein Kreis wird zur Ellipse: Sein Mittelpunkt bleibt als Fangpunkt nutzbar, seine Rundung wird
-/// mit Grund abgelehnt.
+/// Ein Kreis wird zur Ellipse: Sein Mittelpunkt bleibt als Fangpunkt nutzbar, seine Rundung
+/// läuft um das Oval.
 #[test]
 fn a_circle_reference_follows_onto_the_ellipse() {
     let mut d = Document::new();
@@ -753,7 +746,19 @@ fn a_circle_reference_follows_onto_the_ellipse() {
     d.set_marker(5).unwrap();
     ok(&d, m);
     at(lo(&d, body(m, 0)), v(0.0, 0.0, 30.0));
-    assert_eq!(error(&d, f), oval_refused());
+    // Oval 20 × 10, 30 hoch: Die Rundung läuft als Freiform um die Kante (Restpunkte vor dev.10,
+    // Aufgabe 5.1; bis dahin abgelehnt).
+    ok(&d, f);
+    let n = 720;
+    let around: f64 = (0..n)
+        .map(|i| {
+            let (s, c) = (2.0 * PI * i as f64 / n as f64).sin_cos();
+            (10.0 * s).hypot(5.0 * c) * 2.0 * PI / n as f64
+        })
+        .sum();
+    let centroid = (10.0 - 3.0 * PI) / (3.0 * (4.0 - PI));
+    let cut = (1.0 - PI / 4.0) * (around - 2.0 * PI * centroid);
+    has_volume(&d, body(f, 0), PI * 10.0 * 5.0 * 30.0 - cut);
 }
 
 /// Oval, dann Vereinigen, Abziehen, Verschieben, Kopieren, Ausrichten und Entfernen.
@@ -803,7 +808,7 @@ fn an_oval_body_goes_through_the_other_steps() {
 }
 
 #[test]
-fn a_scaled_box_can_be_shelled_an_oval_roll_not() {
+fn a_scaled_box_and_an_oval_roll_can_be_shelled() {
     let (mut d, a, _) = two_boxes();
     let s = add_scale(&mut d, &[a], axes(2.0, 1.0, 1.0));
     let h = shell(&mut d, body(s, 0));
@@ -818,8 +823,11 @@ fn a_scaled_box_can_be_shelled_an_oval_roll_not() {
     let r = roll(&mut d);
     let s = add_scale(&mut d, &[r], axes(2.0, 1.0, 1.0));
     let h = shell(&mut d, body(s, 0));
-    assert_eq!(error(&d, h), oval_refused());
-    assert_eq!(visible(&d), vec![body(s, 0)]);
+    ok(&d, h);
+    // Innen 2 mm weniger ringsum; 48,442… ist der Umfang des Ovals 10 × 5.
+    let hollow = 50.0 * PI - 2.0 * 48.442_241_1 + 4.0 * PI;
+    has_volume(&d, body(h, 0), 500.0 * PI - 6.0 * hollow);
+    assert_eq!(visible(&d), vec![body(h, 0)]);
 }
 
 #[test]

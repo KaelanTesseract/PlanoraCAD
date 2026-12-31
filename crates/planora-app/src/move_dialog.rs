@@ -36,7 +36,7 @@ use crate::plane_dialog::{
 use crate::sketch_triad::Triad;
 use crate::snap_pick::{SNAP_FILTER, SnapPick, snap_candidates};
 use crate::state::{AppState, PickFilter};
-use crate::step_edit::body_lost;
+use crate::step_edit::{StepEdit, StepWindow as _, body_lost};
 use crate::ucs_dialog::{describe_dir, describe_snap, direction};
 use edit::Editing;
 
@@ -1228,9 +1228,17 @@ impl MoveDialog {
 
     /// Zeigt das Fenster; `true`, solange es offen bleiben soll.
     pub fn show(&mut self, ctx: &egui::Context, state: &mut AppState) -> bool {
+        if self.poll(state) {
+            MoveDialog::finish(state);
+            return false;
+        }
+        // Rechnet der Schritt noch, ist das Fenster gesperrt ([`crate::background`]).
+        let busy = crate::background::running(state);
         let before = state.move_preview.clone();
         let was_busy = crate::extrude_preview::busy(state);
-        let _ = self.sync(state);
+        if !busy {
+            let _ = self.sync(state);
+        }
         request_preview_frame(ctx, state, before.as_ref());
         crate::extrude_preview::request_frames(ctx, state, was_busy);
         let mut open = true;
@@ -1241,13 +1249,16 @@ impl MoveDialog {
             .id(egui::Id::unique("move_dialog"))
             .open(&mut open)
             .show(ctx, |ui| {
+                if busy {
+                    ui.disable();
+                }
                 // Abgedockt kann die Closure mehrmals je Bild laufen: Ergebnisse neu sammeln.
                 ok = false;
                 cancel = false;
                 let mut keys = crate::dialog_enter::begin(ui);
                 let (ready, field_enter) = self.rows(ui, state);
                 ui.add_space(6.0);
-                ui.horizontal(|ui| {
+                crate::dialog::button_row(ui, |ui| {
                     let button = egui::Button::new(tr!("common-ok"));
                     let mut button = ui.add_enabled(ready, button);
                     // Andere Gründe stehen schon an oder unter den Feldern.
@@ -1273,8 +1284,14 @@ impl MoveDialog {
                 cancel = true;
             }
         }
+        if busy && open {
+            if cancel {
+                crate::background::cancel(state);
+            }
+            return true;
+        }
         let keep = if ok {
-            self.ok(state).is_err()
+            !self.run(state)
         } else {
             let editing = self.editing();
             open && !cancel && editing.is_none_or(|id| state.document.feature(id).is_some())
@@ -1631,6 +1648,20 @@ impl AppState {
             bodies = (0..count).map(|index| BodyRef { feature, index }).collect();
         }
         Ok(bodies)
+    }
+}
+
+impl crate::step_edit::StepWindow for MoveDialog {
+    fn confirm(&mut self, state: &mut AppState) -> Result<Vec<BodyRef>, String> {
+        self.ok(state)
+    }
+
+    fn error_slot(&mut self) -> &mut Option<Msg> {
+        &mut self.error
+    }
+
+    fn step_edit(&mut self) -> Option<&mut StepEdit> {
+        self.editing.as_mut().map(|e| &mut e.step)
     }
 }
 

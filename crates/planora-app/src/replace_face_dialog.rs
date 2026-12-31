@@ -11,7 +11,8 @@ use crate::state::{AppState, IncludePick, PickFilter, mesh_locked_hint};
 use crate::tool_picks::{base_mark, face_mark};
 use planora_feature::planes::PlaneBase;
 use planora_feature::{
-    FacePick, FaceRef, FeatureId, FeatureKind, Formulas, ReplaceFacesSpec, ReplaceWith,
+    BodyRef, FacePick, FaceRef, FeatureId, FeatureKind, Formulas, ReplaceFacesSpec, ReplaceWith,
+    resolve_face,
 };
 use planora_i18n::tr;
 use planora_render::Pick;
@@ -105,10 +106,28 @@ impl ReplaceFaceForm {
             .map_err(|e| Msg::Raw(e.to_string()))
     }
 
+    /// Der Körper der Zielfläche, falls das Ziel eine Fläche ist und sie noch gefunden wird.
+    fn target_body(&self, state: &AppState) -> Option<BodyRef> {
+        let ReplaceWith::Face(r) = self.target.as_ref()? else {
+            return None;
+        };
+        let solids: Vec<&planora_kernel::Solid> = state.bodies.iter().map(|b| &*b.solid).collect();
+        let found = resolve_face(&solids, r, &state.kernel.tolerance).ok()?;
+        state.bodies.get(found.body).map(|b| b.source)
+    }
+
     fn click(&mut self, state: &AppState, click: PlaneClick) {
         let done = match (self.active, click) {
             (ReplaceSlot::Source, PlaneClick::View(Pick::Face(at))) => {
-                self.faces.click(state, at, self.tangent_chain)
+                // Auch in dieser Reihenfolge darf das Ziel nicht zum Körper der Quelle gehören.
+                let target = self.target_body(state);
+                let same =
+                    target.is_some() && state.bodies.get(at.body).map(|b| b.source) == target;
+                if same {
+                    Err(crate::msg!("replace-face-same-body"))
+                } else {
+                    self.faces.click(state, at, self.tangent_chain)
+                }
             }
             (ReplaceSlot::Source, _) => Ok(()),
             (ReplaceSlot::Target, _) => self.target_of(state, click).map(|t| {

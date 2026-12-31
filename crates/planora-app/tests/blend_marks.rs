@@ -37,19 +37,19 @@ fn clicks_mark_toggle_and_extend() {
         edge: edge_between(&solid, "Boden", "Wand 3"),
     };
     let v = s.scene_version;
-    s.toggle_edge_mark(e1, false);
+    s.toggle_edge_mark(e1);
     assert_eq!(s.marked_edges, vec![e1]);
     assert!(s.scene_version > v, "Szene neu aufgebaut");
-    s.toggle_edge_mark(e2, true);
+    s.toggle_edge_mark(e2);
     assert_eq!(s.marked_edges, vec![e1, e2]);
-    s.toggle_edge_mark(e1, true);
+    s.toggle_edge_mark(e1);
     assert_eq!(s.marked_edges, vec![e2]);
-    s.toggle_edge_mark(e2, false);
+    s.toggle_edge_mark(e2);
     assert!(
         s.marked_edges.is_empty(),
-        "derselbe Klick ohne Umschalt leert"
+        "derselbe Klick nimmt die Kante heraus"
     );
-    s.toggle_edge_mark(e1, false);
+    s.toggle_edge_mark(e1);
     s.clear_edge_marks();
     assert!(s.marked_edges.is_empty());
 }
@@ -92,7 +92,7 @@ fn the_tangent_chain_marks_the_whole_loop() {
         body: 0,
         edge: edge_between(&s.bodies[0].solid, "Deckel", "Wand 1"),
     };
-    s.toggle_edge_mark(e, false);
+    s.toggle_edge_mark(e);
     assert_eq!(s.marked_edges.len(), 4);
 }
 
@@ -104,20 +104,14 @@ fn the_dialog_blends_all_marked_edges_and_clears_them() {
     let mut d = BlendDialog::fillet();
     d.tangentenkette = false;
     s.edge_picking = true;
-    s.toggle_edge_mark(
-        EdgeRef {
-            body: 0,
-            edge: edge_between(&solid, "Deckel", "Wand 1"),
-        },
-        false,
-    );
-    s.toggle_edge_mark(
-        EdgeRef {
-            body: 0,
-            edge: edge_between(&solid, "Boden", "Wand 3"),
-        },
-        true,
-    );
+    s.toggle_edge_mark(EdgeRef {
+        body: 0,
+        edge: edge_between(&solid, "Deckel", "Wand 1"),
+    });
+    s.toggle_edge_mark(EdgeRef {
+        body: 0,
+        edge: edge_between(&solid, "Boden", "Wand 3"),
+    });
     assert_eq!(d.chosen_edges(&s).map(|(_, e)| e.len()), Some(2));
     assert!(!d.execute(&mut s));
     d.finish(&mut s);
@@ -151,13 +145,10 @@ fn switching_the_chamfer_kind_resets_the_second_value() {
     assert_eq!(d.second, "1");
     // Mit der Vorgabe geht die Fase an einem Würfel von 10 mm durch.
     let solid = s.bodies[0].solid.clone();
-    s.toggle_edge_mark(
-        EdgeRef {
-            body: 0,
-            edge: edge_between(&solid, "Deckel", "Wand 1"),
-        },
-        false,
-    );
+    s.toggle_edge_mark(EdgeRef {
+        body: 0,
+        edge: edge_between(&solid, "Deckel", "Wand 1"),
+    });
     d.tangentenkette = false;
     assert!(!d.execute(&mut s), "{:?}", d.error());
 }
@@ -176,7 +167,7 @@ fn edges_without_feature_tags_give_a_german_message() {
         .map(|(id, _)| id)
         .unwrap();
     s.edge_picking = true;
-    s.toggle_edge_mark(EdgeRef { body: 0, edge }, false);
+    s.toggle_edge_mark(EdgeRef { body: 0, edge });
     let mut d = BlendDialog::fillet();
     assert!(d.execute(&mut s), "Fenster bleibt offen");
     let m = d.error().expect("Meldung im Fenster").to_string();
@@ -197,8 +188,8 @@ fn edges_of_two_bodies_are_refused_by_body_name() {
     // Klicks mischen nie Körper: ein Klick in den anderen Körper ersetzt die Markierung.
     s.edge_picking = true;
     let (e0, e1) = (edge(&s, 0), edge(&s, 1));
-    s.toggle_edge_mark(e0, false);
-    s.toggle_edge_mark(e1, true);
+    s.toggle_edge_mark(e0);
+    s.toggle_edge_mark(e1);
     assert_eq!(s.marked_edges, vec![e1]);
     // Von Hand gemischt (öffentliches Feld): benannt abgelehnt, nichts angelegt.
     s.marked_edges = vec![e0, e1];
@@ -248,7 +239,7 @@ fn marks_survive_an_unrelated_refresh_but_not_a_change_of_their_body() {
         body: 0,
         edge: edge_between(&s.bodies[0].solid, "Deckel", "Wand 1"),
     };
-    s.toggle_edge_mark(e, false);
+    s.toggle_edge_mark(e);
     // Unbeteiligte Neuberechnung: weiterer Körper, Hover, Auswahl eines anderen Körpers.
     s.create_box(DVec3::splat(5.0)).unwrap();
     s.set_hover(None);
@@ -276,20 +267,17 @@ fn an_unknown_edge_click_keeps_the_marks() {
         body: 0,
         edge: edge_between(&s.bodies[0].solid, "Deckel", "Wand 1"),
     };
-    s.toggle_edge_mark(e, false);
+    s.toggle_edge_mark(e);
     let unknown = EdgeRef {
         body: 0,
         edge: Id::from_index(10_000),
     };
-    s.toggle_edge_mark(unknown, false);
-    s.toggle_edge_mark(unknown, true);
-    s.toggle_edge_mark(
-        EdgeRef {
-            body: 9,
-            edge: e.edge,
-        },
-        false,
-    );
+    s.toggle_edge_mark(unknown);
+    s.toggle_edge_mark(unknown);
+    s.toggle_edge_mark(EdgeRef {
+        body: 9,
+        edge: e.edge,
+    });
     assert_eq!(s.marked_edges, vec![e]);
 }
 
@@ -329,7 +317,7 @@ fn switching_the_tangent_chain_on_expands_the_marks_at_once() {
         body: 0,
         edge: edge_between(&s.bodies[0].solid, "Deckel", "Wand 1"),
     };
-    s.toggle_edge_mark(e, false);
+    s.toggle_edge_mark(e);
     assert_eq!(s.marked_edges.len(), 1);
     let v = s.scene_version;
     s.set_chain_marking(true);

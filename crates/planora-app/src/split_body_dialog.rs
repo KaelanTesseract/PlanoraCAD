@@ -6,7 +6,7 @@ use crate::face_edit_step::{Editing, FaceStep, FaceWindow, slot_row};
 use crate::msg::Msg;
 use crate::plane_dialog::PlaneClick;
 use crate::profile_pick_ui;
-use crate::state::{AppState, PickFilter};
+use crate::state::{AppState, PickFilter, ToolMarks};
 use crate::tool_picks::{TOOL_FILTER, ToolPicks};
 use planora_feature::{BodyRef, FeatureId, FeatureKind, Formulas, SplitBodySpec};
 use planora_i18n::tr;
@@ -185,8 +185,15 @@ impl FaceWindow for SplitBodyForm {
             let all = self.bodies.iter();
             marks.extend(all.flat_map(|b| body_picks::marks_of(state, *b)));
         }
-        marks.extend(self.tools.marks(state));
-        state.set_dialog_marks(marks);
+        let cut = self.tools.marks(state);
+        marks.extend(cut.iter().cloned());
+        // Das Werkzeug (Ebene, Fläche, Körper, Skizzenkurve) ist wie in Fusion rot (T-A20).
+        let tools = ToolMarks {
+            planes: true,
+            cut,
+            ..ToolMarks::default()
+        };
+        state.set_dialog_marks_with(marks, tools);
         state.extrude_grip = None;
     }
 

@@ -2,11 +2,12 @@
 //! Entwurf §7.1). Jede Kante wird zur Schnittkurve der neuen Träger ihrer beiden Flächen. Die Ringe
 //! dürfen sich dabei umstülpen: Material ist, wo die Umlaufzahl der Hülle positiv ist.
 
-use super::carrier::smooth_between;
+use super::carrier::{feet, smooth_between};
 use super::error::FaceOpError;
 
 use crate::boolean::{
-    CurveSurface, Seg, curve_surface_roots, exact_curves, face_probe_point, reverse_loop,
+    CurveSurface, Seg, SurfaceIntersection, curve_surface_roots, exact_curves, face_probe_point,
+    intersect_bounded, reverse_loop,
 };
 use crate::bounds::{sphere_extremes, torus_extremes};
 use crate::geometry::{Curve, Surface};
@@ -310,7 +311,7 @@ impl Hull {
             .enumerate()
             .map(|(i, pair)| {
                 pair.is_some_and(|(a, b)| {
-                    a != b && smooth_between(solid, Id::from_index(i), a, b, tol)
+                    a != b && smooth_between(solid, solid.edges.nth(i), a, b, tol)
                 })
             })
             .collect();
@@ -352,6 +353,54 @@ impl Hull {
                 let agree = |d: &&DVec3| (self.along(*p, d.normalize()) > 0) == *filled;
                 RAYS.iter().filter(agree).count() + 2 >= RAYS.len()
             })
+        })
+    }
+
+    /// Fehlt dem fertigen Körper eine Fläche ganz? Geprüft werden Punkte dicht neben ihrem Rand: Trennt
+    /// sie dort nach fast allen Richtungen innen von außen, muss der Körper sie an einem davon haben.
+    /// [`Hull::confirms`] sieht nur Flächen, die da sind; ein ganz verlorenes Loch fiele nicht auf.
+    pub(crate) fn lacks(&self, body: &Solid, tol: &Tolerance) -> bool {
+        const BESIDE: f64 = 0.01;
+        let made = Hull::of(body, tol);
+        let filled = |p: DVec3| {
+            let n = RAYS
+                .iter()
+                .filter(|d| self.along(p, d.normalize()) > 0)
+                .count();
+            (n + 2 >= RAYS.len())
+                .then_some(true)
+                .or((n <= 2).then_some(false))
+        };
+        self.faces.iter().any(|f| {
+            let normal = |p: DVec3| {
+                let (u, v) = f.surface.project(p);
+                f.surface.normal(u, v)
+            };
+            let beside = f
+                .borders
+                .iter()
+                .flat_map(|b| [(b, 0.5), (b, 0.23), (b, 0.71)]);
+            let beside = beside.filter_map(|(b, at)| {
+                let p = b.seg.at(at);
+                let across = normal(p).cross(b.seg.tangent_at(at)).try_normalize()?;
+                [BESIDE, -BESIDE].iter().find_map(|d| {
+                    let near = p + across * *d;
+                    let q = feet(&f.surface, near)
+                        .into_iter()
+                        .min_by(|a, b| a.distance(near).total_cmp(&b.distance(near)))?;
+                    f.covers(q, tol).then_some(q)
+                })
+            });
+            let mut missed = false;
+            for q in beside {
+                if made.faces.iter().any(|g| g.covers(q, tol)) {
+                    return false;
+                }
+                let n = normal(q) * (100.0 * tol.linear);
+                let sides = (filled(q + n), filled(q - n));
+                missed |= matches!(sides, (Some(a), Some(b)) if a != b);
+            }
+            missed
         })
     }
 
@@ -1159,7 +1208,7 @@ impl<'a> Builder<'a> {
             tries
                 .into_iter()
                 .find_map(|(x, y)| {
-                    exact_curves(x, y, self.tol).into_iter().find(|c| {
+                    curves_near(x, y, &points, self.tol).into_iter().find(|c| {
                         points
                             .iter()
                             .all(|p| c.point(c.project(*p)).distance(*p) <= ON_CURVE)
@@ -1320,6 +1369,19 @@ pub(crate) fn contact_surface(a: &Surface, b: &Surface, tol: &Tolerance) -> Opti
     }
 }
 
+/// Die Schnittkurven zweier Träger. Ovale mit gekrümmten Flächen schneiden sich in Freiformkurven;
+/// die gibt es nur für ein begrenztes Stück, hier um die Punkte `near`.
+fn curves_near(a: &Surface, b: &Surface, near: &[DVec3], tol: &Tolerance) -> Vec<Curve> {
+    let flat = |s: &Surface| matches!(s, Surface::Plane { .. });
+    if !(a.is_elliptic() || b.is_elliptic()) || flat(a) || flat(b) {
+        return exact_curves(a, b, tol);
+    }
+    match intersect_bounded(a, near, b, near, tol) {
+        SurfaceIntersection::Curves(found) => found,
+        _ => Vec::new(),
+    }
+}
+
 fn straight_seg(a: DVec3, b: DVec3) -> Seg {
     let dir = (b - a).normalize_or(DVec3::Z);
     Seg::new(Curve::Line { origin: a, dir }, 0.0, a.distance(b))
@@ -1327,7 +1389,7 @@ fn straight_seg(a: DVec3, b: DVec3) -> Seg {
 
 /// Das Stück von `curve` durch die Punkte in ihrer Reihenfolge; ein Ring läuft einmal herum. Über
 /// den Anfang einer geschlossenen Freiformkurve hinweg sind es zwei Stücke.
-fn seg_through(curve: Curve, points: &[DVec3], ring: bool) -> Vec<Seg> {
+pub(super) fn seg_through(curve: Curve, points: &[DVec3], ring: bool) -> Vec<Seg> {
     let domain = curve.domain();
     let closed = domain.filter(|(lo, hi)| curve.point(*lo).distance(curve.point(*hi)) <= ON_CURVE);
     let period = curve.period().or(closed.map(|(lo, hi)| hi - lo));
@@ -1545,13 +1607,11 @@ impl HullFace {
     /// Länge (mm) je Einheit von `u`, für Umrechnungen zwischen Winkel und Strecke.
     fn scale(&self) -> f64 {
         match &self.surface {
-            Surface::Plane { .. }
-            | Surface::EllipticCylinder { .. }
-            | Surface::EllipticCone { .. }
-            | Surface::Nurbs(_) => 1.0,
-            Surface::Cylinder { radius, .. } | Surface::Cone { radius, .. } => {
-                radius.abs().max(1.0)
-            }
+            Surface::Plane { .. } | Surface::Nurbs(_) => 1.0,
+            Surface::Cylinder { radius, .. }
+            | Surface::Cone { radius, .. }
+            | Surface::EllipticCone { radius, .. }
+            | Surface::EllipticCylinder { major: radius, .. } => radius.abs().max(1.0),
             Surface::Sphere { .. } | Surface::Torus { .. } => 1.0,
         }
     }
@@ -1565,7 +1625,9 @@ impl HullFace {
         let mut q = DVec2::new(u, v);
         // Beim Kegel weg von der Spitze.
         let up = match &self.surface {
-            Surface::Cone { slope, .. } if *slope < 0.0 => -1.0,
+            Surface::Cone { slope, .. } | Surface::EllipticCone { slope, .. } if *slope < 0.0 => {
+                -1.0
+            }
             _ => 1.0,
         };
         let ring = matches!(self.surface, Surface::Torus { .. });
@@ -1653,7 +1715,9 @@ impl HullFace {
     /// Treffer des Strahls auf dem unbegrenzten Träger.
     fn hits(&self, p: DVec3, dir: DVec3) -> Vec<DVec3> {
         let f = self.surface.frame();
-        let local = |v: DVec3| DVec3::new(v.dot(f.x), v.dot(f.y), v.dot(f.z));
+        // Ovale werden entlang der kleinen Halbachse rund gestreckt; der Kurvenwert bleibt dabei.
+        let ratio = self.surface.axis_ratio();
+        let local = |v: DVec3| DVec3::new(v.dot(f.x), v.dot(f.y) / ratio, v.dot(f.z));
         let (o, d) = (local(p - f.origin), local(dir));
         let ts: Vec<f64> = match &self.surface {
             Surface::Plane { .. } => {
@@ -1663,12 +1727,14 @@ impl HullFace {
                     vec![-o.z / d.z]
                 }
             }
-            Surface::Cylinder { radius, .. } => quadratic(
-                d.x * d.x + d.y * d.y,
-                2.0 * (o.x * d.x + o.y * d.y),
-                o.x * o.x + o.y * o.y - radius * radius,
-            ),
-            Surface::Cone { radius, slope, .. } => {
+            Surface::Cylinder { radius, .. } | Surface::EllipticCylinder { major: radius, .. } => {
+                quadratic(
+                    d.x * d.x + d.y * d.y,
+                    2.0 * (o.x * d.x + o.y * d.y),
+                    o.x * o.x + o.y * o.y - radius * radius,
+                )
+            }
+            Surface::Cone { radius, slope, .. } | Surface::EllipticCone { radius, slope, .. } => {
                 let (r, dr) = (radius + slope * o.z, slope * d.z);
                 quadratic(
                     d.x * d.x + d.y * d.y - dr * dr,
@@ -1694,9 +1760,7 @@ impl HullFace {
                     CurveSurface::Lies => vec![],
                 }
             }
-            Surface::EllipticCylinder { .. } | Surface::EllipticCone { .. } | Surface::Nurbs(_) => {
-                vec![]
-            }
+            Surface::Nurbs(_) => vec![],
         };
         ts.into_iter()
             .filter(|t| *t > 0.0)
@@ -1712,7 +1776,9 @@ impl HullFace {
             .iter()
             .flat_map(|b| (0..=16).map(|i| b.seg.at(i as f64 / 16.0)))
             .collect();
-        if let Surface::Cone { radius, slope, .. } = &self.surface {
+        if let Surface::Cone { radius, slope, .. } | Surface::EllipticCone { radius, slope, .. } =
+            &self.surface
+        {
             let tip = -radius / slope;
             let beside = tip + 1e-3 * slope.signum();
             if self.turns(self.surface.point(0.1234, beside)) != 0 {
@@ -1923,5 +1989,17 @@ mod tests {
         let b = &mut side.borders[0];
         *b = Border::new(b.seg.reversed(), &side.chart);
         assert!(!hull.confirms(&body, &tol));
+    }
+
+    /// Fehlt dem Ergebnis ein ganzes Loch, passt jede vorhandene Fläche; die Hülle merkt es trotzdem.
+    #[test]
+    fn a_lost_hole_is_noticed() {
+        let tol = Tolerance::default();
+        let block = make_cylinder(20.0, 20.0, &tol).unwrap();
+        let bolt = make_cylinder(5.0, 20.0, &tol).unwrap();
+        let ring = crate::boolean::boolean(&block, &bolt, crate::BoolOp::Difference, &tol).unwrap();
+        let hull = Hull::of(&ring, &tol);
+        assert!(hull.confirms(&ring, &tol) && !hull.lacks(&ring, &tol));
+        assert!(hull.lacks(&block, &tol));
     }
 }

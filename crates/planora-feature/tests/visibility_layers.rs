@@ -71,6 +71,7 @@ fn isolate(d: &mut Document, isolated: &[FeatureId], hidden: &[FeatureId]) {
         hidden_features: BTreeSet::new(),
         hidden_groups: BTreeSet::new(),
         hidden_origin: [false; 3],
+        hidden_origin_parts: [false; 4],
     });
     d.set_visibility(v);
 }
@@ -191,6 +192,7 @@ fn isolation_prunes_features_and_groups() {
         hidden_features: BTreeSet::from([s1, s2, a]),
         hidden_groups: BTreeSet::from([g, SketchGroupId(999)]),
         hidden_origin: [true, false, true],
+        hidden_origin_parts: [false; 4],
     });
     d.set_visibility(v);
     let iso = d.visibility().isolation.clone().unwrap();

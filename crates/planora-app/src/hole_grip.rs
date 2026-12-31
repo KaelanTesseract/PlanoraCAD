@@ -5,12 +5,11 @@
 //! ([`input`]), zeichnet ([`paint`]) und legt den gezogenen Wert als [`HoleGripMove`] ab, den das
 //! Fenster in sein Feld übernimmt.
 
-use crate::extrude_grip::{LENGTH_STEP, Pointer, snap};
-use crate::plane_grip::{
-    GripDrag, GripShape, Map, PlaneGrip, arrow, dragged, grab, nearest, paint_one,
-};
+use crate::extrude_grip::{Pointer, snap};
+use crate::grip_set::{GripSet, paint_value};
+use crate::plane_grip::{GripShape, Map, arrow, dragged, grab, paint_one};
 use crate::state::AppState;
-use egui::{PointerButton, Pos2, Rect};
+use egui::{Pos2, Rect};
 use planora_math::DVec3;
 
 /// Stelle des Tiefengriffs in [`HoleGrips::grip`].
@@ -45,66 +44,36 @@ pub enum HoleGripMove {
 /// Beide Griffe und ihr Zustand zwischen den Bildern.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HoleGrips {
-    pub spec: HoleGripSpec,
+    set: GripSet<HoleGripSpec, HoleGripMove, 2>,
     /// Richtung des Pfeils am Durchmesser, quer zur Bohrung.
     side: DVec3,
-    grips: [Option<PlaneGrip>; 2],
-    /// Neuester gezogener Wert, den das Fenster noch nicht abgeholt hat.
-    pending: Option<HoleGripMove>,
-    /// Ein Zug wurde mit Esc oder Rechtsklick abgebrochen (das Fenster stellt das Feld zurück).
-    cancelled: bool,
+}
+
+impl std::ops::Deref for HoleGrips {
+    type Target = GripSet<HoleGripSpec, HoleGripMove, 2>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.set
+    }
+}
+
+impl std::ops::DerefMut for HoleGrips {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.set
+    }
 }
 
 impl HoleGrips {
     /// Griffe zur Lage `spec` für den Blick in Richtung `view`; Zug und Zeigerzustand der Griffe
     /// bleiben, die schon da waren. Im Zug bleibt auch die Richtung des Durchmesserpfeils.
     pub fn follow(old: Option<HoleGrips>, spec: HoleGripSpec, view: DVec3) -> HoleGrips {
-        let prev = old.map_or([None; 2], |o| o.grips);
         let held = old.filter(|o| o.dragging() && o.spec.dir == spec.dir);
         let side = held.map_or_else(|| side_of(spec.dir, view), |o| o.side);
-        let grip = |i: usize| shape_of(&spec, side, i).map(|s| PlaneGrip::follow(prev[i], s));
+        let shapes = std::array::from_fn(|i| shape_of(&spec, side, i));
         HoleGrips {
-            spec,
+            set: GripSet::with_shapes(old.as_ref().map(|o| &o.set), spec, shapes),
             side,
-            grips: [grip(DEPTH), grip(DIAMETER)],
-            pending: old.and_then(|o| o.pending),
-            cancelled: old.is_some_and(|o| o.cancelled),
         }
-    }
-
-    /// Nimmt ein Griff den Zeiger (unter dem Zeiger oder im Zug)?
-    pub fn busy(&self) -> bool {
-        self.grips.iter().flatten().any(PlaneGrip::busy)
-    }
-
-    /// Der Griff, der gerade gezogen wird.
-    pub fn drag_index(&self) -> Option<usize> {
-        self.grips
-            .iter()
-            .position(|g| g.is_some_and(|g| g.drag.is_some()))
-    }
-
-    pub fn dragging(&self) -> bool {
-        self.drag_index().is_some()
-    }
-
-    /// Hat Esc in diesem Bild nur einen Zug abgebrochen (das Fenster schließt darauf nicht)?
-    pub fn esc_taken(&self) -> bool {
-        self.grips.iter().flatten().any(|g| g.esc_taken)
-    }
-
-    /// Holt den neuesten gezogenen Wert ab.
-    pub fn take_move(&mut self) -> Option<HoleGripMove> {
-        self.pending.take()
-    }
-
-    /// Holt ab, ob ein Zug abgebrochen wurde.
-    pub fn take_cancel(&mut self) -> bool {
-        std::mem::take(&mut self.cancelled)
-    }
-
-    pub fn grip(&self, i: usize) -> Option<PlaneGrip> {
-        self.grips.get(i).copied().flatten()
     }
 }
 
@@ -136,12 +105,13 @@ fn shape_of(spec: &HoleGripSpec, side: DVec3, i: usize) -> Option<GripShape> {
     })
 }
 
-fn move_of(i: usize, v: f64) -> HoleGripMove {
-    let size = |v: f64| snap(v, LENGTH_STEP).max(LENGTH_STEP);
+fn move_of(map: &Map, i: usize, shape: GripShape, v: f64) -> HoleGripMove {
+    let size = |v: f64, step: f64| snap(v, step).max(step);
     if i == DEPTH {
-        HoleGripMove::Depth(size(v))
+        HoleGripMove::Depth(size(v, map.step_of(shape, 1.0)))
     } else {
-        HoleGripMove::Diameter(size(2.0 * v))
+        // Der Pfeil steht am Radius: Ein Schritt im Durchmesser ist am Zeiger halb so breit.
+        HoleGripMove::Diameter(size(2.0 * v, map.step_of(shape, 2.0)))
     }
 }
 
@@ -172,57 +142,16 @@ pub fn grip_input(
         state: &*state,
         rect,
     };
-    let found = step(&map, &mut hg, hover, p);
+    let found = hg.step(
+        &map,
+        hover,
+        p,
+        |_, _, shape, q| grab(&map, shape, q),
+        |_, _, d, q| dragged(&map, d, q),
+        |_, i, d, v| move_of(&map, i, d.shape, v),
+    );
     state.hole_grip = Some(hg);
     found
-}
-
-fn step(map: &Map, hg: &mut HoleGrips, hover: Option<Pos2>, p: Pointer) -> Option<HoleGripMove> {
-    let Some(i) = hg.drag_index() else {
-        let near = hover.and_then(|q| nearest(map, &hg.grips, q));
-        for (j, g) in hg.grips.iter_mut().enumerate() {
-            let Some(g) = g else { continue };
-            g.hot = near == Some(j);
-            if g.hot
-                && p.pressed
-                && let Some(start) = hover.and_then(|q| grab(map, g.shape, q))
-            {
-                g.drag = Some(GripDrag {
-                    start_value: g.shape.value(),
-                    start,
-                    shape: g.shape,
-                });
-            }
-        }
-        return None;
-    };
-    // Der andere Griff wartet, solange einer zieht.
-    if let Some(other) = hg.grips[1 - i].as_mut() {
-        other.hot = false;
-    }
-    let g = hg.grips[i].as_mut()?;
-    let d = g.drag?;
-    if p.secondary || p.esc {
-        // Esc oder Rechtsklick nimmt nur den Zug zurück.
-        g.drag = None;
-        g.moved = None;
-        g.esc_taken = p.esc;
-        hg.cancelled = true;
-        hg.pending = None;
-        return None;
-    }
-    if !p.down {
-        g.drag = None;
-        return None;
-    }
-    // Ein bloßer Klick ändert nichts: erst eine Bewegung setzt den Wert.
-    let v = p
-        .pos
-        .and_then(|q| dragged(map, d, q))
-        .filter(|v| v.is_finite() && (v - d.start_value).abs() > 1e-9)?;
-    let found = move_of(i, v);
-    hg.pending = Some(found);
-    Some(found)
 }
 
 /// Zeiger und Tasten für die Griffe des Fensters „Bohrung“. Liefert `true`, solange ein Griff den
@@ -231,16 +160,8 @@ pub fn input(ui: &egui::Ui, rect: Rect, state: &mut AppState, hover: Option<Pos2
     if state.hole_grip.is_none() {
         return false;
     }
-    let typing = crate::viewport::typing(ui.ctx());
-    let p = ui.input(|i| Pointer {
-        down: i.pointer.primary_down(),
-        pressed: i.pointer.primary_pressed(),
-        pos: i.pointer.latest_pos(),
-        secondary: i.pointer.button_pressed(PointerButton::Secondary),
-        esc: i.key_pressed(egui::Key::Escape) && !typing,
-    });
-    grip_input(state, rect, hover, p);
-    state.hole_grip.as_ref().is_some_and(HoleGrips::busy)
+    grip_input(state, rect, hover, Pointer::read(ui));
+    state.hole_grip.as_ref().is_some_and(|g| g.busy())
 }
 
 /// Zeichnet die Griffe (über der Szene), beim Ziehen dazu die Zahl am Zeiger.
@@ -248,18 +169,11 @@ pub fn paint(painter: &egui::Painter, rect: Rect, state: &AppState) {
     let Some(hg) = state.hole_grip.as_ref() else {
         return;
     };
-    for g in hg.grips.into_iter().flatten() {
+    for g in [DEPTH, DIAMETER].into_iter().filter_map(|i| hg.grip(i)) {
         paint_one(painter, rect, state, g);
     }
-    if let Some(text) = hg.drag_index().and_then(|i| value_label(&hg.spec, i))
-        && let Some(p) = painter.ctx().input(|i| i.pointer.latest_pos())
-    {
-        let col = crate::theme::sketch_colors(state.dark);
-        let galley = painter.layout_no_wrap(text, egui::FontId::proportional(14.0), col.text);
-        let at = p + egui::vec2(16.0, -26.0);
-        let bg = Rect::from_min_size(at, galley.size()).expand(4.0);
-        painter.rect_filled(bg, 4.0, col.label_bg);
-        painter.galley(at, galley, col.text);
+    if let Some(text) = hg.drag_index().and_then(|i| value_label(&hg.spec, i)) {
+        paint_value(painter, state, text);
     }
 }
 

@@ -52,6 +52,7 @@ fn model_with(a: f64) -> SheetModel {
         (Visibility::Hidden, l(150.0, 100.0, 150.0, 140.0)),
     ];
     SheetModel {
+        texts: Vec::new(),
         sheet: Sheet {
             paper: Paper::A3,
             landscape: true,

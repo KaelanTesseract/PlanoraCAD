@@ -22,7 +22,6 @@ use crate::keymap::Action;
 use crate::nav_tool::LookTarget;
 use crate::selection::SelectMode;
 use crate::state::AppState;
-use planora_feature::planes::{PlaneBase, PlaneDef};
 use planora_feature::{BodyRef, FeatureId, FeatureKind, StandardPlane, UcsPart};
 use planora_i18n::tr;
 use planora_math::{DVec2, DVec3};
@@ -197,6 +196,7 @@ fn target_feature(state: &AppState, t: Target) -> Option<FeatureId> {
                 Some(id.owner())
             }
             // Ein Kind eines BKS hat keinen eigenen Schritt: Es gilt das BKS.
+            Pick::UcsPart(crate::ucs_part::ORIGIN, _) => None,
             Pick::Ucs(id) | Pick::UcsPart(id, _) => Some(id),
             Pick::SketchCurve { sketch, .. } | Pick::SketchPoint { sketch, .. } => Some(sketch),
             Pick::OriginPlane(_) => None,
@@ -314,17 +314,10 @@ fn target_points(state: &AppState, t: Target) -> Vec<DVec3> {
                 .map(|p| vec![*p])
                 .unwrap_or_default(),
             Pick::Plane(id) => plane_points(state, id),
-            Pick::OriginPlane(p) => {
-                let def = PlaneDef::Offset {
-                    base: PlaneBase::Standard(p),
-                    distance: 0.0,
-                    to: None,
-                };
-                state
-                    .plane_rect_for(&def, p.frame())
-                    .map(|r| r.corners().to_vec())
-                    .unwrap_or_default()
-            }
+            Pick::OriginPlane(p) => state
+                .origin_plane_rect(p)
+                .map(|r| r.corners().to_vec())
+                .unwrap_or_default(),
             Pick::Axis(id) => state
                 .axis_segment(id)
                 .map(|(a, b)| vec![a, b])
@@ -339,6 +332,11 @@ fn target_points(state: &AppState, t: Target) -> Vec<DVec3> {
             Pick::Canvas(id) => canvas_points(state, id),
             // BKS: der Ursprung wie ein Konstruktionspunkt (das Dreibein hat Bildschirmgröße);
             // seine Kinder wie Punkt, Achse und Ebene.
+            Pick::UcsPart(crate::ucs_part::ORIGIN, UcsPart::Origin) => vec![DVec3::ZERO],
+            Pick::UcsPart(crate::ucs_part::ORIGIN, UcsPart::Axis(a)) => {
+                let (a, b) = planora_feature::axes::origin_axis_segment(a);
+                vec![a, b]
+            }
             Pick::Ucs(id) | Pick::UcsPart(id, UcsPart::Origin) => state
                 .document
                 .is_active(id)
@@ -386,16 +384,13 @@ fn plane_points(state: &AppState, id: FeatureId) -> Vec<DVec3> {
         let rect = state.plane_rect(id);
         return rect.map(|r| r.corners().to_vec()).unwrap_or_default();
     }
-    let Some(FeatureKind::Plane(pf)) = state.document.feature(id).map(|f| &f.kind) else {
-        return Vec::new();
-    };
     if !state.document.is_active(id) {
         return Vec::new();
     }
+    // Die eigene Größe, nicht die von „Erweitert“, die vom Zoom abhängt.
     state
         .document
-        .plane_frame(id)
-        .and_then(|frame| state.plane_rect_for(&pf.def, frame))
+        .plane_extent(id, &|| state.axis_half())
         .map(|r| r.corners().to_vec())
         .unwrap_or_default()
 }

@@ -1,7 +1,7 @@
 //! Dialog-Rahmen im Graphit-Stil: schwebendes Fenster im Rahmen der Felder ([`theme::panel_frame`]),
-//! drei feste Breiten, mittig im Fenster, eigene Kopfzeile mit Titel und Schließen-Symbol. Der
-//! Dialog ist so hoch wie sein Inhalt; nur zu hoher Inhalt scrollt (unter der stehenden
-//! Kopfzeile). Der Dialog bleibt ganz im Fenster.
+//! drei feste Breiten, eigene Kopfzeile mit Titel und Schließen-Symbol. Befehlsfenster öffnen
+//! rechts wie in Fusion ([`command_corner`]), alle anderen mittig im Fenster. Der Dialog ist so
+//! hoch wie sein Inhalt; nur zu hoher Inhalt scrollt (unter der stehenden Kopfzeile). Er bleibt ganz im Fenster.
 
 use crate::detach::{self, Place, WindowEvent, WindowSpec};
 use crate::icons::{self, Icon};
@@ -240,10 +240,112 @@ pub struct Dialog<'a> {
     close_request: Option<&'a mut bool>,
     fixed: bool,
     center_on_open: bool,
+    /// Liegt immer über allen anderen Fenstern ([`Dialog::on_top`]).
+    on_top: bool,
     /// Fest unten rechts in diesem Bereich statt mittig ([`Dialog::bottom_right_in`]).
     dock: Option<egui::Rect>,
     /// Platz zum Abdocken ([`Dialog::dock_key`]).
     dock_key: Option<&'static str>,
+}
+
+/// Wo die Knöpfe eines Fensters stehen, das sie aus seinem Inhalt heraus zeichnet ([`footer`]).
+#[derive(Clone, Copy)]
+struct FooterSlot {
+    /// Sichtbare Fläche des Rahmens, nicht nur des rollenden Teils.
+    clip: egui::Rect,
+    /// Oberkante und größte Höhe des rollenden Teils.
+    view_top: f32,
+    max_h: f32,
+    /// Oberkante des Inhalts (mit dem Rollen verschoben).
+    content_top: f32,
+    /// Höhe der gezeichneten Fußzeile samt Abstand darüber.
+    drawn: Option<f32>,
+}
+
+impl FooterSlot {
+    fn id() -> egui::Id {
+        egui::Id::unique("planora-dialog-footer-slot")
+    }
+
+    /// Vor dem rollenden Teil aufrufen.
+    fn new(ui: &egui::Ui, max_h: f32) -> FooterSlot {
+        FooterSlot {
+            clip: ui.clip_rect(),
+            view_top: ui.cursor().top(),
+            max_h,
+            content_top: 0.0,
+            drawn: None,
+        }
+    }
+
+    /// Zeichnet den Inhalt; dazu die Höhe seiner Fußzeile, wenn er eine hat.
+    fn around<R>(
+        mut self,
+        ui: &mut egui::Ui,
+        add_contents: &mut impl FnMut(&mut egui::Ui) -> R,
+    ) -> (R, Option<f32>) {
+        self.content_top = ui.cursor().top();
+        let ctx = ui.ctx().clone();
+        // Ein Fenster kann beim Zeichnen ein weiteres zeigen.
+        let outer = ctx.data_mut(|d| {
+            let outer = d.get_temp::<FooterSlot>(Self::id());
+            d.insert_temp(Self::id(), self);
+            outer
+        });
+        let r = add_contents(ui);
+        let own = ctx.data_mut(|d| {
+            let own = d.get_temp::<FooterSlot>(Self::id());
+            match outer {
+                Some(outer) => {
+                    d.insert_temp(Self::id(), outer);
+                }
+                None => d.remove::<FooterSlot>(Self::id()),
+            }
+            own
+        });
+        (r, own.and_then(|s| s.drawn))
+    }
+}
+
+/// Zeichnet die Knöpfe eines Fensters unter den rollenden Teil: Sie bleiben immer zu sehen. Als
+/// Letztes im Inhalt aufrufen, direkt auf dessen `ui`. Wie [`Dialog::show_with_footer`], wenn
+/// Inhalt und Knöpfe dieselben Werte ändern.
+pub fn footer<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let slot = ui.data(|d| d.get_temp::<FooterSlot>(FooterSlot::id()));
+    let Some(mut slot) = slot else {
+        return add(ui);
+    };
+    let spacing = ui.spacing().item_spacing.y;
+    let content_h = (ui.cursor().top() - spacing - slot.content_top).max(0.0);
+    let top = slot.view_top + content_h.min(slot.max_h) + spacing;
+    let left = ui.max_rect().left();
+    let area = egui::Rect::from_min_size(
+        egui::pos2(left, top),
+        egui::vec2(ui.available_width(), slot.clip.height()),
+    );
+    let builder = egui::UiBuilder::new()
+        .id_salt("dialog_fusszeile")
+        .max_rect(area)
+        .layout(egui::Layout::top_down(egui::Align::Min));
+    let mut own = ui.new_child(builder);
+    own.set_clip_rect(slot.clip);
+    let r = add(&mut own);
+    slot.drawn = Some(own.min_rect().height() + spacing);
+    ui.data_mut(|d| d.insert_temp(FooterSlot::id(), slot));
+    r
+}
+
+/// Die Zeile mit „Erzeugen“ und „Abbrechen“ eines Fensters ([`footer`]).
+pub fn button_row<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    footer(ui, |ui| ui.horizontal(add).inner)
+}
+
+/// Merkt sich die Höhe der Fußzeile; weicht sie ab, wird das Bild mit ihr neu gezeichnet.
+fn keep_footer_height(ui: &egui::Ui, id: egui::Id, h: f32, before: f32) {
+    if (h - before).abs() > 0.5 {
+        ui.data_mut(|d| d.insert_temp(id, h));
+        ui.request_discard("Dialog: footer measured");
+    }
 }
 
 /// Ob ein abdockbarer Dialog in diesem Öffnen abgedockt steht (Bild der letzten Anzeige,
@@ -263,6 +365,32 @@ pub fn shown_detached(ctx: &egui::Context, id: egui::Id) -> bool {
         .is_some_and(|m| m.detached && m.frame + 1 >= frame)
 }
 
+fn view_area_id() -> egui::Id {
+    egui::Id::unique("planora-dialog-view-area")
+}
+
+/// Merkt die freie Fläche der Ansicht (zwischen den angedockten Feldern): An ihrem rechten Rand
+/// öffnen die Befehlsfenster.
+pub fn set_view_area(ctx: &egui::Context, free: egui::Rect) {
+    ctx.data_mut(|d| d.insert_temp(view_area_id(), free));
+}
+
+/// Obere linke Ecke eines frisch geöffneten Befehlsfensters der Größe `size`: wie in Fusion am
+/// rechten Rand der freien Fläche, unter dem Navigationswürfel. Ist es dafür zu hoch, rückt es so
+/// weit nach oben wie nötig. Ohne gemerkte Fläche zählt das ganze Fenster.
+pub fn command_corner(ctx: &egui::Context, size: egui::Vec2) -> egui::Pos2 {
+    let content = ctx.content_rect().shrink(SHELL_INSET);
+    let free = ctx
+        .data(|d| d.get_temp::<egui::Rect>(view_area_id()))
+        .map_or(content, |free| free.intersect(content));
+    let cube = crate::viewport::cube_rect(free);
+    let below_cube = crate::viewport::name_rect(cube).bottom() + SPACE_2;
+    egui::pos2(
+        (free.right() - size.x).max(content.left()),
+        below_cube.min(free.bottom() - size.y).max(content.top()),
+    )
+}
+
 impl<'a> Dialog<'a> {
     /// Neuer Dialog; die Id hängt wie bei `egui::Window::new` am Titel.
     pub fn new(title: impl Into<String>, size: DialogSize) -> Self {
@@ -275,6 +403,7 @@ impl<'a> Dialog<'a> {
             close_request: None,
             fixed: false,
             center_on_open: false,
+            on_top: false,
             dock: None,
             dock_key: None,
         }
@@ -306,6 +435,13 @@ impl<'a> Dialog<'a> {
     /// Fenster seither größer oder kleiner geworden ist (danach verschiebbar wie sonst).
     pub fn center_on_open(mut self) -> Self {
         self.center_on_open = true;
+        self
+    }
+
+    /// Liegt in jedem Bild über allen anderen Fenstern, auch nach einem Klick auf eines davon
+    /// (Rückfragen, die alles andere sperren).
+    pub fn on_top(mut self) -> Self {
+        self.on_top = true;
         self
     }
 
@@ -374,6 +510,7 @@ impl<'a> Dialog<'a> {
             close_request,
             fixed,
             center_on_open,
+            on_top,
             dock,
             dock_key,
         } = self;
@@ -465,6 +602,7 @@ impl<'a> Dialog<'a> {
                 );
             }
         }
+        detach::shown_in_main(ctx, id);
         let dark = ctx.global_style().visuals.dark_mode;
         let (width, height) = match dock {
             Some(area) => (size.width().min(area.width()), area.height()),
@@ -486,7 +624,10 @@ impl<'a> Dialog<'a> {
         // hin. Ändert sich die Höhe des Inhalts, stünde der Dialog ein Bild lang versetzt (ein
         // fester ragte beim Wachsen sogar aus dem Fenster).
         let before = ctx.memory(|m| m.area_rect(id)).map(|r| r.size());
-        // Stelle: Beim Öffnen steht der Dialog mittig (oder dort, wohin ihn der Nutzer zuletzt
+        // Befehlsfenster öffnen rechts wie in Fusion, damit das Bauteil frei bleibt; Dateifenster
+        // (`center_on_open`) und alles andere mittig.
+        let at_right = command.is_some() && !center_on_open;
+        // Stelle: Beim Öffnen steht der Dialog dort (oder dort, wohin ihn der Nutzer zuletzt
         // geschoben hat), bis er seine Größe hat. Danach bleibt die obere linke Ecke stehen; er
         // wächst nach unten und rechts, damit nichts unter dem Zeiger wegwandert (Handtest TP 9,
         // H1). Nur wenn er sonst aus dem Bild ragt, rückt egui ihn herein.
@@ -528,9 +669,12 @@ impl<'a> Dialog<'a> {
         } else if placing {
             // Ohne bekannte Größe misst dieser Durchgang nur (unsichtbar).
             let size = before.unwrap_or(egui::Vec2::ZERO);
-            window
-                .pivot(Align2::LEFT_TOP)
-                .current_pos(content.center() - size / 2.0)
+            let corner = if at_right {
+                command_corner(ctx, size)
+            } else {
+                content.center() - size / 2.0
+            };
+            window.pivot(Align2::LEFT_TOP).current_pos(corner)
         } else {
             window.pivot(Align2::LEFT_TOP)
         };
@@ -552,31 +696,48 @@ impl<'a> Dialog<'a> {
             // Höhe der Fußzeile aus dem vorigen Bild (ändert sie sich, wird das Bild unten
             // verworfen und wiederholt).
             let footer_id = id.with("dialog_fusszeile");
-            let footer_h = match footer {
-                Some(_) => ui
-                    .ctx()
-                    .data(|d| d.get_temp::<f32>(footer_id))
-                    .unwrap_or(0.0),
-                None => 0.0,
-            };
+            let footer_h = ui.data(|d| d.get_temp::<f32>(footer_id)).unwrap_or(0.0);
+            let max_h = (height - frame_h - used - footer_h).max(0.0);
+            let slot = FooterSlot::new(ui, max_h);
             let r = egui::ScrollArea::vertical()
                 .id_salt("dialog_inhalt")
                 .auto_shrink([false, true])
-                .max_height((height - frame_h - used - footer_h).max(0.0))
-                .show(ui, &mut add_contents)
-                .inner;
+                .max_height(max_h)
+                .show(ui, |ui| slot.around(ui, &mut add_contents));
+            let r = match r.inner {
+                (r, None) if footer.is_none() && footer_h > 0.0 => {
+                    keep_footer_height(ui, footer_id, 0.0, footer_h);
+                    r
+                }
+                (r, None) => r,
+                (r, Some(h)) => {
+                    ui.allocate_space(egui::vec2(0.0, h - ui.spacing().item_spacing.y));
+                    keep_footer_height(ui, footer_id, h, footer_h);
+                    r
+                }
+            };
             if let Some(mut footer) = footer {
                 // Ab der Unterkante des Inhalts: mit dem Abstand zur Fußzeile.
                 let start = ui.min_rect().bottom();
                 footer(ui);
                 let h = ui.min_rect().bottom() - start;
-                if (h - footer_h).abs() > 0.5 {
-                    ui.ctx().data_mut(|d| d.insert_temp(footer_id, h));
-                    ui.ctx().request_discard("Dialog: footer measured");
-                }
+                keep_footer_height(ui, footer_id, h, footer_h);
             }
             (clicks, r)
         });
+        // egui holt ein wieder geöffnetes Fenster nur im ersten Durchgang nach vorn. Öffnet es ein
+        // Klick auf ein anderes Fenster, kommt auch dieses im selben Durchgang nach vorn, und
+        // beide behalten ihre alte Reihenfolge: Der Dialog läge dahinter (Handtest dev.10).
+        // Darum holt ihn der Durchgang danach noch einmal, dann allein.
+        let raise_id = id.with("dialog_nach_vorn");
+        let raise = !reopened && flag(raise_id);
+        if reopened || raise {
+            ctx.data_mut(|d| d.insert_temp(raise_id, reopened));
+        }
+        // Eine offene Auswahlliste liegt in derselben Ebene und bleibt vorn.
+        if raise || (on_top && !egui::Popup::is_any_open(ctx)) {
+            ctx.move_to_top(layer);
+        }
         // Größe geändert: dieses Bild verwerfen und mit der neuen Größe wiederholen (egui
         // begrenzt das auf `max_passes`, eine Schleife ist ausgeschlossen).
         if let (Some(before), Some(response)) = (before, closed.as_ref())
@@ -710,24 +871,25 @@ fn show_own_window<R>(
         // Fensterrand. Oben beginnt sie an der Kopfzeile.
         let top = ui.max_rect().top();
         let spacing = ui.spacing().item_spacing.y;
-        let footer_h = match footer {
-            Some(_) => child.data(|m| m.get_temp::<f32>(footer_id)).unwrap_or(0.0),
-            None => 0.0,
-        };
+        let footer_h = child.data(|m| m.get_temp::<f32>(footer_id)).unwrap_or(0.0);
         let max_h = (ui.available_height() - footer_h).max(0.0);
+        let slot = FooterSlot::new(ui, max_h);
         let out = egui::ScrollArea::vertical()
             .id_salt("dialog_inhalt")
             .auto_shrink([false, true])
             .max_height(max_h)
-            .show(ui, &mut add_contents);
-        if let Some(footer) = footer.as_mut() {
+            .show(ui, |ui| slot.around(ui, &mut add_contents));
+        let (inner, own) = out.inner;
+        if let Some(h) = own {
+            ui.allocate_space(egui::vec2(0.0, h - spacing));
+            keep_footer_height(ui, footer_id, h, footer_h);
+        } else if let Some(footer) = footer.as_mut() {
             let start = ui.cursor().top();
             footer(ui);
             let h = ui.cursor().top() - start;
-            if (h - footer_h).abs() > 0.5 {
-                child.data_mut(|m| m.insert_temp(footer_id, h));
-                child.request_discard("Dialog: footer measured");
-            }
+            keep_footer_height(ui, footer_id, h, footer_h);
+        } else if footer_h > 0.0 {
+            keep_footer_height(ui, footer_id, 0.0, footer_h);
         }
         // Höhe, die das Fenster ohne Rollen bräuchte: alles Gezeichnete (ohne den Abstand
         // nach dem letzten Element), mit dem Inhalt in voller statt in sichtbarer Höhe.
@@ -744,7 +906,7 @@ fn show_own_window<R>(
             ui.scope_id().with("dialog_abgedockt_flaeche"),
             egui::Sense::hover(),
         );
-        (out.inner, area)
+        (inner, area)
     };
     let size = egui::vec2(d.width, height);
     let shown = match d.kind {

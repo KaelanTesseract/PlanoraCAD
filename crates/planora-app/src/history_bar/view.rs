@@ -11,6 +11,7 @@ use super::model::{
     effective_selection, find_in_browser, marker_here, marker_position, move_marker, move_steps,
     status as status_line, step_target, steps,
 };
+use crate::background;
 use crate::icons::{self, Icon, IconSource};
 use crate::shell::{self, ShellMode, ShellState};
 use crate::state::AppState;
@@ -1142,13 +1143,7 @@ fn step_label(state: &AppState, v: &StepView) -> String {
 fn step_menu(r: &egui::Response, state: &AppState, id: FeatureId, action: &mut Option<Action>) {
     r.context_menu(|ui| {
         // Die Einträge entstehen erst bei offenem Menü (die Suchzeilen sind teuer, je Schritt und Bild).
-        let items = step_menu_items(state, id);
-        let last = items.len().saturating_sub(1);
-        for (i, item) in items.iter().enumerate() {
-            // „Löschen“ steht als letzter Eintrag hinter einer Trennlinie.
-            if i == last {
-                ui.separator();
-            }
+        for item in &step_menu_items(state, id) {
             menu_entry(ui, item, action);
         }
     });
@@ -1285,10 +1280,12 @@ fn step_menu_items(state: &AppState, id: FeatureId) -> Vec<MenuItem> {
     };
     let mut group = MenuItem::new(tr!("history-group-create"), Action::CreateGroup);
     group.blocked = can_group_ids(&state.document, &acting).err();
+    // Reihenfolge wie in Fusion (gemessen 2026-12-29); danach, was es dort nicht gab.
     let mut items = vec![
         MenuItem::new(edit, Action::Open(id)),
-        MenuItem::new(tr!("history-marker-here"), Action::MarkerHere(id)),
+        MenuItem::new(tr!("history-delete"), Action::Delete(id)),
         MenuItem::new(tr!("history-rename"), Action::Rename(id)),
+        MenuItem::new(tr!("history-marker-here"), Action::MarkerHere(id)),
         MenuItem::new(toggle, Action::ToggleSuppress(id)),
     ];
     // Spec §8: „In Browser suchen“ und „In Fenster suchen“ (Texte und Sperren wie im Browser).
@@ -1317,7 +1314,6 @@ fn step_menu_items(state: &AppState, id: FeatureId) -> Vec<MenuItem> {
             Action::ManageLostProjections(id),
         ));
     }
-    items.push(MenuItem::new(tr!("history-delete"), Action::Delete(id)));
     items
 }
 
@@ -1517,7 +1513,9 @@ fn run(ctx: &egui::Context, state: &mut AppState, bar: &Bar, action: Action) {
         }
         Action::Go(position) => {
             stop_playing(ctx);
-            let _ = move_marker(state, position);
+            background::run(state, move |state| {
+                let _ = move_marker(state, position);
+            });
         }
         Action::Play => {
             // Am Ende beginnt das Abspielen von vorn.
@@ -1546,18 +1544,24 @@ fn run(ctx: &egui::Context, state: &mut AppState, bar: &Bar, action: Action) {
             if ids.len() > 1 {
                 // Alle bekommen den Zustand, der dem geklickten Schritt bevorsteht.
                 let suppress = state.document.feature(id).is_some_and(|f| !f.suppressed);
-                let _ = browser::set_suppressed_many(state, &ids, suppress);
+                background::run(state, move |state| {
+                    let _ = browser::set_suppressed_many(state, &ids, suppress);
+                });
             } else {
-                let _ = browser::toggle_suppress(state, id);
+                background::run(state, move |state| {
+                    let _ = browser::toggle_suppress(state, id);
+                });
             }
         }
         Action::Delete(id) => {
             stop_playing(ctx);
             let ids = acting_ids(state, id);
             if ids.len() > 1 {
-                browser::request_delete_many(state, &ids);
+                background::run(state, move |state| {
+                    browser::request_delete_many(state, &ids)
+                });
             } else {
-                browser::request_delete(state, id);
+                background::run(state, move |state| browser::request_delete(state, id));
             }
         }
         Action::RedefinePlane(id) => {
@@ -1570,7 +1574,9 @@ fn run(ctx: &egui::Context, state: &mut AppState, bar: &Bar, action: Action) {
         }
         Action::MoveSteps(ids, to, group) => {
             stop_playing(ctx);
-            let _ = move_steps(state, &ids, to, group);
+            background::run(state, move |state| {
+                let _ = move_steps(state, &ids, to, group);
+            });
         }
         Action::Hint(text) => state.message = Some(text),
         Action::CreateGroup => {
@@ -1588,7 +1594,9 @@ fn run(ctx: &egui::Context, state: &mut AppState, bar: &Bar, action: Action) {
         Action::CancelGroupRename => cancel_group_rename(state),
         Action::SuppressGroup(g) => {
             stop_playing(ctx);
-            let _ = suppress_group(state, g);
+            background::run(state, move |state| {
+                let _ = suppress_group(state, g);
+            });
         }
         Action::FindGroup(g) => find_group_in_browser(state, g),
         Action::DeleteGroup(g) => {

@@ -34,14 +34,21 @@ const BOUNDARY_SAMPLES: usize = 16;
 pub fn refind_face(old: &Solid, face: Id<Face>, new: &Solid) -> Option<Id<Face>> {
     let of = old.faces.get(face)?;
     let kind = of.surface.kind();
-    let diag = diagonal(new);
     let at_old = face_centroid(old, face);
-    // 1. Dieselbe Id, dieselbe Art, derselbe Ort.
-    if let (Some(nf), Some(a)) = (new.faces.get(face), at_old)
-        && nf.surface.kind() == kind
-        && face_centroid(new, face).is_some_and(|b| a.distance(b) <= SAME_TOL_REL * diag)
-    {
-        return Some(face);
+    // 1. Dieselbe Nummer, dieselbe Art, derselbe Ort (bitgleich spart die Diagonale).
+    let numbered = new.faces.counterpart(face);
+    let moved = match (new.faces.get(numbered), at_old) {
+        (Some(nf), Some(a)) if nf.surface.kind() == kind => {
+            face_centroid(new, numbered).map(|b| a.distance(b))
+        }
+        _ => None,
+    };
+    if moved == Some(0.0) {
+        return Some(numbered);
+    }
+    let diag = diagonal(new);
+    if moved.is_some_and(|d| d <= SAME_TOL_REL * diag) {
+        return Some(numbered);
     }
     // 2. Dieselbe Marke, wenn sie hier und dort genau eine Fläche trägt.
     let group = of.tag.as_ref().map(|t| old.faces_with_tag(t));
@@ -99,6 +106,16 @@ pub fn refind_edge(old: &Solid, edge: Id<Edge>, new: &Solid) -> Option<Id<Edge>>
     let oe = old.edges.get(edge)?;
     let kind = oe.curve.kind();
     let key = edge_key(old, edge)?;
+    // Dieselbe Nummer und bitgleich derselbe Ort: spart die Diagonale.
+    let numbered = new.edges.counterpart(edge);
+    if new
+        .edges
+        .get(numbered)
+        .is_some_and(|e| e.curve.kind() == kind)
+        && edge_key(new, numbered).is_some_and(|k| k.mid == key.mid && k.ends == key.ends)
+    {
+        return Some(numbered);
+    }
     let diag = diagonal(new);
     let near = |nid: Id<Edge>, tol: f64| {
         let ne = &new.edges[nid];
@@ -111,8 +128,8 @@ pub fn refind_edge(old: &Solid, edge: Id<Edge>, new: &Solid) -> Option<Id<Edge>>
                             && k.ends[1].distance(key.ends[0]) <= tol))
             })
     };
-    if new.edges.get(edge).is_some() && near(edge, SAME_TOL_REL * diag) {
-        return Some(edge);
+    if new.edges.contains(numbered) && near(numbered, SAME_TOL_REL * diag) {
+        return Some(numbered);
     }
     // Über die Nachbarflächen, aber nur, wenn die Kante im alten Körper die einzige gemeinsame
     // Kante der beiden Flächen war (sonst wäre eine Schwesterkante nicht zu unterscheiden, und
@@ -140,6 +157,26 @@ pub fn refind_edge(old: &Solid, edge: Id<Edge>, new: &Solid) -> Option<Id<Edge>>
             .map(|(id, _)| id)
             .filter(|&id| near(id, REFIND_TOL_REL * diag)),
     )
+}
+
+/// Wie [`refind_edge`], mit einem Ende der Kante: Läuft sie im neuen Körper andersherum, folgt das
+/// Ende seinem Ort. `end`: das Ende, sonst der Anfang. Der Abstand zum alten Ort entscheidet nicht:
+/// Ein verschobener Körper hat an der Stelle der einen Ecke vielleicht jetzt die andere.
+pub fn refind_edge_end(
+    old: &Solid,
+    (edge, end): (Id<Edge>, bool),
+    new: &Solid,
+) -> Option<(Id<Edge>, bool)> {
+    let found = refind_edge(old, edge, new)?;
+    let was = edge_key(old, edge)?.ends;
+    let now = edge_key(new, found)?.ends;
+    let tol = SAME_TOL_REL * was[0].distance(was[1]);
+    let swapped = was[0].distance(was[1]) > 0.0
+        && now[0].distance(was[1]) <= tol
+        && now[1].distance(was[0]) <= tol;
+    // Gleiche Nummer: der Körper ist nur umgebaut (verschoben, gedreht), die Kante läuft weiter.
+    let against = found.index() != edge.index() && (now[1] - now[0]).dot(was[1] - was[0]) < 0.0;
+    Some((found, end != (swapped || against)))
 }
 
 /// Die verschiedenen Flächen, deren Schleifen `edge` benutzen.

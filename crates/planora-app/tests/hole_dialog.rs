@@ -433,6 +433,7 @@ fn simple(at: HolePlacement) -> HoleFeature {
         extent: HoleExtent::Distance(20.0),
         flip: false,
         participants: Participants::Auto,
+        kept: Vec::new(),
     }
 }
 
@@ -449,7 +450,7 @@ fn opens_with_the_start_values_and_esc_leaves_nothing() {
     for text in [
         TITLE,
         "Platzierung",
-        "An Punkt (einzelne Bohrung)",
+        "Aus Skizze (mehrere Bohrungen)",
         "Grenzen",
         "Abstand",
         "Richtung umkehren",
@@ -468,7 +469,7 @@ fn opens_with_the_start_values_and_esc_leaves_nothing() {
     assert_eq!(rig.text(FieldKey::Tiefe), "40");
     assert_eq!(rig.text(FieldKey::SpitzenWinkel), "118");
     // Ohne Fläche und Punkt fehlt noch etwas: Eingabe legt nichts an.
-    assert_eq!(rig.form().placement_kind(), HolePlacementKind::AtPoint);
+    assert_eq!(rig.form().placement_kind(), HolePlacementKind::FromSketch);
     assert!(rig.with(|f, s| f.spec(s)).is_err());
     rig.press(Key::Enter);
     assert!(rig.tab().dialog.is_some());
@@ -832,8 +833,11 @@ fn every_screw_has_a_valid_sink() {
                     for size in clearance_sizes(std, head) {
                         for fit in [Fit::Close, Fit::Normal, Fit::Loose] {
                             f.set_clearance(s, std, head, size, fit);
+                            // Fehlt der Größe die Passung, gilt die, die es gibt.
+                            let norm = clearance(std, head, size, fit)
+                                .or_else(|| clearance(std, head, size, Fit::Normal))
+                                .unwrap();
                             // Grau genau dann, wenn die Norm das Maß hat.
-                            let norm = clearance(std, head, size, fit).unwrap();
                             let has = match shape {
                                 HoleShapeKind::Counterbore => norm.counterbore.is_some(),
                                 _ => norm.countersink.is_some(),
@@ -879,10 +883,10 @@ fn a_sink_without_a_standard_size_is_free() {
     assert_eq!(rig.feature().shape, bore(2.5, 1.5));
     assert!(!rig.with(|f, _| f.set_text(FieldKey::Durchmesser, "5")));
 
-    pick(&mut rig, Fastener::HexHead, "M14", Fit::Normal);
-    assert_eq!(rig.feature().shape, bore(17.05, 1.0));
+    pick(&mut rig, Fastener::HexHead, "M7", Fit::Normal);
+    assert_eq!(rig.feature().shape, bore(8.36, 1.0));
     // Echtes Tippen im Feld.
-    rig.click_text("17,05");
+    rig.click_text("8,36");
     rig.frame(vec![Event::Key {
         key: Key::A,
         physical_key: Some(Key::A),
@@ -895,9 +899,9 @@ fn a_sink_without_a_standard_size_is_free() {
     rig.set(FieldKey::SenkTiefe, "8");
     assert_eq!(rig.feature().shape, bore(30.0, 8.0));
     // Dieselbe Schraube mit anderer Passung behält die Eingabe.
-    pick(&mut rig, Fastener::HexHead, "M14", Fit::Loose);
+    pick(&mut rig, Fastener::HexHead, "M7", Fit::Loose);
     assert_eq!(rig.feature().shape, bore(30.0, 8.0));
-    assert_eq!(rig.feature().diameter, 16.5);
+    assert_eq!(rig.feature().diameter, 8.0);
     // Mit Normmaß gilt es, bei beiden Schrauben.
     pick(&mut rig, Fastener::HexHead, "M12", Fit::Loose);
     assert_eq!(rig.feature().shape, bore(33.0, 8.6));
@@ -905,15 +909,15 @@ fn a_sink_without_a_standard_size_is_free() {
     pick(&mut rig, Fastener::SocketHead, "M12", Fit::Loose);
     assert_eq!(rig.feature().shape, bore(20.0, 12.6));
     assert!(!rig.with(|f, _| f.set_text(FieldKey::SenkTiefe, "5")));
-    pick(&mut rig, Fastener::HexHead, "M14", Fit::Loose);
-    assert_eq!(rig.feature().shape, bore(18.15, 1.0));
+    pick(&mut rig, Fastener::HexHead, "M7", Fit::Loose);
+    assert_eq!(rig.feature().shape, bore(8.8, 1.0));
     // Unberührt folgt sie der Passung.
-    pick(&mut rig, Fastener::HexHead, "M14", Fit::Normal);
-    assert_eq!(rig.feature().shape, bore(17.05, 1.0));
+    pick(&mut rig, Fastener::HexHead, "M7", Fit::Normal);
+    assert_eq!(rig.feature().shape, bore(8.36, 1.0));
     // Ein Fehler im freien Feld sperrt wie sonst auch.
     rig.set(FieldKey::SenkDurchmesser, "x+");
     assert!(rig.with(|f, s| f.spec(s)).is_err());
-    // Konisch: M14 hat kein Normmaß.
+    // Konisch: M7 hat kein Normmaß.
     rig.with(|f, s| f.set_shape(s, HoleShapeKind::Countersink));
     rig.set(FieldKey::SenkDurchmesser, "24");
     let sink = HoleShape::Countersink {
@@ -932,8 +936,8 @@ fn a_stored_free_sink_stays_and_can_change() {
     let formulas = Formulas::from([(FieldKey::SenkDurchmesser, "20+8".to_string())]);
     let (mut rig, id) = edited(
         |h| {
-            h.tap = screw(Fastener::HexHead, "M14", Fit::Normal);
-            h.diameter = 15.5;
+            h.tap = screw(Fastener::HexHead, "M7", Fit::Normal);
+            h.diameter = 7.6;
             h.shape = bore(28.0, 8.0);
         },
         formulas,
@@ -1777,14 +1781,25 @@ fn properties_list_the_hole() {
         Formulas::new(),
     );
     let state = rig.st();
-    let kind = state.document.feature(id).unwrap().kind.clone();
+    let mut kind = state.document.feature(id).unwrap().kind.clone();
     let rows = planora_app::properties::parameter_rows(state, &kind);
+    if let FeatureKind::Hole(h) = &mut kind
+        && let HoleTap::Tapped { modeled, .. } = &mut h.tap
+    {
+        *modeled = true;
+    }
+    let modeled = planora_app::properties::parameter_rows(state, &kind);
+    assert!(
+        modeled.contains(&("Modelliert".into(), "an".into())),
+        "{modeled:?}"
+    );
     let value = |label: &str| {
         let row = rows.iter().find(|(l, _)| l == label);
         row.map(|(_, v)| v.as_str())
     };
     assert_eq!(value("Bohrungstyp"), Some("Einfach"), "{rows:?}");
     assert_eq!(value("Gewinde"), Some("M10x1.5 6H"), "{rows:?}");
+    assert_eq!(value("Modelliert"), Some("aus"), "{rows:?}");
     assert_eq!(value("Kerndurchmesser"), Some("8,53 mm"), "{rows:?}");
     assert_eq!(value("Durchmesser"), None, "{rows:?}");
     assert!(value("Tiefe").is_some(), "{rows:?}");
@@ -2647,25 +2662,25 @@ fn an_untouched_free_sink_follows_the_fit_in_another_unit() {
     let mut rig = Rig::placed();
     to(&mut rig, HoleTapKind::Clearance);
     rig.with(|f, s| f.set_shape(s, HoleShapeKind::Counterbore));
-    pick(&mut rig, Fastener::HexHead, "M14", Fit::Normal);
-    assert_eq!(rig.feature().shape, bore(17.05, 1.0));
+    pick(&mut rig, Fastener::HexHead, "M7", Fit::Normal);
+    assert_eq!(rig.feature().shape, bore(8.36, 1.0));
     with_unit(DisplayUnit::Zoll, || {
         rig.settle();
-        pick(&mut rig, Fastener::HexHead, "M14", Fit::Loose);
+        pick(&mut rig, Fastener::HexHead, "M7", Fit::Loose);
         let HoleShape::Counterbore { diameter, .. } = rig.feature().shape else {
             panic!("Senkung");
         };
-        assert!((diameter - 18.15).abs() < 1e-3, "{diameter}");
+        assert!((diameter - 8.8).abs() < 1e-3, "{diameter}");
     });
     // Zurück in mm folgt auch der in Zoll gerundete Wert.
     rig.settle();
-    pick(&mut rig, Fastener::HexHead, "M14", Fit::Normal);
-    assert_eq!(rig.feature().shape, bore(17.05, 1.0));
+    pick(&mut rig, Fastener::HexHead, "M7", Fit::Normal);
+    assert_eq!(rig.feature().shape, bore(8.36, 1.0));
     // Ein eigenes Maß bleibt, auch in Zoll.
     rig.set(FieldKey::SenkDurchmesser, "30");
     with_unit(DisplayUnit::Zoll, || {
         rig.settle();
-        pick(&mut rig, Fastener::HexHead, "M14", Fit::Loose);
+        pick(&mut rig, Fastener::HexHead, "M7", Fit::Loose);
         assert_eq!(rig.feature().shape, bore(30.0, 1.0));
     });
 }
@@ -2920,9 +2935,13 @@ fn custom_threads_can_be_chosen() {
     rig.choose("A", "B");
     assert_eq!(tapped_with(&mut rig).class, "B");
     // Die Liste nennt nur Größen mit Innengewinde.
+    // (Eine „14“ kann schon als Tiefe dastehen: Sie folgt dem Ausschnitt der Ansicht.)
+    let fourteens = |seen: &[Seen]| seen.iter().filter(|s| s.text == "14").count();
+    let before = fourteens(&rig.settle());
     rig.click_text("12");
     let seen = rig.frame(vec![]);
-    assert!(has(&seen, "30") && !has(&seen, "14"), "{}", all(&seen));
+    assert!(has(&seen, "30"), "{}", all(&seen));
+    assert_eq!(fourteens(&seen), before, "{}", all(&seen));
     rig.click_text("30");
     rig.settle();
     let t = tapped_with(&mut rig);
@@ -3014,4 +3033,45 @@ fn a_custom_thread_survives_simple() {
     assert_eq!(rig.feature().diameter, 9.6);
     to(&mut rig, HoleTapKind::Tapped);
     assert_eq!(tapped_with(&mut rig).designation, "Test 12x2");
+}
+
+/// Bohrt ein Schritt nur einen Teil der Körper, sagt das Fenster es schon vor dem Übernehmen; der
+/// Schritt trägt danach dieselbe Warnung.
+#[test]
+fn an_incomplete_hole_is_announced_before_creating_it() {
+    let mut rig = Rig::placed();
+    let text = tr!("hole-warning-partial", n = 1);
+    let seen = rig.settle();
+    assert!(!has(&seen, &text), "{}", all(&seen));
+    // Die Bohrung (Ø 10) ließe vom Zylinder unter dem Quader nur eine Sichel von 0,02 mm stehen.
+    let hole = rig.feature();
+    let doc = &rig.st().document;
+    let visible: Vec<BodyRef> = doc.visible_bodies().iter().map(|v| v.body).collect();
+    let at = planora_feature::hole_axes(doc, &hole, &visible).unwrap()[0].origin;
+    let kind = FeatureKind::Cylinder {
+        radius: 5.01,
+        height: 40.0,
+        origin: DVec3::new(at.x - 0.01, at.y, -40.0),
+    };
+    rig.st().document.add_feature("Zylinder", kind).unwrap();
+    rig.st().refresh();
+    rig.with(|f, _| f.set_extent(HoleExtentKind::All));
+    let seen = rig.settle();
+    let warning = |rig: &mut Rig| {
+        let pv = rig.st().extrude_preview.as_ref().unwrap();
+        pv.warning().map(str::to_string)
+    };
+    assert_eq!(warning(&mut rig), Some(text.clone()));
+    assert!(has(&seen, &text), "{}", all(&seen));
+    // Ohne den Zylinder darunter ist sie wieder weg.
+    rig.with(|f, _| f.set_extent(HoleExtentKind::Distance));
+    let seen = rig.settle();
+    assert_eq!(warning(&mut rig), None);
+    assert!(!has(&seen, &text));
+    rig.with(|f, _| f.set_extent(HoleExtentKind::All));
+    rig.settle();
+    rig.press(Key::Enter);
+    let (id, ..) = rig.last();
+    let created = rig.st().document.feature(id).unwrap();
+    assert_eq!(created.warning(), Some(text.as_str()));
 }

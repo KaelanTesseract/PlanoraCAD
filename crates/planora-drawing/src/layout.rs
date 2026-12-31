@@ -9,7 +9,7 @@ pub const GAP_MM: f64 = 20.0;
 /// Einheitsrichtung auf dem Blatt, in der die abgeleitete Ansicht `child` vom Elternbild
 /// `parent` liegt. `None`, wenn die Ansicht nicht abgeleitet werden kann (isometrisch).
 pub fn align_dir(projection: Projection, parent: ViewKind, child: ViewKind) -> Option<(f64, f64)> {
-    if child == ViewKind::Isometric {
+    if !child.is_normal() {
         return None;
     }
     let pb = Basis::of(parent);

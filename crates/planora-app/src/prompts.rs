@@ -4,6 +4,7 @@
 
 use crate::dialog::{Dialog, DialogSize};
 use crate::keymap::{self, Action, Keymap};
+use crate::opening::{Loaded, What};
 use crate::theme;
 use crate::workspace::{After, Prompt, SaveOutcome, Workspace};
 use planora_i18n::tr;
@@ -39,11 +40,31 @@ pub fn show(ctx: &egui::Context, ws: &mut Workspace) {
     }
 }
 
-/// Mittiges, festes Fenster für eine Rückfrage.
+/// Esc beantwortet die offene Rückfrage wie „Abbrechen“ (den Hinweis wie „OK“) und wird
+/// verbraucht; vor Tasten, Werkzeugen und Fenstern aufrufen. Tippt ein Feld, nimmt Esc nur
+/// das Feld. Das Angebot der Autosicherung hat kein „Abbrechen“: Esc lässt es stehen, erreicht
+/// aber auch nichts dahinter.
+pub fn take_escape(ctx: &egui::Context, ws: &mut Workspace) {
+    let Some(prompt) = &ws.prompt else {
+        return;
+    };
+    if crate::viewport::typing(ctx)
+        || egui::Popup::is_any_open(ctx)
+        || !ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+    {
+        return;
+    }
+    if !matches!(prompt, Prompt::AutosaveOffer { .. }) {
+        ws.prompt = None;
+    }
+}
+
+/// Mittiges, festes Fenster für eine Rückfrage, immer über allen anderen.
 fn window(ctx: &egui::Context, key: &str, title: &str, add_contents: impl FnMut(&mut egui::Ui)) {
     Dialog::new(title, DialogSize::Prompt)
         .id(egui::Id::unique(("planora_prompt", key)))
         .fixed()
+        .on_top()
         .show(ctx, add_contents);
 }
 
@@ -328,30 +349,46 @@ fn take_over(ctx: &egui::Context, ws: &mut Workspace, path: NodePath, version: O
     match done {
         Some(true) => {
             ws.prompt = None;
-            match ws.open_document(&path, LockMode::TakeOver) {
-                Ok(r) => {
-                    let mut notes = r.notes;
-                    if let Some(n) = version
-                        && let Err(e) = ws.open_version(&path, n)
-                    {
-                        notes.push(e.to_string());
-                    }
-                    // Ein Autosicherungs-Angebot hat Vorrang; die Hinweise stehen dann in der
-                    // Statuszeile des Tabs.
-                    if !notes.is_empty() {
-                        let text = notes.join("\n");
-                        if ws.prompt.is_none() {
-                            ws.prompt = Some(Prompt::Notice(text));
-                        } else {
-                            ws.active_tab_mut().state.message = Some(text);
-                        }
-                    }
-                }
-                Err(e) => ws.prompt = Some(Prompt::Notice(e.to_string())),
+            let what = What::TakeOver(version);
+            if !ws.open_version_ahead(&path, what) {
+                crate::opening::open(ws, &path, what, Vec::new());
             }
         }
         Some(false) => ws.prompt = None,
         None => {}
+    }
+}
+
+/// Übernimmt die Sperre von `path` und öffnet dazu Version `version`. Was `loaded` und `view`
+/// enthalten, ist schon gerechnet ([`crate::opening`]).
+pub(crate) fn taken_over(
+    ws: &mut Workspace,
+    path: &NodePath,
+    version: Option<u32>,
+    loaded: Option<Loaded>,
+    view: Option<Loaded>,
+) {
+    match ws.open_document_with(path, LockMode::TakeOver, loaded) {
+        Ok(r) => {
+            ws.preview_opened(r.tab);
+            let mut notes = r.notes;
+            if let Some(n) = version
+                && let Err(e) = ws.open_version_with(path, n, view)
+            {
+                notes.push(e.to_string());
+            }
+            // Ein Autosicherungs-Angebot hat Vorrang; die Hinweise stehen dann in der
+            // Statuszeile des Tabs.
+            if !notes.is_empty() {
+                let text = notes.join("\n");
+                if ws.prompt.is_none() {
+                    ws.prompt = Some(Prompt::Notice(text));
+                } else {
+                    ws.active_tab_mut().state.message = Some(text);
+                }
+            }
+        }
+        Err(e) => ws.prompt = Some(Prompt::Notice(e.to_string())),
     }
 }
 
@@ -380,7 +417,7 @@ fn autosave_offer(ctx: &egui::Context, ws: &mut Workspace, tab: u64) {
         });
     });
     match choice {
-        Some(true) => ws.apply_autosave(tab),
+        Some(true) => ws.recover_autosave(tab),
         Some(false) => ws.discard_autosave(tab),
         None => {}
     }

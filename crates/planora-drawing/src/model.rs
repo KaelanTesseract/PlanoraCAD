@@ -6,6 +6,7 @@ use crate::parts::BodyKey;
 use crate::section::SectionPlane;
 use crate::sheet_frame::sheet_scale;
 use planora_i18n::{localize_decimal, tr};
+use planora_math::DVec3;
 use std::collections::BTreeMap;
 
 /// Kennung einer Zeichnung im Dokument.
@@ -81,7 +82,18 @@ pub enum ViewKind {
     Right,
     Top,
     Bottom,
+    /// Isometrie von vorn rechts oben.
     Isometric,
+    /// Isometrie aus einer der sieben übrigen Ecken ([`ViewKind::corner`]).
+    Corner(Corner),
+}
+
+/// Ecke des Würfels um das Teil, aus der eine Isometrie blickt (sonst links, hinten, unten).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Corner {
+    pub right: bool,
+    pub front: bool,
+    pub above: bool,
 }
 
 /// Name einer Ansicht ohne Text (siehe [`Drawing::view_name_parts`]).
@@ -114,7 +126,7 @@ impl ViewKind {
             ViewKind::Right => tr!("drawing-view-right"),
             ViewKind::Top => tr!("drawing-view-top"),
             ViewKind::Bottom => tr!("drawing-view-bottom"),
-            ViewKind::Isometric => tr!("drawing-view-isometric"),
+            ViewKind::Isometric | ViewKind::Corner(_) => tr!("drawing-view-isometric"),
         }
     }
 
@@ -127,7 +139,41 @@ impl ViewKind {
 
     /// Alles außer der isometrischen Ansicht blickt senkrecht auf eine Achsenebene.
     pub fn is_normal(self) -> bool {
-        self != ViewKind::Isometric
+        !matches!(self, ViewKind::Isometric | ViewKind::Corner(_))
+    }
+
+    /// Isometrie mit dem Auge in Richtung `eye` (nur die Vorzeichen zählen).
+    pub fn corner(eye: DVec3) -> ViewKind {
+        match (eye.x > 0.0, eye.y < 0.0, eye.z > 0.0) {
+            (true, true, true) => ViewKind::Isometric,
+            (right, front, above) => ViewKind::Corner(Corner {
+                right,
+                front,
+                above,
+            }),
+        }
+    }
+
+    /// Projizierte Ansicht der Normansicht `self`, die auf dem Blatt in Richtung `(dx, dy)`
+    /// (je −1, 0 oder 1) neben ihr liegt: gerade eine Normansicht, diagonal eine Isometrie.
+    /// `None` ohne Richtung oder für eine Isometrie als Ausgangsansicht.
+    pub fn projected(self, projection: Projection, dx: i8, dy: i8) -> Option<ViewKind> {
+        if !self.is_normal() || (dx == 0 && dy == 0) {
+            return None;
+        }
+        let b = Basis::of(self);
+        let side = match projection {
+            Projection::First => -1.0,
+            Projection::Third => 1.0,
+        };
+        let eye = (b.ex * f64::from(dx) + b.ey * f64::from(dy)) * side;
+        if dx != 0 && dy != 0 {
+            return Some(ViewKind::corner(b.eye_dir() + eye));
+        }
+        ViewKind::ALL
+            .into_iter()
+            .filter(|k| k.is_normal())
+            .find(|k| Basis::of(*k).eye_dir().distance(eye) < 1e-9)
     }
 }
 
@@ -374,6 +420,12 @@ pub struct Drawing {
     /// Nummernkreise (Positionsnummern) der Ansichten.
     pub balloons: Vec<Balloon>,
     pub next_balloon: u64,
+    /// Einzeln gesetzte Mittelpunktmarken.
+    pub center_marks: Vec<crate::center_mark::CenterMark>,
+    pub next_center_mark: u64,
+    /// Freie Texte.
+    pub texts: Vec<crate::sheet_text::SheetText>,
+    pub next_text: u64,
     /// Maßeinheit der Zeichnung (Maßzahlen, Toleranzen, Vermerk im Schriftfeld). Gehört zur
     /// Zeichnung, nicht zur Einstellung: dieselbe Zeichnung sieht überall gleich aus. Blatt,
     /// Strichstärken und Schriftfeld bleiben in mm.
@@ -396,6 +448,10 @@ impl Drawing {
             kind: DrawingKind::Views,
             balloons: Vec::new(),
             next_balloon: 1,
+            center_marks: Vec::new(),
+            next_center_mark: 1,
+            texts: Vec::new(),
+            next_text: 1,
             unit: planora_i18n::DisplayUnit::Millimeter,
         }
     }
@@ -488,10 +544,16 @@ impl Drawing {
                 out.insert(v.id, ViewName::Section(sec.letter));
                 continue;
             }
-            let i = ViewKind::ALL.iter().position(|k| *k == v.kind).unwrap_or(0);
+            // Alle Isometrien zählen gemeinsam, gleich aus welcher Ecke.
+            let kind = if v.kind.is_normal() {
+                v.kind
+            } else {
+                ViewKind::Isometric
+            };
+            let i = ViewKind::ALL.iter().position(|k| *k == kind).unwrap_or(0);
             let n = counts.entry(i).or_insert(0);
             *n += 1;
-            out.insert(v.id, ViewName::Kind(v.kind, *n));
+            out.insert(v.id, ViewName::Kind(kind, *n));
         }
         out
     }
@@ -531,6 +593,7 @@ impl Drawing {
         self.views.retain(|v| !removed.contains(&v.id));
         self.dimensions.retain(|m| !removed.contains(&m.view));
         self.balloons.retain(|b| !removed.contains(&b.view));
+        self.center_marks.retain(|m| !removed.contains(&m.view));
         removed
     }
 
@@ -574,6 +637,26 @@ impl Drawing {
         let before = self.balloons.len();
         self.balloons.retain(|b| b.id != id);
         self.balloons.len() != before
+    }
+
+    /// Setzt den Maßstab der Ansicht `view`. Abgeleitete Ansichten erben ihn: Schnitte immer,
+    /// andere, solange sie noch den bisherigen Maßstab ihrer Ausgangsansicht haben.
+    pub fn set_view_scale(&mut self, view: ViewId, scale: Scale) {
+        let Some(old) = self.view(view).map(|v| v.scale) else {
+            return;
+        };
+        let mut changed = vec![view];
+        // Ausgangsansichten stehen immer vor ihren abgeleiteten.
+        for v in &mut self.views {
+            let follows = v.parent.is_some_and(|p| changed.contains(&p))
+                && (v.section.is_some() || v.scale == old);
+            if follows {
+                changed.push(v.id);
+            }
+            if follows || v.id == view {
+                v.scale = scale;
+            }
+        }
     }
 
     fn collect_subtree(&self, id: ViewId, out: &mut Vec<ViewId>) {

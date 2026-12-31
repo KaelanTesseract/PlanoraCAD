@@ -566,7 +566,7 @@ impl Plugins {
             level: planora_plugin_host::runtime::StatusLevel::Warning,
             text,
             at: self.now,
-            expires_s: 10,
+            expires_s: crate::plugin_status::SHOWN_S as u32,
             button: None,
         });
         self.status_newest = true;
@@ -1624,6 +1624,16 @@ impl Plugins {
         self.fetching = Some(Job::spawn(move |_| {
             plugin_repo::fetch_for_install(fetch, link, channel, expected_id.as_deref())
         }));
+    }
+
+    /// Liegt ein Fenster davor, das Esc selbst liest (Rechte-Nachfrage, Dateiwahl, Installieren,
+    /// Aktualisieren, Einstellungen eines Plug-ins)?
+    pub(crate) fn takes_escape(&self) -> bool {
+        !self.prompts.is_empty()
+            || !self.file_requests.is_empty()
+            || self.install.is_some()
+            || self.update_dialog.is_some()
+            || self.settings.is_some()
     }
 
     /// Läuft „Holen“?

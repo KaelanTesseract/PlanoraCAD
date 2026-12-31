@@ -5,6 +5,7 @@
 //! Die Fenster behalten ihre Eingaben; hier stehen nur die Schritte, die bei beiden gleich sind.
 
 use crate::extrude_dialog::{ProfileInput, sketch_choice};
+use crate::icons::{Icon, IconSource};
 use crate::msg::Msg;
 use crate::plane_dialog::{PlaneClick, PlanePick};
 use crate::profile_pick;
@@ -30,6 +31,14 @@ pub struct RowsOut {
     pub sketch_changed: bool,
     /// Die Liste hat die Wahl geändert.
     pub list_changed: bool,
+}
+
+/// Das Löschkreuz neben einer Wahl; `name` steht im Hinweis und für Bildschirmleser.
+pub(crate) fn clear_cross(ui: &mut egui::Ui, name: String) -> bool {
+    let icon = IconSource::Font(Icon::Close);
+    let dark = ui.visuals().dark_mode;
+    let button = crate::icons::source_icon_button(ui, icon, &name, dark);
+    button.on_hover_text(name).clicked()
 }
 
 /// Zeile „Profil“ mit Zusammenfassung; bei Skizzenprofilen dazu Skizzenwahl und Liste.
@@ -59,6 +68,21 @@ pub fn profile_rows(
         ui.label(label);
         if ui.selectable_label(active, summary).clicked() {
             out.activated = true;
+        }
+        // Wie in Fusion leert ein Kreuz das ganze Feld (E2-005).
+        let filled = match &*profiles {
+            ProfileInput::Sketch(sel) => !sel.is_empty(),
+            ProfileInput::Faces(v) => !v.is_empty(),
+            ProfileInput::Curves(v) => !v.is_empty(),
+        };
+        if filled && clear_cross(ui, tr!("slot-clear")) {
+            match profiles {
+                ProfileInput::Sketch(sel) => sel.clear(),
+                ProfileInput::Faces(v) => v.clear(),
+                ProfileInput::Curves(v) => v.clear(),
+            }
+            out.activated = true;
+            out.list_changed = true;
         }
     });
     if let ProfileInput::Sketch(sel) = profiles {
@@ -244,36 +268,40 @@ pub fn whole_sketch_count(
 /// Abschluss von „Erzeugen“ bzw. „Übernehmen“: legt an (`create`) bzw. übernimmt (`edit`) und
 /// setzt `error`; beim Bearbeiten wird vorher geprüft, ob sich das Feature seit dem Öffnen
 /// geändert hat (`editing` = Feature und Stand). `true` bei Erfolg.
-pub fn finish_run<T>(
+pub fn finish_run<T: Clone + Send + 'static>(
     state: &mut AppState,
     spec: T,
     error: &mut Option<Msg>,
     editing: Option<(FeatureId, u64)>,
     repicked: Vec<BodyRef>,
-    create: impl FnOnce(&mut AppState, T) -> Result<(), String>,
-    edit: impl FnOnce(&mut AppState, T, FeatureId, &[BodyRef]) -> Result<(), String>,
+    create: impl FnOnce(&mut AppState, T) -> Result<(), String> + Copy + Send + 'static,
+    edit: impl FnOnce(&mut AppState, T, FeatureId, &[BodyRef]) -> Result<(), String>
+    + Copy
+    + Send
+    + 'static,
 ) -> bool {
-    let result = match editing {
-        None => create(state, spec),
-        Some((id, version)) => {
-            let current = state.document.feature(id).map(|f| f.version());
-            if current != Some(version) {
-                let m = crate::feature_dialog::stale_message();
-                state.message = Some(m.text());
-                *error = Some(m);
-                return false;
+    crate::background::in_window(state, error, move |state, error| {
+        let result = match editing {
+            None => create(state, spec),
+            Some((id, version)) => {
+                if state.document.feature(id).map(|f| f.version()) != Some(version) {
+                    let m = crate::feature_dialog::stale_message();
+                    state.message = Some(m.text());
+                    *error = Some(m);
+                    return false;
+                }
+                edit(state, spec, id, &repicked).map(|()| state.end_edit_of(id))
             }
-            edit(state, spec, id, &repicked).map(|()| state.end_edit_of(id))
+        };
+        match result {
+            Ok(()) => {
+                *error = None;
+                true
+            }
+            Err(e) => {
+                *error = Some(Msg::Raw(e));
+                false
+            }
         }
-    };
-    match result {
-        Ok(()) => {
-            *error = None;
-            true
-        }
-        Err(e) => {
-            *error = Some(Msg::Raw(e));
-            false
-        }
-    }
+    })
 }

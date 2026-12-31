@@ -29,13 +29,15 @@ use planora_feature::planes::{PlaneBase, PlaneDef, PointRef, StdAxis};
 use planora_feature::points::PointDef;
 use planora_feature::{
     AlignRef, AxisDef, BodyMove, BodyRef, FaceAt, FeatureId, FeatureKind, FeatureStatus, FieldKey,
-    Formulas, Motion, SketchPlane, SnapRef, Space, StandardPlane, UcsFeature, UcsPart,
-    recompute_runs,
+    Formulas, Motion, ProfileSel, SketchFeature, SketchPlane, SnapRef, Space, StandardPlane,
+    UcsFeature, UcsPart, recompute_runs,
 };
 use planora_i18n::{english, tr, with_lang};
-use planora_math::DVec3;
+use planora_kernel::{Curve, Surface};
+use planora_math::{DVec2, DVec3, Frame, Tolerance};
 use planora_project::config::Config;
-use planora_render::{FaceRef, OrbitCamera, Pick};
+use planora_render::{EdgeRef, FaceRef, OrbitCamera, Pick};
+use planora_sketch::model::{CurveId, Sketch};
 
 fn v(x: f64, y: f64, z: f64) -> DVec3 {
     DVec3::new(x, y, z)
@@ -258,24 +260,107 @@ fn only_the_target_may_lie_off_a_body() {
     at(d.preview(s).unwrap().w_axis.truncate(), v(-100.0, 0.0, 0.0));
 }
 
+/// Extrusion mit einer Freiformfläche (Spline) weit neben den Quadern.
+fn freeform(s: &mut AppState) -> BodyRef {
+    outline(s, |sk| {
+        let p = [
+            (0.0, 60.0),
+            (20.0, 60.0),
+            (20.0, 70.0),
+            (10.0, 78.0),
+            (0.0, 70.0),
+        ];
+        let p = p.map(|(x, y)| sk.add_point(x, y).unwrap());
+        sk.add_line(p[0], p[1]).unwrap();
+        sk.add_line(p[1], p[2]).unwrap();
+        sk.add_spline(&p[2..5]).unwrap();
+        sk.add_line(p[4], p[0]).unwrap();
+    })
+}
+
+/// Körper aus dem einen Profil einer Skizze auf XY, 10 mm hoch.
+fn outline(s: &mut AppState, draw: impl FnOnce(&mut Sketch)) -> BodyRef {
+    let mut sk = Sketch::new(Frame::WORLD, "Umriss", Tolerance::default());
+    draw(&mut sk);
+    let sketch = add_sketch(s, sk);
+    let kind = FeatureKind::Extrude {
+        sketch,
+        profiles: ProfileSel::Index(0),
+        height: 10.0,
+        taper: 0.0,
+        options: None,
+    };
+    let id = s.document.add_feature("Form", kind).unwrap();
+    s.refresh();
+    body(id)
+}
+
+/// Ovaler Zylinder, 10 hoch, Halbachsen 10 (X) und 5, Mitte des Bodens in `at`: ein ungleich
+/// gestreckter Zylinder.
+fn oval(s: &mut AppState, at: DVec3) -> BodyRef {
+    let kind = FeatureKind::Cylinder {
+        radius: 5.0,
+        height: 10.0,
+        origin: at,
+    };
+    let round = s.document.add_feature("Rund", kind).unwrap();
+    s.refresh();
+    let kind = FeatureKind::ScaleBodies(planora_feature::BodyScale {
+        bodies: vec![body(round)],
+        point: PointRef::Origin,
+        factors: planora_feature::ScaleFactors::Axes(DVec3::new(2.0, 1.0, 1.0)),
+    });
+    let id = s.document.add_feature("Oval", kind).unwrap();
+    s.refresh();
+    body(id)
+}
+
+/// Ring um die Achse durch `center` in Y, Halbmesser 20 und 5.
+fn ring(s: &mut AppState, center: DVec2) -> BodyRef {
+    let mut sk = Sketch::new(Frame::WORLD, "Ring", Tolerance::default());
+    let mut p = |x, y| sk.add_point(center.x + x, center.y + y).unwrap();
+    let (a, b, c) = (p(0.0, -10.0), p(0.0, 10.0), p(20.0, 0.0));
+    let axis: CurveId = sk.add_line(a, b).unwrap();
+    sk.set_construction(axis, true).unwrap();
+    sk.add_circle(c, 5.0).unwrap();
+    let sketch = add_sketch(s, sk);
+    let kind = FeatureKind::Revolve {
+        sketch,
+        profiles: ProfileSel::Index(0),
+        axis,
+        options: None,
+    };
+    let id = s.document.add_feature("Ring", kind).unwrap();
+    s.refresh();
+    body(id)
+}
+
+fn add_sketch(s: &mut AppState, sk: Sketch) -> FeatureId {
+    let kind = FeatureKind::Sketch(SketchFeature {
+        sketch: sk,
+        plane: SketchPlane::Standard(StandardPlane::XY),
+        copies: vec![],
+        formulas: Default::default(),
+        text_formulas: Default::default(),
+    });
+    s.document.add_feature("Umriss", kind).unwrap()
+}
+
+fn first_face(s: &AppState, r: BodyRef, want: impl Fn(&Surface) -> bool) -> Pick {
+    let body = index(s, r);
+    let mut faces = s.bodies[body].solid.faces.iter();
+    let (face, _) = faces.find(|(_, f)| want(&f.surface)).expect("Fläche");
+    Pick::Face(FaceRef { body, face })
+}
+
 #[test]
 fn unsupported_picks_say_why() {
     let (mut w, [a, b]) = boxes();
     let s = st(&mut w);
-    let kind = FeatureKind::Sphere {
-        radius: 5.0,
-        origin: v(0.0, 100.0, 0.0),
-    };
-    let ball = body(s.document.add_feature("K", kind).unwrap());
-    s.refresh();
+    let blob = freeform(s);
     let mut d = AlignDialog::new(s);
     assert!(d.take_click(s, corner(s, b, v(100.0, 0.0, 0.0))));
-    let j = index(s, ball);
-    let (round, _) = s.bodies[j].solid.faces.iter().next().unwrap();
-    let round = Pick::Face(FaceRef {
-        body: j,
-        face: round,
-    });
+    let round = first_face(s, blob, |f| matches!(f, Surface::Nurbs(_)));
     for (click, why) in [
         (PlaneClick::View(round), tr!("align-error-face-kind")),
         (
@@ -863,8 +948,72 @@ fn waiting_for_target(mut s: AppState, b: BodyRef) -> View {
     view
 }
 
-/// Eine Kugelfläche ist selbst kein Ziel, ihr Mittelpunkt schon: Die Ansicht zeigt ihn, sobald der
-/// Zeiger auf der Fläche steht. Am bewegten Körper zeigt „Nach“ nichts.
+/// T-B21, in Fusion gemessen: Ring und ovale Kante stehen für ihre Mitte, ein ovaler Mantel für
+/// seine Achse. Eine Freiformfläche leuchtet auf, hat aber keinen Fangpunkt.
+#[test]
+fn ring_oval_and_free_form() {
+    let (mut w, [_, b]) = boxes();
+    let s = st(&mut w);
+    let ring = ring(s, DVec2::new(0.0, -150.0));
+    let oval = oval(s, v(10.0, 60.0, 0.0));
+    let blob = freeform(s);
+    let frame = |s: &AppState, d: &AlignDialog| {
+        let solids: Vec<_> = s.bodies.iter().map(|b| &*b.solid).collect();
+        let to = d.to().expect("Nach");
+        planora_feature::align_frame(&s.document, to, &solids, &s.kernel.tolerance).unwrap()
+    };
+    let mut d = AlignDialog::new(s);
+    assert!(d.take_click(s, corner(s, b, v(100.0, 0.0, 0.0))));
+    let pick = first_face(s, ring, |f| matches!(f, Surface::Torus { .. }));
+    assert!(d.take_click(s, PlaneClick::View(pick)), "{:?}", d.error());
+    at(frame(s, &d).origin, v(0.0, -150.0, 0.0));
+
+    let j = index(s, oval);
+    let edges = s.bodies[j].solid.edges.iter();
+    let ovals: Vec<_> = edges
+        .filter(|(_, e)| matches!(e.curve, Curve::Ellipse { .. }))
+        .collect();
+    assert!(!ovals.is_empty());
+    for (edge, e) in ovals {
+        let Curve::Ellipse { frame: own, .. } = &e.curve else {
+            unreachable!()
+        };
+        let own = own.origin;
+        d.activate(AlignSlot::To);
+        let pick = Pick::Edge(EdgeRef { body: j, edge });
+        assert!(d.take_click(s, PlaneClick::View(pick)), "{:?}", d.error());
+        at(frame(s, &d).origin, own);
+    }
+    d.activate(AlignSlot::To);
+    let pick = first_face(s, oval, |f| f.is_elliptic());
+    let places = planora_app::snap_pick::snap_candidates(s, &pick);
+    at(places[1].pos, v(20.0, 60.0, 5.0));
+    assert!(d.take_click(s, PlaneClick::View(pick)), "{:?}", d.error());
+    let axis = frame(s, &d);
+    assert_eq!((axis.origin.x, axis.origin.y), (20.0, 60.0));
+
+    // Die Freiformfläche in der Ansicht.
+    let pick = first_face(s, blob, |f| matches!(f, Surface::Nurbs(_)));
+    let mut view = waiting_for_target(std::mem::take(s), b);
+    let center = glam::Vec3::new(10.0, 75.0, 5.0);
+    *view.s.camera_mut() = OrbitCamera::from_yaw_pitch(center, 200.0, 0.0, 0.0);
+    view.s
+        .camera_mut()
+        .set_viewport(SCREEN.width(), SCREEN.height());
+    view.s.camera_mut().look_along(glam::Vec3::Y, glam::Vec3::Z);
+    view.frame(vec![]);
+    let spot = view.at(v(15.0, 76.0, 5.0));
+    view.hover(spot);
+    assert_eq!(view.s.hover, Some(pick), "leuchtet auf");
+    let marks = view.s.snap_pick.as_ref().unwrap();
+    assert!(marks.hits.is_empty() && marks.hover.is_none());
+    view.click(spot);
+    let said = view.d().error().expect("Grund");
+    assert!(said.contains(&tr!("align-error-face-kind")), "{said}");
+}
+
+/// Eine Kugelfläche steht für ihren Mittelpunkt (T-B21): Die Ansicht zeigt ihn, sobald der Zeiger
+/// auf der Fläche steht, und der Klick nimmt ihn. Am bewegten Körper zeigt „Nach“ nichts.
 #[test]
 fn a_round_face_shows_its_snap_points() {
     let (mut w, [_, b]) = boxes();
@@ -881,12 +1030,10 @@ fn a_round_face_shows_its_snap_points() {
     let beside = view.at(center) + vec2(25.0, 0.0);
     view.hover(beside);
     assert!(hits(&view) > 0, "Fangpunkte der Kugel");
-    assert!(view.s.hover.is_none(), "die Fläche selbst leuchtet nicht");
-    assert!(view.s.snap_pick.as_ref().unwrap().hover.is_none());
+    assert!(matches!(view.s.hover, Some(Pick::Face(_))));
+    let marked = view.s.snap_pick.as_ref().unwrap().hover.as_ref();
+    at(marked.expect("Mitte").pos, center);
     view.click(beside);
-    let said = view.d().error().expect("Grund");
-    assert!(said.contains(&tr!("align-error-face-kind")), "{said}");
-    view.click(view.at(center));
     assert!(matches!(view.d().to(), Some(AlignRef::Snap(_))));
     // Die Kugel ist jetzt „Von“ und damit bewegt.
     let mut d = view.s.align_dialog.take().unwrap();
@@ -958,12 +1105,12 @@ fn a_click_on_a_plane_or_axis_says_why() {
         ("Ebene", |s| {
             let id = s.add_plane(PlaneDef::Offset {
                 base: PlaneBase::Standard(StandardPlane::XY),
-                distance: 15.0,
+                distance: 45.0,
                 to: None,
             });
             let id = id.unwrap();
             assert!(s.plane_rects().iter().any(|(p, _)| *p == id));
-            v(70.0, 15.0, 15.0)
+            v(10.0, 10.0, 45.0)
         }),
         ("Achse", |s| {
             let from = v(70.0, -10.0, 0.0);

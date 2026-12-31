@@ -7,6 +7,7 @@
 use crate::browser::error_color;
 use crate::dialog::{Dialog, DialogSize};
 use crate::local_time;
+use crate::opening::{Loaded, What};
 use crate::theme;
 use crate::workspace::{Prompt, Workspace};
 use planora_i18n::tr;
@@ -118,13 +119,30 @@ pub fn open_version(ws: &mut Workspace, n: u32) {
     let Some(path) = active_path(ws) else {
         return notice(ws, not_saved());
     };
-    if let Err(e) = ws.open_version(&path, n) {
+    if !ws.open_version_ahead(&path, What::Version(n)) {
+        version_opened(ws, &path, n, None);
+    }
+}
+
+/// Der zweite Teil von [`open_version`], wenn die Version gerechnet ist ([`crate::opening`]).
+pub(crate) fn version_opened(ws: &mut Workspace, path: &NodePath, n: u32, loaded: Option<Loaded>) {
+    if let Err(e) = ws.open_version_with(path, n, loaded) {
         notice(ws, e.to_string());
     }
 }
 
 pub fn restore(ws: &mut Workspace, n: u32) {
-    let i = ws.active;
+    let tab = ws.active_tab().id;
+    if !ws.restore_ahead(n) {
+        version_restored(ws, tab, n);
+    }
+}
+
+/// Der zweite Teil von [`restore`]; ein inzwischen geschlossener Tab lässt alles, wie es ist.
+pub(crate) fn version_restored(ws: &mut Workspace, tab: u64, n: u32) {
+    let Some(i) = ws.tabs.iter().position(|t| t.id == tab) else {
+        return;
+    };
     if let Err(e) = ws.restore_version(i, n) {
         notice(ws, e);
     }
@@ -135,7 +153,14 @@ pub fn branch_from(ws: &mut Workspace, n: u32) {
     let Some(path) = active_path(ws) else {
         return notice(ws, not_saved());
     };
-    let view = match ws.open_version(&path, n) {
+    if !ws.open_version_ahead(&path, What::Branch(n)) {
+        branch_opened(ws, &path, n, None);
+    }
+}
+
+/// Der zweite Teil von [`branch_from`].
+pub(crate) fn branch_opened(ws: &mut Workspace, path: &NodePath, n: u32, loaded: Option<Loaded>) {
+    let view = match ws.open_version_with(path, n, loaded) {
         Ok(i) => i,
         Err(e) => return notice(ws, e.to_string()),
     };

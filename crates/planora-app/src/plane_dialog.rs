@@ -872,6 +872,22 @@ impl PlaneDialog {
         self.f.extent
     }
 
+    /// Wie [`Self::set_extent`], rechnet aber beim Wechsel zwischen „Proportional“ und „Absolut“
+    /// die Zahl um (Anteil mal Pfadlänge und zurück), statt bei 0 zu beginnen.
+    pub fn set_extent_in(&mut self, state: &AppState, e: ExtentChoice) {
+        let command = self.command;
+        let kept = self
+            .f
+            .converted_for(state, e, |x| number_field_of(command, x).map(|(_, u)| u));
+        self.set_extent(e);
+        if let Some(v) = kept
+            && self.f.extent == Some(e)
+            && let Some((_, unit)) = self.number_field()
+        {
+            self.f.set_number(v, unit, &state.document.param_scope());
+        }
+    }
+
     /// Wählt die Ausdehnung `e` (nur Einträge der Methode). „Auf Objekt“ bringt ein Feld für das
     /// Objekt, das aktiv wird; die anderen nehmen es wieder weg.
     pub fn set_extent(&mut self, e: ExtentChoice) {
@@ -1355,7 +1371,7 @@ impl PlaneDialog {
             .and_then(|p| p.second.as_mut())
             .and_then(|g| g.moved.take())
         {
-            let v = (v * 100.0).round() / 100.0;
+            let v = crate::plane_grip::clean_length(v);
             self.offset = v;
             self.offset_formula = None;
             self.offset_text =
@@ -1414,14 +1430,13 @@ impl PlaneDialog {
             return;
         };
         let scope = state.document.param_scope();
-        // Wie Fusion: Ein gezogener Wert springt auf die Anzeigegenauigkeit (Längen 0,01 mm,
-        // Winkel 0,1°), statt mit allen Nachkommastellen im Feld zu stehen.
-        let step = if matches!(unit, ParamUnit::Angle) {
-            10.0
+        // Längen hat der Griff schon auf den Schritt des Zooms gerastet; Winkel springen auf 0,1°,
+        // statt mit allen Nachkommastellen im Feld zu stehen.
+        let v = if matches!(unit, ParamUnit::Angle) {
+            (v * 10.0).round() / 10.0
         } else {
-            100.0
+            crate::plane_grip::clean_length(v)
         };
-        let v = (v * step).round() / step;
         self.f.value = v;
         self.f.formula = None;
         self.f.text = stored_text(v, None, unit, &scope);
@@ -1485,7 +1500,7 @@ impl PlaneDialog {
                                 ui.selectable_value(&mut e, *o, o.label());
                             }
                         });
-                    self.set_extent(e);
+                    self.set_extent_in(state, e);
                     ui.end_row();
                 }
                 // Objekt von „Auf Objekt“.
@@ -1704,10 +1719,10 @@ pub(crate) fn convert_raw(
                     SlotValue::Base(PlaneBase::Ucs(id, p))
                 }
                 (K::Axis | K::Line | K::Direction, UcsPart::Axis(a)) => {
-                    SlotValue::Axis(AxisRef::Ucs(id, a))
+                    SlotValue::Axis(ucs_part::axis_ref(id, a))
                 }
                 (K::Point | K::ReferencePoint, UcsPart::Origin) => {
-                    SlotValue::Point(PointRef::Ucs(id))
+                    SlotValue::Point(ucs_part::point_ref(id))
                 }
                 _ => return Err(wrong()),
             };
@@ -2010,9 +2025,8 @@ pub(crate) fn path_of_click(
                 Err(crate::msg!("axis-pick-failed"))
             }
         }
-        PlaneClick::View(Pick::UcsPart(id, UcsPart::Axis(a))) => {
-            ucs_part::check(state, id).map(|()| SlotValue::Path(PathRef::Axis(AxisRef::Ucs(id, a))))
-        }
+        PlaneClick::View(Pick::UcsPart(id, UcsPart::Axis(a))) => ucs_part::check(state, id)
+            .map(|()| SlotValue::Path(PathRef::Axis(ucs_part::axis_ref(id, a)))),
         _ => Err(wrong()),
     }
 }

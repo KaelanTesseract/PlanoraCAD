@@ -232,7 +232,7 @@ fn format38_probe_stays_byte_identical() {
 
 #[test]
 fn a_point_needs_format_39() {
-    assert_eq!(FORMAT_VERSION, 53);
+    assert_eq!(FORMAT_VERSION, 54);
     let (mut d, _, _, _) = base();
     assert!(required_format(&d.snapshot()) < 39);
     d.add_feature("Punkt 1", point(PointDef::AtPoint(PointRef::Origin)))
@@ -518,6 +518,7 @@ fn included_construction_points_roundtrip_and_placeholders_stay_old() {
                 sources: vec![CurveSource::ConstructionPoint(p)],
                 faces: vec![FaceTarget::Face(face(cube.0, "top"))],
                 kind: ProjectType::ClosestPoint,
+                exact: false,
             }),
         ]),
     )
@@ -561,9 +562,9 @@ fn a_file_from_the_future_is_too_new() {
     d.add_feature("Punkt 1", point(PointDef::AtPoint(PointRef::Origin)))
         .unwrap();
     let mut v = value(&encode_version(&d.snapshot()).unwrap());
-    v["format"] = 54.into();
+    v["format"] = 55.into();
     match load_err(&v) {
-        ProjectError::TooNew { found, .. } => assert_eq!(found, 54),
+        ProjectError::TooNew { found, .. } => assert_eq!(found, 55),
         e => panic!("{e:?}"),
     }
 }
@@ -661,4 +662,39 @@ fn along_path_point_formula_roundtrips() {
             Some(text)
         );
     }
+}
+
+/// Öffnet man die Probe im Programm, steht „Punkt 2“ auf „Kante nicht mehr vorhanden“ (Handtest
+/// dev.10). Das liegt an der Probe, nicht am Lesen: Sie nennt die Flächen „top“ und „front“, der
+/// Quader hat aber „Deckel“ und „Wand 1“. Alle anderen Schritte rechnen.
+#[test]
+fn only_the_invented_edge_of_the_probe_is_missing() {
+    let text = include_str!("probe_format39/ebenen_achsen_punkte.json");
+    let d = Document::from_snapshot(decode_version(text, "x.json").unwrap(), 0.05).unwrap();
+    for f in d.features() {
+        if f.name == "Punkt 2" {
+            let missing = FeatureError::EdgeNotFound {
+                a: "top".into(),
+                b: "front".into(),
+            };
+            assert_eq!(f.status, FeatureStatus::Error(missing.to_string()));
+        } else {
+            assert_eq!(f.status, FeatureStatus::Ok, "{}", f.name);
+        }
+    }
+    let first = d.features()[0].id;
+    let cube = d
+        .body(BodyRef {
+            feature: first,
+            index: 0,
+        })
+        .unwrap();
+    let roles: Vec<&str> = cube
+        .faces
+        .iter()
+        .filter_map(|(_, f)| f.tag.as_ref())
+        .map(|t| t.role.as_str())
+        .collect();
+    assert!(roles.contains(&"Deckel"), "{roles:?}");
+    assert!(!roles.contains(&"top") && !roles.contains(&"front"));
 }

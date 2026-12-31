@@ -100,6 +100,7 @@ pub fn select_dimension(state: &mut AppState, drawing: DrawingId, dim: DimId) {
     select_drawing(state, drawing);
     if open_drawing(state, drawing) {
         state.drawing_ui.selected_dim = Some(dim);
+        state.drawing_ui.picked = None;
         state.drawing_ui.selected_view = None;
     }
 }

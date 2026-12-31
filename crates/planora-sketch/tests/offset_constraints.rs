@@ -1007,7 +1007,8 @@ fn the_offset_of_a_projected_line_is_normal_and_follows() {
 
     let mut s = b.s.clone();
     let moved = k.make_box(DVec3::new(12.0, 20.0, 5.0)).unwrap();
-    s.reproject_edge(q, &moved, edge).unwrap();
+    s.reproject_edge(q, &moved, moved.edges.counterpart(edge))
+        .unwrap();
     assert_clean(&s.solve());
     assert!((s.line_length(copy).unwrap() - 12.0).abs() < 1e-7);
     b.check_distance(&s, 4.0, 1e-7, "Kante");
@@ -1039,7 +1040,8 @@ fn the_offset_of_a_projected_circle_follows_the_radius() {
     s.set_constraint_value(dim, 2.0).unwrap();
     assert!(s.solve_holding(&b.hold()));
     let moved = k.make_cylinder(5.0, 8.0).unwrap();
-    s.reproject_edge(q, &moved, edge).unwrap();
+    s.reproject_edge(q, &moved, moved.edges.counterpart(edge))
+        .unwrap();
     assert_clean(&s.solve());
     assert!((s.radius(copy).unwrap() - 7.0).abs() < 1e-7);
 }

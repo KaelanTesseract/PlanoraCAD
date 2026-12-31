@@ -20,6 +20,8 @@ struct Rig {
     s: AppState,
     d: planora_app::construct_dialog::ConstructDialog,
     open: bool,
+    /// Ein Zahlenfeld neben der Ansicht hält die Tastatur.
+    typing: bool,
 }
 
 impl Rig {
@@ -46,6 +48,7 @@ impl Rig {
             s,
             d: d.into(),
             open: true,
+            typing: false,
         };
         r.frame(vec![]);
         r.frame(vec![]);
@@ -59,9 +62,21 @@ impl Rig {
             ..Default::default()
         };
         let (s, d, open) = (&mut self.s, &mut self.d, &mut self.open);
+        let typing = self.typing;
+        let id = egui::Id::unique("probe-feld");
+        if typing {
+            self.ctx.memory_mut(|m| m.request_focus(id));
+        }
         let out = self.ctx.run_ui(raw, |ui| {
+            if typing {
+                let mut text = String::from("5");
+                let r = Rect::from_min_size(pos2(5.0, 5.0), vec2(40.0, 20.0));
+                ui.put(r, egui::TextEdit::singleline(&mut text).id(id));
+            }
             viewport::show_in(ui, s, None);
             *open = d.show(ui.ctx(), s);
+            // Wie die App: egui nimmt dem Feld zu Esc gleich den Fokus.
+            viewport::remember_keyboard_focus(ui.ctx());
         });
         out.drop_without_applying_deltas();
     }
@@ -209,6 +224,24 @@ fn esc_during_a_drag_takes_back_only_the_drag() {
     assert!(!r.open);
 }
 
+/// Hält noch ein Zahlenfeld die Tastatur, gehört Esc trotzdem dem laufenden Zug.
+#[test]
+fn esc_ends_the_drag_even_while_a_field_has_the_keyboard() {
+    let mut r = offset_rig();
+    let p = r.grip_at();
+    r.press(p);
+    r.move_to(p - vec2(0.0, 120.0));
+    assert!(r.value() > 5.0);
+    r.typing = true;
+    r.frame(vec![]);
+    r.frame(vec![esc()]);
+    r.typing = false;
+    r.frame(vec![]);
+    assert!(r.open, "das Fenster bleibt offen");
+    assert_eq!(r.value(), 0.0, "der Zug ist zurück");
+    assert!(r.s.plane_pick.unwrap().grip.unwrap().drag.is_none());
+}
+
 #[test]
 fn a_click_on_the_arrow_fills_no_slot() {
     let mut r = offset_rig();
@@ -254,6 +287,37 @@ fn dragging_the_turn_arrow_sets_the_angle() {
     r.move_to(q - vec2(0.0, 150.0));
     r.release(q - vec2(0.0, 150.0));
     assert!(r.value().abs() < a.abs(), "{} < {a}", r.value());
+}
+
+/// O-A4: Blickt die Ansicht fast streifend (unter 5°) auf die Drehebene, ist der Drehpfeil weder
+/// zu sehen noch zu greifen; der Winkel springt nicht.
+#[test]
+fn a_turn_arrow_seen_edge_on_is_neither_drawn_nor_taken() {
+    for (yaw_off_deg, usable) in [(0.0f64, false), (3.0, false), (12.0, true)] {
+        let mut d = PlaneDialog::new(PlaneCommand::Angle);
+        d.fill(SlotValue::Axis(AxisRef::Standard(StdAxis::X)));
+        let mut r = Rig::new(d);
+        // Blick entlang y, um `yaw_off_deg` zur x-Achse gedreht; die Drehebene steht auf x.
+        let off = yaw_off_deg.to_radians();
+        let to_camera = glam::Vec3::new(off.sin() as f32, -off.cos() as f32, 0.0);
+        // Die Ansicht setzt die Projektion je Bild aus der Kameraart.
+        r.s.set_camera_mode(planora_feature::CameraMode::Orthographic);
+        r.s.camera_mut().look_along(to_camera, glam::Vec3::Z);
+        r.frame(vec![]);
+        let GripShape::Angle { handle, .. } = r.grip() else {
+            panic!("Drehpfeil erwartet")
+        };
+        let p = plane_grip::screen_of(&r.s, SCREEN, handle).expect("im Bild");
+        assert_eq!(
+            plane_grip::grip_point(&r.s, SCREEN).is_some(),
+            usable,
+            "{yaw_off_deg}°"
+        );
+        r.press(p);
+        r.move_to(p + vec2(3.0, 40.0));
+        r.release(p + vec2(3.0, 40.0));
+        assert_eq!(r.value() != 0.0, usable, "{yaw_off_deg}°: {}", r.value());
+    }
 }
 
 #[test]

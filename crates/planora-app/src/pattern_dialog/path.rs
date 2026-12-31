@@ -24,6 +24,8 @@ pub(crate) const FILTER: PickFilter = PickFilter {
 pub(crate) struct PathPicks {
     edges: Vec<AxisEdgeRef>,
     pub(crate) flip: bool,
+    /// Stand aus dem Schritt: Der Pfad war beim Wählen geschlossen.
+    closed: bool,
     /// Die Laufrichtung steht fest (umgekehrt oder gespeichert) und folgt den Objekten nicht mehr.
     fixed: bool,
 }
@@ -33,6 +35,7 @@ impl PathPicks {
         PathPicks {
             edges: row.edges.clone(),
             flip: row.flip,
+            closed: row.closed,
             fixed: true,
         }
     }
@@ -86,10 +89,9 @@ impl PathPicks {
                 edges = chain;
             }
         }
-        *self = PathPicks {
-            edges,
-            ..PathPicks::default()
-        };
+        // Eine von Hand gesetzte Laufrichtung bleibt; sonst folgt sie weiter den Objekten.
+        self.edges = edges;
+        self.closed = false;
         Ok(())
     }
 
@@ -102,6 +104,11 @@ impl PathPicks {
         if let Ok(path) = resolve(state, &self.edges, false) {
             self.flip = path.starts_far_from(near);
         }
+    }
+
+    /// War der Pfad beim Wählen geschlossen oder ist er es jetzt?
+    pub(crate) fn closed(&self, state: &AppState) -> bool {
+        self.closed || resolve(state, &self.edges, false).is_ok_and(|p| p.is_closed())
     }
 
     pub(crate) fn text(&self, state: &AppState) -> String {
@@ -149,6 +156,7 @@ fn resolve(state: &AppState, edges: &[AxisEdgeRef], flip: bool) -> Result<Path, 
     let row = PathRow {
         edges: edges.to_vec(),
         flip,
+        closed: false,
         count: 1.0,
         spread: Spread::Spacing,
         value: 0.0,

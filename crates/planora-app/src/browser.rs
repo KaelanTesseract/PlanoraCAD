@@ -10,7 +10,10 @@ use crate::find_in::FindRow;
 use crate::icons::{FeatureIcon, Icon, IconSource, paint_feature_icon, paint_source};
 use crate::plane_dialog::PlaneClick;
 use crate::selection::SelectMode;
-use crate::state::{AppState, SketchRequest};
+use crate::sketch_state::ProjectFilter;
+use crate::state::{
+    AppState, AxisPick, IncludePick, PickFilter, PointPick, ProjectTarget, SketchRequest,
+};
 use crate::theme;
 use egui::{Color32, Sense, vec2};
 use planora_drawing::BodyKey;
@@ -352,6 +355,24 @@ pub fn request_delete_bodies(state: &mut AppState, bodies: &[BodyRef]) {
     }
 }
 
+/// „Löschen“ für eine gemischte Auswahl aus Körpern und den Schritten `steps` (Ebenen, Achsen,
+/// Punkte, Skizzen …): alles zusammen, ein Rückgängig-Schritt. Wie in Fusion ohne Rückfrage
+/// (4832), solange nichts verschwindet, das nicht gewählt ist.
+pub fn request_delete_mixed(state: &mut AppState, steps: &[FeatureId], bodies: &[BodyRef]) {
+    let Ok(bodies) = leave_edit_to_delete(state, bodies) else {
+        return;
+    };
+    let parts = crate::body_delete::split(state, &bodies);
+    if !parts.remove.is_empty()
+        && let Some(why) = state.insert_lock()
+    {
+        state.message = Some(why);
+        return;
+    }
+    let ids: Vec<FeatureId> = steps.iter().chain(&parts.steps).copied().collect();
+    request_delete_with(state, &ids, &parts.remove);
+}
+
 /// Löschen beendet eine Bearbeitung wie jeder andere Befehl ([`AppState::leave_edit`]) und
 /// liefert `bodies` in ihrem Stand danach. Eine offene Skizze endet erst, wenn feststeht, ob sie
 /// mit gelöscht wird; ein Plug-in behält seine Bearbeitung.
@@ -393,7 +414,7 @@ fn request_delete_with(state: &mut AppState, ids: &[FeatureId], remove: &[BodyRe
     // beendet (scheitert das, bleibt alles unverändert und die Skizze offen).
     let open = state.open_sketch_id();
     let goes = open.is_some_and(|o| plan.targets.contains(&o) || plan.dependents.contains(&o));
-    if !goes && state.try_close_sketch().is_err() {
+    if !goes && state.close_sketch_as_step().is_err() {
         return;
     }
     let plan = delete_plan_with(state, ids, remove);
@@ -797,8 +818,6 @@ enum Action {
     /// Grundebene für das aktive Feld eines Ebenen-Fensters oder für „Skizzenebene neu
     /// festlegen“.
     PickStandard(StandardPlane),
-    /// Ursprungsachse als Richtung eines Fensters mit Richtung (Entformschräge, 10g).
-    PickAxis(StdAxis),
     /// „Skizzenebene neu festlegen“ für diese Skizze (Wahlmodus).
     RedefinePlane(FeatureId),
     /// „Verlorene Projektionen verwalten“ dieser Skizze (Skizzen 11a).
@@ -834,6 +853,9 @@ enum Action {
     Calibrate(FeatureId),
     /// Strg-Klick auf eine Skizzenzeile: in die Mehrfachwahl oder heraus (Skizzen 11b).
     ToggleSketch(FeatureId),
+    /// Strg-Klick auf eine Konstruktionsebene, -achse oder einen -punkt: in die Auswahl oder
+    /// heraus, neben Körpern und Skizzen (4832).
+    ToggleStep(FeatureId),
     /// Klick auf eine Gruppenzeile.
     SelectGroup(SketchGroupId),
     /// Pfeil einer Gruppenzeile: auf- oder zuklappen (nur die Ansicht).
@@ -957,6 +979,35 @@ struct RowPlugin {
     hint: Option<String>,
 }
 
+/// Extrusion oder Drehung, die an vorhandenen Körpern arbeitet. Eine Bohrung zählt nicht: Ihre
+/// Zeile steht immer für den gebohrten Körper und trägt seinen Namen.
+fn is_cut_step(kind: &FeatureKind) -> bool {
+    kind.combine_data().is_some() && !matches!(kind, FeatureKind::Hole(_))
+}
+
+/// Die unterdrückten Körper, an denen der übersprungene Schritt `step` arbeiten soll (auch über
+/// weitere übersprungene Schritte dazwischen). Leer, wenn `step` nicht deshalb übersprungen ist.
+fn suppressed_bases(doc: &planora_feature::Document, step: FeatureId) -> Vec<BodyRef> {
+    let mut found = Vec::new();
+    let mut open = vec![step];
+    let mut seen = HashSet::new();
+    while let Some(id) = open.pop() {
+        let skipped = doc
+            .feature(id)
+            .is_some_and(|f| matches!(f.status, FeatureStatus::Skipped(_)) && is_cut_step(&f.kind));
+        if !skipped || !seen.insert(id) {
+            continue;
+        }
+        for r in doc.consumed_by(id) {
+            match doc.feature(r.feature).map(|f| &f.status) {
+                Some(FeatureStatus::Suppressed) if !found.contains(&r) => found.push(r),
+                _ => open.push(r.feature),
+            }
+        }
+    }
+    found
+}
+
 /// Die Körperzeilen in der Reihenfolge des Entstehens ([`planora_feature::Document::body_birthplace`]:
 /// spätere Schritte ändern den Platz nicht, „Kombinieren“ steht am Platz des Zielkörpers): je
 /// sichtbarem Körper eine Zeile (nach einem zurückgesetzten Vereinigen also beide
@@ -1000,10 +1051,35 @@ fn body_rows(state: &AppState, dark: bool) -> Vec<BodyRow> {
             step.is_some_and(|f| matches!(f.kind, FeatureKind::Pattern(_) | FeatureKind::Mirror(_)))
                 && (elsewhere() || doc.consumed_by(end.feature).is_empty())
         };
+        // Ein Ausschneiden oder Schneiden, das scheitert oder übersprungen wird, weil davor gar
+        // kein Körper steht (der Grundkörper ist unterdrückt), hat nichts, wofür es eine Zeile
+        // bräuchte.
+        let no_target = || {
+            doc.feature(end.feature).is_some_and(|f| {
+                let stuck = match f.status {
+                    FeatureStatus::Error(_) => f.kind.combine_data().is_some(),
+                    FeatureStatus::Skipped(_) => is_cut_step(&f.kind),
+                    _ => false,
+                };
+                stuck && doc.visible_bodies_before(end.feature).is_empty()
+            })
+        };
+        // Nennt das übersprungene Ausschneiden seinen Körper ausdrücklich, endet dessen Linie bei
+        // ihm: Die Zeile steht für den unterdrückten Körper selbst.
+        let bases = suppressed_bases(doc, end.feature);
+        if !bases.is_empty() && !shown.contains(&end.feature) {
+            for base in bases {
+                if hidden_tips.insert(base.feature) {
+                    lines.push((base, None));
+                }
+            }
+            continue;
+        }
         if !shown.contains(&end.feature)
             && !hidden_tips.contains(&end.feature)
             && !(idle && elsewhere())
             && !copies()
+            && !no_target()
         {
             hidden_tips.insert(end.feature);
             lines.push((*end, None));
@@ -2063,7 +2139,8 @@ fn body_row(
     let tip = r.tip;
     let copy = r.copy;
     resp.context_menu(|ui| {
-        feature_menu(ui, action, target, suppressed, None);
+        let no_edit = step_body_edit_block(state, target);
+        feature_menu(ui, action, target, suppressed, None, no_edit);
         if let (Some(Action::Rename(_)), Some(copy)) = (&*action, copy) {
             *action = Some(Action::RenameCopy(copy));
         }
@@ -2602,6 +2679,7 @@ fn sketch_row(
             id,
             r.suppressed,
             Some((lost, state.sketch_dimension_menu(id))),
+            None,
         );
         selectable_entry(ui, state, action, Vec::new(), vec![id]);
         // TP 8 E3 (Spec §5.5): In Fenster suchen, In Zeitachse suchen.
@@ -2779,6 +2857,16 @@ fn group_menu(ui: &mut egui::Ui, action: &mut Option<Action>, g: SketchGroupId) 
     }
 }
 
+/// Warum „Bearbeiten“ am Körper des Schritts `id` nichts öffnen würde: Ein eingelesener STEP-Körper
+/// hat kein Fenster zum Bearbeiten (nur Verschieben, Maßstab usw. als eigene Schritte).
+pub fn step_body_edit_block(state: &AppState, id: FeatureId) -> Option<String> {
+    matches!(
+        state.document.feature(id).map(|f| &f.kind),
+        Some(FeatureKind::StepBody { .. })
+    )
+    .then(|| tr!("tree-edit-step-body"))
+}
+
 /// Kontextmenü einer Körper- oder Skizzenzeile für das Feature `id`. `sketch` (nur bei
 /// Skizzen): ob sie verlorene Projektionen hat.
 fn feature_menu(
@@ -2787,6 +2875,7 @@ fn feature_menu(
     id: FeatureId,
     suppressed: bool,
     sketch: Option<(bool, Option<bool>)>,
+    edit_block: Option<String>,
 ) {
     let pick = |action: &mut Option<Action>, a: Action, ui: &mut egui::Ui| {
         *action = Some(a);
@@ -2803,7 +2892,12 @@ fn feature_menu(
             b.shortcut_text(egui::RichText::new(keys).font(theme::kbd_font()))
         }
     };
-    if ui.button(tr!("tree-edit")).clicked() {
+    let edit = ui.add_enabled(edit_block.is_none(), egui::Button::new(tr!("tree-edit")));
+    let edit = match edit_block {
+        Some(why) => edit.on_disabled_hover_text(why),
+        None => edit,
+    };
+    if edit.clicked() {
         pick(action, Action::Edit(id), ui);
     }
     rename_and_suppress(ui, action, id, suppressed);
@@ -3272,14 +3366,15 @@ fn named_views(ui: &mut egui::Ui, state: &mut AppState, action: &mut Option<Acti
     state.named_view_rename = rename;
 }
 
-/// Ordner „Ursprung“: die drei Grundebenen. Ist ein Ebenen-Fenster offen, füllt ein Klick
+/// Ordner „Ursprung“: Punkt, Achsen ([`origin_parts`]) und die drei Grundebenen. Ist ein Ebenen-Fenster offen, füllt ein Klick
 /// dessen aktives Feld; im Wahlmodus „Skizzenebene neu festlegen“ setzt er die Skizze auf die
-/// Grundebene; wählt ein Fenster eine Richtung, wird sie die Richtung (dazu stehen dann die
-/// Ursprungsachsen im Ordner); sonst nur zur Anzeige.
+/// Grundebene; wählt ein Fenster eine Richtung, wird sie die Richtung; sonst nur zur
+/// Anzeige.
 fn origin(ui: &mut egui::Ui, state: &AppState, read_only: bool, action: &mut Option<Action>) {
     let redefining = state.pending_pick.is_some();
     let direction = crate::pull_pick::picking_direction(state);
     let picking = redefining || direction || state.plane_pick.is_some();
+    origin_parts(ui, state, read_only, action);
     for (plane, std) in
         planes()
             .into_iter()
@@ -3343,31 +3438,51 @@ fn origin(ui: &mut egui::Ui, state: &AppState, read_only: bool, action: &mut Opt
             }
         });
     }
-    origin_axes(ui, state, action);
 }
 
-/// Ursprungsachsen im Ordner „Ursprung“: nur solange ein Fenster eine Richtung wählt
-/// (Entformschräge, 10g); ein Klick übernimmt die Achse als Richtung.
-fn origin_axes(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>) {
-    if !crate::pull_pick::picking_direction(state) {
-        return;
-    }
-    for a in [StdAxis::X, StdAxis::Y, StdAxis::Z] {
-        let name = crate::plane_dialog::axis_label(a);
+/// Punkt und Achsen des Ursprungs als Zeilen über den Grundebenen (Reihenfolge wie in Fusion),
+/// jede mit eigenem Auge (Vorgabe: aus). Ein Klick füllt das Feld, das gerade auf einen Punkt oder
+/// eine Achse wartet, sonst wählt er sie.
+fn origin_parts(ui: &mut egui::Ui, state: &AppState, read_only: bool, action: &mut Option<Action>) {
+    use crate::ucs_part::ORIGIN;
+    let direction = crate::pull_pick::picking_direction(state);
+    let parts = UcsPart::ALL
+        .into_iter()
+        .filter(|p| !matches!(p, UcsPart::Plane(_)));
+    for part in parts {
+        let name = ucs_part_name(part);
+        let shown = state.is_ucs_part_shown(ORIGIN, part);
+        let icon = FeatureIcon::UcsPart(part);
         let resp = row_lead(
             ui,
             0.0,
             EYE_W,
-            false,
+            state.primary_pick() == Some(Pick::UcsPart(ORIGIN, part)),
             &name,
+            (!shown).then(|| ui.visuals().weak_text_color()),
             None,
             None,
-            None,
-            |p, rect, c| paint_source(p, rect, IconSource::Font(Icon::ToolLine), c),
+            |p, rect, c| paint_feature_icon(p, rect, icon, c),
         )
-        .on_hover_text(tr!("tree-direction-pick-hint"));
-        if resp.clicked() {
-            *action = Some(Action::PickAxis(a));
+        .on_hover_text(match part {
+            UcsPart::Axis(_) if direction => tr!("tree-direction-pick-hint"),
+            UcsPart::Origin => tr!("tree-origin-point-hint"),
+            _ => tr!("tree-origin-axis-hint"),
+        });
+        let texts = (tr!("tree-show-item"), tr!("tree-hide-item"));
+        let key = ("eye-origin-part", part);
+        let eye = eye_button(
+            ui,
+            resp.rect,
+            key,
+            &name,
+            (!shown, !shown || read_only),
+            texts,
+        );
+        if eye && !read_only {
+            *action = Some(Action::ToggleUcsPart(ORIGIN, part));
+        } else if !eye && resp.clicked() {
+            *action = Some(Action::SelectUcsPart(ORIGIN, part));
         }
     }
 }
@@ -3375,6 +3490,60 @@ fn origin_axes(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>)
 /// Ist `id` eine Konstruktionsachse?
 fn is_axis_feature(state: &AppState, id: FeatureId) -> bool {
     state.construct_kind(id) == Some(ConstructKind::Axis)
+}
+
+/// Die Konstruktionsachse oder der Konstruktionspunkt `id` als Wahl für das Werkzeug der offenen
+/// Skizze, wenn es gerade danach fragt: „3D-Geometrie einbeziehen“, „Projizieren“ (Achsen und
+/// Punkte, Filter „Objekte“) oder das aktive Feld eines Dialogs („Auf Fläche projizieren“, Achse des
+/// Drehprofils). Dieselben Regeln wie in der Ansicht.
+fn sketch_tool_pick(state: &AppState, id: FeatureId) -> Option<IncludePick> {
+    use crate::sketch_kinds::ToolKind;
+    let se = state.sketch_session.as_ref()?;
+    if se.tool != crate::sketch_state::Tool::ProjectEdge || se.relink.is_some() {
+        return None;
+    }
+    let kind = se.kinds.project;
+    let filter = if kind.picks_like_include() {
+        crate::spun_profile_dialog::pick_filter(state)
+    } else if kind == ToolKind::Project && se.project.filter == ProjectFilter::Entities {
+        PickFilter::PROJECT
+    } else {
+        return None;
+    };
+    match state.construct_kind(id)? {
+        ConstructKind::Axis if filter.axes => Some(IncludePick::ConstructionAxis(id)),
+        ConstructKind::Point if filter.points => Some(IncludePick::ConstructionPoint(id)),
+        _ => None,
+    }
+}
+
+/// Gibt die Wahl aus [`sketch_tool_pick`] an das Werkzeug; Fehler stehen in der Meldung der
+/// Skizze bzw. im Dialog.
+fn take_sketch_tool_pick(state: &mut AppState, pick: IncludePick) {
+    use crate::sketch_kinds::ToolKind;
+    let Some((kind, link)) = state
+        .sketch_session
+        .as_ref()
+        .map(|se| (se.kinds.project, se.project.link))
+    else {
+        return;
+    };
+    match (kind, pick) {
+        (ToolKind::Project, IncludePick::ConstructionAxis(id)) => {
+            let _ =
+                state.project_into_sketch(ProjectTarget::Axis(AxisPick::Construction(id)), link);
+        }
+        (ToolKind::Project, IncludePick::ConstructionPoint(id)) => {
+            let target = ProjectTarget::Point(PointPick::Construction(id));
+            let _ = state.project_into_sketch(target, link);
+        }
+        (ToolKind::Include3d, pick) => {
+            let _ = state.include_into_sketch(pick);
+        }
+        (_, pick) => {
+            crate::surface_project_dialog::deliver(state, pick);
+        }
+    }
 }
 
 /// Ist `id` eine Konstruktionsebene?
@@ -3463,7 +3632,12 @@ fn construction(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>
         if resp.double_clicked() {
             *action = Some(Action::Edit(id.owner()));
         } else if resp.clicked() {
-            *action = Some(Action::Select(id));
+            let ctrl = ui.input(|i| i.modifiers.command || i.modifiers.ctrl);
+            *action = Some(if ctrl {
+                Action::ToggleStep(id)
+            } else {
+                Action::Select(id)
+            });
         }
         if ucs && fold_caret(ui, &resp, EYE_W, ("ucs-caret", id), &name, open) {
             *action = Some(Action::FoldUcs(id));
@@ -4214,6 +4388,36 @@ pub(crate) fn delete_analysis(state: &mut AppState, id: u32) {
     }
 }
 
+/// Der Baum steht auch beim Skizzieren links. Was dort Körper ändert, ein Fenster für Körper oder
+/// eine Analyse öffnet oder eine neue Skizze beginnt, stellt die offene Skizze vorher fertig (wie
+/// die Befehle im Menü). Löschen, Unterdrücken und Bearbeiten regeln das selbst; Auswählen, Augen,
+/// Namen, Gruppen und Ansichten lassen die Skizze offen. `None`: Die Skizze ließ sich nicht
+/// beenden (Grund in der Meldung) oder der gemeinte Körper steht danach nicht mehr da.
+fn leave_sketch_for(state: &mut AppState, mut action: Action) -> Option<Action> {
+    if state.sketch_session.is_none() {
+        return Some(action);
+    }
+    let bodies: &mut [usize] = match &mut action {
+        Action::RemoveBodies(b) | Action::MoveBodies(b) | Action::ScaleBodies(b) => b,
+        Action::AlignBody(j) => std::slice::from_mut(j),
+        Action::SketchOnOrigin(_)
+        | Action::SketchOnUcsPlane(..)
+        | Action::SketchOnPlane(_)
+        | Action::EditAnalysis(_) => &mut [],
+        _ => return Some(action),
+    };
+    // Beim Bearbeiten steht der Marker hinter der Skizze: Danach zählen die Körper anders.
+    let refs: Vec<BodyRef> = bodies
+        .iter()
+        .map(|j| state.bodies.get(*j).map(|b| b.source))
+        .collect::<Option<_>>()?;
+    state.try_close_sketch().ok()?;
+    for (j, r) in bodies.iter_mut().zip(refs) {
+        *j = state.bodies.iter().position(|b| b.source == r)?;
+    }
+    Some(action)
+}
+
 fn run(state: &mut AppState, action: Action) {
     // Ein Klick auf eine Baumzeile löst die Zeitleistenwahl ab; sonst löschte Entf später die
     // unsichtbare Zeitleistenwahl statt der angeklickten Zeile.
@@ -4223,11 +4427,15 @@ fn run(state: &mut AppState, action: Action) {
             | Action::SelectBody(..)
             | Action::ToggleBody(_)
             | Action::ToggleSketch(_)
+            | Action::ToggleStep(_)
             | Action::SelectUcsPart(..)
     ) {
         state.timeline_selection.clear();
         state.timeline_anchor = None;
     }
+    let Some(action) = leave_sketch_for(state, action) else {
+        return;
+    };
     match action {
         Action::ToggleFolder(f) => state.toggle_folder_hidden(f),
         Action::SelectOrigin(p) => state.select_origin_plane(p),
@@ -4418,7 +4626,12 @@ fn run(state: &mut AppState, action: Action) {
         }
         Action::ToggleBody(j) => {
             state.browser_group = None;
-            state.toggle_body_selected(j, None);
+            let row = state.selected_feature.and_then(|f| state.construct_pick(f));
+            if state.selected_steps().is_empty() && row.is_none() {
+                state.toggle_body_selected(j, None);
+            } else {
+                state.toggle_browser_mixed(Some(Pick::Body(j)), None);
+            }
         }
         Action::OpenProperties(tip, index) => {
             // Wie „Physisches Material …“: Gehört der Körper zur Auswahl, gilt das Fenster ihr.
@@ -4438,20 +4651,12 @@ fn run(state: &mut AppState, action: Action) {
                 p.clicked = Some(DirectionRef::Plane(PlaneBase::Standard(plane)));
             }
         }
-        Action::PickAxis(a) if crate::pull_pick::picking_direction(state) => {
-            if let Some(p) = state.pull_pick.as_mut() {
-                p.clicked = Some(DirectionRef::Axis(a));
-            }
-        }
-        // Ohne Richtungswahl (Fenster gerade geschlossen) ohne Wirkung.
-        Action::PickAxis(_) => {}
         // Konstruktionsachse des Baums: Sie wird die Richtung bzw. füllt das aktive Achsfeld des
-        // offenen Fensters (Ebene unter Winkel, Drehen, Drehprofil).
+        // offenen Fensters (Ebene unter Winkel, Drehen).
         Action::Select(id)
             if is_axis_feature(state, id)
                 && (crate::pull_pick::picking_direction(state)
-                    || state.plane_pick.as_ref().is_some_and(|p| p.filter.axes)
-                    || crate::spun_profile_dialog::wants_own_axis(state)) =>
+                    || state.plane_pick.as_ref().is_some_and(|p| p.filter.axes)) =>
         {
             if crate::pull_pick::picking_direction(state) {
                 // Wie der Klick in der Ansicht: Eine Achse ohne Gerade wird mit Meldung abgelehnt.
@@ -4464,11 +4669,6 @@ fn run(state: &mut AppState, action: Action) {
                 }
             } else if let Some(p) = state.plane_pick.as_mut() {
                 p.clicked = Some(PlaneClick::View(Pick::Axis(id)));
-            } else {
-                crate::surface_project_dialog::deliver(
-                    state,
-                    crate::state::IncludePick::ConstructionAxis(id),
-                );
             }
         }
         // Konstruktionspunkt des Baums: füllt das aktive Punktfeld des offenen Fensters (TP 7 E2),
@@ -4479,6 +4679,12 @@ fn run(state: &mut AppState, action: Action) {
         {
             if let Some(p) = state.plane_pick.as_mut() {
                 p.clicked = Some(PlaneClick::View(Pick::Point(id)));
+            }
+        }
+        // Achse oder Punkt für das Werkzeug der offenen Skizze, wie der Klick in der Ansicht.
+        Action::Select(id) if sketch_tool_pick(state, id).is_some() => {
+            if let Some(pick) = sketch_tool_pick(state, id) {
+                take_sketch_tool_pick(state, pick);
             }
         }
         Action::Select(id)
@@ -4606,13 +4812,15 @@ fn run(state: &mut AppState, action: Action) {
             state.rename_draft = Some((r.feature, state.body_ref_name(r)));
             state.rename_copy = Some(r);
         }
-        Action::ToggleSuppress(id) => {
+        Action::ToggleSuppress(id) => crate::background::run(state, move |state| {
             let _ = toggle_suppress(state, id);
-        }
+        }),
         // Körper entstehen außerhalb des Skizzen-Modus: die offene Skizze wird vorher beendet.
         Action::Extrude(id) => state.request_sketch_dialog(SketchRequest::Extrude(id)),
         Action::Revolve(id) => state.request_sketch_dialog(SketchRequest::Revolve(id)),
-        Action::Delete(id) => request_delete(state, id),
+        Action::Delete(id) => {
+            crate::background::run(state, move |state| request_delete(state, id));
+        }
         Action::DeleteBody(r) => request_delete_bodies(state, &[r]),
         Action::RemoveBodies(bodies) => remove_rows(state, bodies),
         Action::MoveBodies(bodies) => {
@@ -4624,7 +4832,29 @@ fn run(state: &mut AppState, action: Action) {
             state.set_body_selection(bodies);
             state.scale_request = true;
         }
-        Action::ToggleSketch(id) => state.toggle_browser_sketch(id),
+        Action::ToggleSketch(id) => {
+            let steps = state.selected_steps();
+            let others = steps.len() > state.browser_sketch_selection().len();
+            let row = state.selected_feature.and_then(|f| state.construct_pick(f));
+            if others || row.is_some() || !state.body_selection().is_empty() {
+                state.browser_group = None;
+                state.toggle_browser_mixed(None, Some(id));
+            } else {
+                state.toggle_browser_sketch(id);
+            }
+        }
+        // Solange ein Fenster wählt, zählt die Zeile wie ohne Strg.
+        Action::ToggleStep(id)
+            if state.plane_pick.is_some()
+                || state.pending_pick.is_some()
+                || crate::pull_pick::picking_direction(state) =>
+        {
+            run(state, Action::Select(id));
+        }
+        Action::ToggleStep(id) => {
+            state.browser_group = None;
+            state.toggle_browser_mixed(state.construct_pick(id), None);
+        }
         Action::SelectGroup(g) => {
             state.selected_feature = None;
             state.browser_sketches.clear();
@@ -4914,7 +5144,10 @@ fn delete_window(ctx: &egui::Context, state: &mut AppState) {
             });
         });
     if confirm {
-        let _ = apply_delete(state, &plan);
+        state.pending_delete = None;
+        crate::background::run(state, move |state| {
+            let _ = apply_delete(state, &plan);
+        });
     } else if cancel || !open {
         state.pending_delete = None;
     }

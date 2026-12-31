@@ -4,7 +4,7 @@
 use planora_feature::thread_library::{ThreadLibrary, ThreadStandard};
 use planora_feature::*;
 use planora_i18n::t;
-use planora_kernel::{BoolOp, Curve, Face, Id, Solid, Surface};
+use planora_kernel::{BoolOp, Curve, Face, HalfEdge, Id, Solid, Surface};
 use planora_math::{DVec2, DVec3, Frame, Tolerance};
 use planora_sketch::Sketch;
 use std::f64::consts::PI;
@@ -726,6 +726,43 @@ fn a_step_that_merges_keeps_its_own_range() {
                 }
             }
         }
+    }
+}
+
+/// T-B2: Erst der zweite Schritt bringt die Nachbarstufe auf dasselbe Maß und verschmilzt beide.
+/// Jede behält ihre Linie, egal welche zuerst an der Reihe war und ob der Körper danach wandert.
+#[test]
+fn steps_merged_by_a_later_step_keep_both_lines() {
+    for first in [0.0, 20.0] {
+        let mut d = Document::new();
+        let b = stepped(&mut d, 0.0, (12.0, 20.0), (14.0, 15.0));
+        let mut r = b;
+        for from in [first, 20.0 - first] {
+            let s = d.body(r).unwrap();
+            let own = faces(s, is_round).into_iter().find(|f| {
+                let edges = s.faces[*f].outer.half_edges.iter();
+                let z = |h: &HalfEdge| s.vertices[s.edges[h.edge].start].point.z;
+                let edges = edges.map(z).fold(f64::INFINITY, f64::min);
+                (edges - from).abs() < 1e-9
+            });
+            let face = FaceRef::from_face(s, own.unwrap(), &Tolerance::default()).unwrap();
+            let picks = vec![FacePick {
+                body: r,
+                faces: vec![face],
+            }];
+            let kind = thread(picks, spec("M10x1.5", "6g", false), false, None);
+            r = add(&mut d, "Gewinde", kind);
+        }
+        assert_eq!(faces(d.body(r).unwrap(), is_round).len(), 1);
+        assert_lines(&d, &[(0.0, 20.0), (20.0, 35.0)]);
+        let features: Vec<_> = cosmetic_threads(&d).iter().map(|t| t.feature).collect();
+        assert_ne!(features[0], features[1]);
+        let away = FeatureKind::Move {
+            body: r,
+            delta: DVec3::new(3.0, 4.0, 5.0),
+        };
+        add(&mut d, "Verschieben", away);
+        assert_eq!(cosmetic_threads(&d).len(), 2);
     }
 }
 

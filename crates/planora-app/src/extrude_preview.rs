@@ -7,11 +7,14 @@
 //! verrechnete Ergebnis (die Körper nach der Operation), während die beteiligten Körper
 //! ausgeblendet sind ([`ExtrudePreview::hides`]). Höchstens ein Auftrag läuft zugleich: Neue
 //! Eingaben brechen ihn ab und überschreiben nur den nächsten Wunsch, der startet, sobald der
-//! alte beendet ist (beim Ziehen erst nach einer kurzen Ruhe). Lässt sich die Extrusion nicht
+//! alte beendet ist (beim Ziehen erst nach einer kurzen Ruhe). Dauert das länger als
+//! [`DRAFT_AFTER`], steht bis zum Ergebnis das Werkzeug allein da ([`ExtrudePreview::drafted`]),
+//! nicht der Stand zu alten Eingaben. Lässt sich die Extrusion nicht
 //! rechnen, steht dieselbe Meldung wie beim Übernehmen im Fenster ([`ExtrudePreview::error`]).
 //! Das Fenster „Bohrung“ (TP 11) nutzt dieselbe Vorschau: Werkzeug sind dort die Bohrkörper, dazu
 //! kommen die Linien der kosmetischen Gewinde.
 
+use crate::background::Stop;
 use crate::face_edit_step::{FaceStep, face_step_on_copy};
 use crate::hole_state::{HoleBodies, HoleRun, HoleSpec, hole_run};
 use crate::jobs::{Job, Poll};
@@ -25,17 +28,24 @@ use planora_feature::pattern::construct::{ConstructionGeom, ConstructionRef};
 use planora_feature::{
     BodyOp, BodyRef, Document, FeatureId, FeatureKind, Participants, ShellTarget, resolve_face,
 };
+use planora_kernel::boolean::with_cancel;
 use planora_kernel::face_ops::tangent_faces;
-use planora_kernel::{Face, FaceTag, Id, Solid};
+use planora_kernel::{Edge, Face, FaceTag, Id, Solid};
 use planora_math::{DMat4, DVec3, Tolerance};
 use planora_mesh::{Mesh, TessellationOptions, tessellate};
-use planora_render::{OverlayDraw, Palette, overlay_edges, overlay_triangles};
+use planora_render::{OverlayDraw, Palette, overlay_edges, overlay_edges_by, overlay_triangles};
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 /// Deckkraft der Flächen des Werkzeugs.
 const FACE_ALPHA: f32 = 0.45;
 /// Deckkraft der Flächen des Ergebnisses.
 const RESULT_ALPHA: f32 = 0.35;
+/// Kanten der Körper in der Vorschau im hellen Design: Die Farbe der Flächen hebt sich dort weder
+/// vom Körper noch vom Grund ab.
+const LIGHT_EDGE: [f32; 4] = [0.24, 0.31, 0.43, 1.0];
 /// Rot des Werkzeugs beim Ausschneiden.
 const CUT_RGB: [f32; 3] = [0.90, 0.22, 0.20];
 /// Farben der Stücke eines geteilten Körpers, der Reihe nach.
@@ -47,6 +57,11 @@ const PIECE_RGB: [[f32; 3]; 4] = [
 ];
 /// Ruhe nach der letzten Eingabe, ehe beim Ziehen ein Auftrag startet.
 pub const QUIET: Duration = Duration::from_millis(120);
+/// So lange darf das Bild den Stand zu alten Eingaben zeigen; danach zeigt es das Werkzeug allein.
+/// Kürzere Rechnungen wechseln ohne Zwischenbild.
+pub const DRAFT_AFTER: Duration = Duration::from_millis(100);
+/// So lange wartet das Bild auf das Werkzeug allein.
+const DRAFT_PATIENCE: Duration = Duration::from_millis(30);
 
 /// Was ein Auftrag liefert: Netze des Werkzeugs und des Ergebnisses, dazu die Körper, die
 /// solange nicht gezeichnet werden.
@@ -65,6 +80,13 @@ pub struct Shown {
     pub marks: Vec<Mesh>,
     /// Das Ergebnis sind Stücke eines geteilten Körpers: jedes in seiner Farbe, wie in Fusion.
     pub pieces: bool,
+    /// Die geänderten Flächen in `marks` sind zu teilende Flächen: blau wie im Fenster (T-A20).
+    pub split_faces: bool,
+    /// Die neuen Trennkanten von „Fläche teilen“, je Netz in `result` seine Kanten: Sie liegen
+    /// genau auf dem Werkzeug und bekommen dessen Farbe.
+    pub split_edges: Vec<Vec<Id<Edge>>>,
+    /// Warnung des gerechneten Schritts ([`planora_feature::Feature::warning`]).
+    pub warning: Option<String>,
     /// Die Ebenen, Achsen oder Punkte, die „Anordnung“ oder „Spiegeln“ anlegen würde.
     pub copies: Vec<ShownCopy>,
 }
@@ -195,6 +217,16 @@ impl PreviewSpec {
         }
     }
 
+    /// Der Schritt zu Eingaben mit Werkzeug; `None` bei Schale und Flächen.
+    fn step_kind(&self) -> Option<FeatureKind> {
+        match self {
+            PreviewSpec::Extrude(s) => Some(s.kind()),
+            PreviewSpec::Revolve(s) => Some(s.kind()),
+            PreviewSpec::Hole { spec, .. } => Some(spec.kind()),
+            PreviewSpec::Shell(_) | PreviewSpec::Faces(_) => None,
+        }
+    }
+
     /// Dieselben Eingaben als „Neuer Körper“ ohne Vorgaben: das Werkzeug allein.
     fn tool_only(&self) -> PreviewSpec {
         let mut alone = self.clone();
@@ -251,6 +283,13 @@ struct Wish {
     at: Instant,
 }
 
+/// Das Werkzeug allein zu Eingaben, deren Ergebnis noch rechnet.
+struct Draft {
+    key: PreviewKey,
+    /// `None`: fertig, das Bild zeigt es.
+    job: Option<Job<Vec<Mesh>>>,
+}
+
 /// Die Vorschau samt laufendem Auftrag.
 #[derive(Default)]
 pub struct ExtrudePreview {
@@ -271,6 +310,21 @@ pub struct ExtrudePreview {
     /// Die zuletzt gerechneten getroffenen Körper einer Bohrung.
     touched: Option<(TouchKey, Vec<BodyRef>)>,
     started: usize,
+    /// Bricht auch eine laufende Boolesche Operation des Auftrags ab.
+    stop: Option<Stop>,
+    /// Eingaben, deren berührte Körper noch nicht feststehen ([`ExtrudePreview::wait`]).
+    waiting: Option<PreviewKey>,
+    /// Das fertige Ergebnis zu `key`, solange `waiting` gilt.
+    held: Option<Outcome>,
+    /// Seit wann das Bild nicht zu den Eingaben passt.
+    stale_since: Option<Instant>,
+    /// Start des laufenden Auftrags.
+    run_since: Option<Instant>,
+    /// Der letzte Auftrag dauerte länger als [`DRAFT_AFTER`]: Der nächste zeigt das Werkzeug sofort.
+    slow: bool,
+    draft: Option<Draft>,
+    /// `shown` ist nur das Werkzeug aus `draft` (oder leer, bis es fertig ist).
+    drafted: bool,
 }
 
 impl ExtrudePreview {
@@ -292,19 +346,61 @@ impl ExtrudePreview {
             editing,
             model: state.document.model_edit_count(),
         };
+        self.waiting = None;
         if self.key.as_ref() == Some(&key) {
             return false;
         }
+        self.start(key);
+        // Die alte Meldung gehört zu alten Eingaben.
+        self.error = None;
+        self.lost = false;
+        true
+    }
+
+    /// Die Eingaben gelten, ihre berührten Körper stehen aber noch nicht fest. `guess` ist der
+    /// vermutliche Schritt: Er rechnet schon, sein Ergebnis zeigt erst
+    /// [`ExtrudePreview::request`] mit denselben Eingaben. Bis dahin bekommt das Bild das
+    /// Werkzeug allein.
+    pub(crate) fn wait(
+        &mut self,
+        state: &AppState,
+        guess: impl Into<PreviewSpec>,
+        editing: Option<FeatureId>,
+    ) {
+        let key = PreviewKey {
+            spec: guess.into(),
+            editing,
+            model: state.document.model_edit_count(),
+        };
+        if self.waiting.as_ref() == Some(&key) {
+            return;
+        }
+        self.waiting = Some(key.clone());
+        self.error = None;
+        if self.key.as_ref() != Some(&key) {
+            self.start(key);
+        }
+    }
+
+    fn start(&mut self, key: PreviewKey) {
         self.retire_run();
+        self.held = None;
+        self.mark_stale();
         self.key = Some(key.clone());
         self.wanted = Some(Wish {
             key,
             at: Instant::now(),
         });
-        // Die alte Meldung gehört zu alten Eingaben.
-        self.error = None;
-        self.lost = false;
-        true
+    }
+
+    fn mark_stale(&mut self) {
+        self.stale_since.get_or_insert_with(Instant::now);
+    }
+
+    /// Zeigt das Bild statt des Ergebnisses nur das Werkzeug, weil noch gerechnet wird? Dann sagt
+    /// es auch das Fenster.
+    pub fn drafted(&self) -> bool {
+        self.drafted
     }
 
     /// Was die Vorschau zu genau diesen Eingaben am jetzigen Modellstand weiß; `None`, solange
@@ -319,6 +415,21 @@ impl ExtrudePreview {
         let model = state.document.model_edit_count();
         (key.spec == *spec && key.editing == editing && key.model == model)
             .then(|| self.error.clone().map_or(Ok(()), Err))
+    }
+
+    /// Steht das Ergebnis zu genau diesen Eingaben noch aus?
+    pub(crate) fn awaits(
+        &self,
+        state: &AppState,
+        spec: &PreviewSpec,
+        editing: Option<FeatureId>,
+    ) -> bool {
+        self.busy()
+            || self.key.as_ref().is_none_or(|k| {
+                k.spec != *spec
+                    || k.editing != editing
+                    || k.model != state.document.model_edit_count()
+            })
     }
 
     /// Die Gewinde, die statt derer des Dokuments gelten ([`Shown::threads`]).
@@ -343,6 +454,7 @@ impl ExtrudePreview {
 
     /// Bricht den laufenden Auftrag ab; sein Thread läuft aus, bevor ein neuer startet.
     fn retire_run(&mut self) {
+        self.stop = None;
         if let Some(job) = self.run.take() {
             job.cancel();
             // Ein noch auslaufender älterer Auftrag fällt hier weg (auch er ist abgebrochen).
@@ -359,8 +471,12 @@ impl ExtrudePreview {
         work: impl FnOnce(&Progress) -> Outcome + Send + 'static,
     ) {
         self.retire_run();
+        self.mark_stale();
+        self.waiting = None;
+        self.held = None;
         self.wanted = None;
         self.key = Some(key);
+        self.run_since = Some(Instant::now());
         self.run_op = Some(op);
         self.started += 1;
         self.run = Some(Job::spawn(|progress: &Progress| Done::from(work(progress))));
@@ -370,12 +486,88 @@ impl ExtrudePreview {
     /// Meldung fallen weg.
     pub fn clear(&mut self) {
         self.retire_run();
+        self.settled();
+        self.waiting = None;
+        self.held = None;
         self.wanted = None;
         self.key = None;
         self.shown = Shown::default();
         self.run_op = None;
         self.op = None;
         self.error = None;
+    }
+
+    /// Das Bild passt wieder zu den Eingaben.
+    fn settled(&mut self) {
+        self.stale_since = None;
+        self.draft = None;
+        self.drafted = false;
+    }
+
+    /// Ersetzt den Stand zu alten Eingaben durch das Werkzeug allein, sobald er zu lange steht.
+    /// `true`, wenn sich die Anzeige geändert hat.
+    fn tick_draft(&mut self, state: &AppState) -> bool {
+        let running = self.run.is_some() || self.retiring.is_some();
+        let since = match running {
+            true => self.run_since,
+            false => self.stale_since.filter(|_| self.waiting.is_some()),
+        };
+        let long = since.is_some_and(|t| t.elapsed() >= DRAFT_AFTER);
+        // Beim Ziehen an einem schnellen Modell bleibt das Ergebnis bis zur nächsten Ruhe stehen.
+        if self.stale_since.is_none() || !(self.slow || long) {
+            return false;
+        }
+        let Some(key) = self.waiting.as_ref().or(self.key.as_ref()) else {
+            return false;
+        };
+        let Some(kind) = key.spec.tool_only().step_kind() else {
+            return false;
+        };
+        let mut wait = Duration::ZERO;
+        if self.draft.as_ref().is_none_or(|d| d.key != *key) {
+            let (doc, editing) = (state.document.clone(), key.editing);
+            let job = Job::spawn(move |progress: &Progress| {
+                let tools = planora_feature::step_tools(&doc, &kind, editing);
+                let tools = tools.unwrap_or_default();
+                let live = tools.iter().take_while(|_| !progress.is_cancelled());
+                live.filter_map(|t| mesh_of(t).ok()).collect()
+            });
+            self.draft = Some(Draft {
+                key: key.clone(),
+                job: Some(job),
+            });
+            wait = DRAFT_PATIENCE;
+        }
+        let Some(draft) = self.draft.as_mut() else {
+            return false;
+        };
+        let Some(job) = &draft.job else {
+            return false;
+        };
+        let tool = match job.wait_for(wait) {
+            // Der alte Stand geht auch, ehe das Werkzeug da ist.
+            Poll::Pending if self.drafted => return false,
+            Poll::Pending => Vec::new(),
+            Poll::Lost => {
+                draft.job = None;
+                Vec::new()
+            }
+            Poll::Ready(tool) => {
+                draft.job = None;
+                tool
+            }
+        };
+        let op = draft.key.spec.op();
+        // Beim Bearbeiten eines neuen Körpers ist er selbst der alte Stand.
+        let own = draft.key.editing.filter(|_| op == BodyOp::NewBody);
+        self.shown = Shown {
+            tool,
+            hidden: own.map_or_else(Vec::new, |id| bodies_of(&state.document, id)),
+            ..Shown::default()
+        };
+        self.op = Some(op);
+        self.drafted = true;
+        true
     }
 
     /// Einmal je Bild: holt ein fertiges Ergebnis ab und startet den nächsten Wunsch, wenn
@@ -394,27 +586,35 @@ impl ExtrudePreview {
                 Poll::Lost => {
                     self.run = None;
                     self.lost = true;
+                    self.settled();
                 }
                 Poll::Ready(done) => {
                     self.run = None;
                     self.lost = false;
-                    changed = true;
+                    self.slow = self.run_since.is_some_and(|t| t.elapsed() >= DRAFT_AFTER);
                     // Der laufende Auftrag gehört immer zu `key` (ein neuer Wunsch bricht ihn ab).
                     let key = self.key.as_ref().and_then(TouchKey::of);
                     if let Some(found) = key.zip(done.touched) {
                         self.touched = Some(found);
                     }
-                    match done.outcome {
-                        Ok(shown) => {
-                            self.shown = shown;
-                            self.op = self.run_op;
-                            self.error = None;
-                        }
-                        Err(e) => {
-                            self.shown = Shown::default();
-                            self.error = Some(e);
-                        }
-                    }
+                    self.held = Some(done.outcome);
+                }
+            }
+        }
+        if self.waiting.is_none()
+            && let Some(outcome) = self.held.take()
+        {
+            changed = true;
+            self.settled();
+            match outcome {
+                Ok(shown) => {
+                    self.shown = shown;
+                    self.op = self.run_op;
+                    self.error = None;
+                }
+                Err(e) => {
+                    self.shown = Shown::default();
+                    self.error = Some(e);
                 }
             }
         }
@@ -433,12 +633,17 @@ impl ExtrudePreview {
             let known = known.filter(|(k, _)| TouchKey::of(&w.key).as_ref() == Some(k));
             let known = known.map(|(_, list)| list.clone());
             self.run_op = Some(spec.op());
+            self.run_since = Some(Instant::now());
             self.started += 1;
+            let flag = Arc::new(AtomicBool::new(false));
+            self.stop = Some(Stop(Arc::clone(&flag)));
             self.run = Some(Job::spawn(move |progress| {
-                compute(&doc, tol, &spec, editing, known, progress)
+                with_cancel(&flag, || {
+                    compute(&doc, tol, &spec, editing, known, progress)
+                })
             }));
         }
-        changed
+        self.tick_draft(state) || changed
     }
 
     /// Wartet, bis alles gerechnet ist (Tests und Abläufe ohne Fenster).
@@ -446,7 +651,7 @@ impl ExtrudePreview {
         let start = Instant::now();
         loop {
             self.tick(state, false);
-            if !self.busy() || start.elapsed() > Duration::from_secs(60) {
+            if !self.computing() || start.elapsed() > Duration::from_secs(60) {
                 break;
             }
             std::thread::sleep(Duration::from_millis(2));
@@ -455,6 +660,10 @@ impl ExtrudePreview {
 
     /// Läuft oder wartet noch etwas?
     pub fn busy(&self) -> bool {
+        self.computing() || self.waiting.is_some() || self.held.is_some()
+    }
+
+    fn computing(&self) -> bool {
         self.run.is_some() || self.retiring.is_some() || self.wanted.is_some()
     }
 
@@ -473,6 +682,12 @@ impl ExtrudePreview {
         self.error.as_deref()
     }
 
+    /// Was am Ergebnis fehlt, obwohl der Schritt gelingt (etwa eine unvollständige Bohrung); derselbe
+    /// Text steht danach am Schritt.
+    pub fn warning(&self) -> Option<&str> {
+        self.shown.warning.as_deref()
+    }
+
     /// Anzahl der gezeigten Netze des Werkzeugs.
     pub fn mesh_count(&self) -> usize {
         self.shown.tool.len()
@@ -481,6 +696,11 @@ impl ExtrudePreview {
     /// Die gezeigten Kopien von Konstruktionsgeometrie.
     pub fn copies(&self) -> &[ShownCopy] {
         &self.shown.copies
+    }
+
+    /// Die Netze des Werkzeugs.
+    pub fn tool(&self) -> &[Mesh] {
+        &self.shown.tool
     }
 
     /// Die Netze des Ergebnisses.
@@ -540,41 +760,39 @@ impl ExtrudePreview {
             };
             faces.push((m, [rgb[0], rgb[1], rgb[2], RESULT_ALPHA]));
         }
-        // Nach Dreiecken sortieren geht nur bei einer Farbe gut: Große Dreiecke liegen oft in der
-        // falschen Reihenfolge, und die Mischung wechselte mitten auf einer Fläche. Stücke kommen
-        // deshalb je am Stück, das hintere zuerst, und die Markierung zuletzt.
+        // Verschiedene Farben brauchen eine feste Reihenfolge, sonst wechselte die Mischung mitten
+        // auf einer Fläche: zuerst die Körper, dann das Werkzeug, zuletzt die Markierung. Stücke
+        // haben je eine eigene Farbe, dort kommt das hintere zuerst.
         if self.shown.pieces {
-            let far = |m: &Mesh| (center(m) - eye).length_squared();
-            faces.sort_by(|a, b| far(b.0).total_cmp(&far(a.0)));
-            for piece in &faces {
-                out.triangles
-                    .extend(overlay_triangles(std::slice::from_ref(piece), eye));
-            }
-        } else {
             out.triangles = overlay_triangles(&faces, eye);
+        } else {
+            let (tools, bodies) = faces.split_at(self.shown.tool.len());
+            out.triangles = overlay_triangles(bodies, eye);
+            out.triangles.extend(overlay_triangles(tools, eye));
         }
-        let picked = palette(dark).face_selected;
+        let picked = match self.shown.split_faces {
+            true => crate::sketch_view::stroke_rgba(crate::theme::sketch_colors(dark).split_target),
+            false => palette(dark).face_selected,
+        };
         let picked = [picked[0], picked[1], picked[2], FACE_ALPHA];
         let marks: Vec<_> = self.shown.marks.iter().map(|m| (m, picked)).collect();
         out.triangles.extend(overlay_triangles(&marks, eye));
+        let edge = if dark { body } else { LIGHT_EDGE };
+        let tool_edge = if op == BodyOp::Cut { tool } else { edge };
         for m in &self.shown.tool {
-            out.lines.extend(overlay_edges(m, tool));
+            out.lines.extend(overlay_edges(m, tool_edge));
         }
-        for m in &self.shown.result {
-            out.lines.extend(overlay_edges(m, body));
+        let cut =
+            crate::sketch_view::stroke_rgba(crate::theme::sketch_colors(dark).split_tool_line);
+        for (i, m) in self.shown.result.iter().enumerate() {
+            let new = self.shown.split_edges.get(i);
+            out.lines.extend(overlay_edges_by(m, |e| {
+                let cuts = new.is_some_and(|new| new.contains(&e));
+                if cuts { cut } else { edge }
+            }));
         }
         out
     }
-}
-
-/// Mitte des Quaders um das Netz.
-fn center(mesh: &Mesh) -> DVec3 {
-    let mut points = mesh.positions.iter();
-    let Some(&first) = points.next() else {
-        return DVec3::ZERO;
-    };
-    let (low, high) = points.fold((first, first), |(l, h), p| (l.min(*p), h.max(*p)));
-    (low + high) / 2.0
 }
 
 fn palette(dark: bool) -> Palette {
@@ -736,6 +954,10 @@ fn shown_of(
             return gone();
         };
         let marks = split_changed(doc, &real, &shown, step, &mut result);
+        let split_edges = match &step.kind {
+            FeatureKind::SplitFace(s) => new_split_edges(doc, &real, &shown, s, &result),
+            _ => Vec::new(),
+        };
         // An den Kopien einer Anordnung oder Spiegelung liegen auch Gewinde.
         let threaded = matches!(
             step.kind,
@@ -745,7 +967,11 @@ fn shown_of(
             feature: id,
             lines: thread_lines(&real),
         });
+        // Etwa ein Gewinde, das an der neuen Stelle keine Wand findet.
+        let placed = matches!(step.kind, FeatureKind::Pattern(_) | FeatureKind::Mirror(_));
+        let warning = real.feature(id).filter(|_| placed);
         return Ok(Shown {
+            warning: warning.and_then(|f| f.warning()).map(str::to_string),
             result,
             hidden,
             marks,
@@ -754,6 +980,8 @@ fn shown_of(
                 step.kind,
                 FeatureKind::SplitBody(_) | FeatureKind::SilhouetteSplit(_)
             ),
+            split_faces: matches!(step.kind, FeatureKind::SplitFace(_)),
+            split_edges,
             copies: copies_of(&real, id),
             ..Shown::default()
         });
@@ -789,11 +1017,16 @@ fn shown_of(
         };
         (r, t)
     };
+    let warning = match spec {
+        PreviewSpec::Hole { .. } => real.feature(id).and_then(|f| f.warning()),
+        _ => None,
+    };
     Ok(Shown {
         tool,
         result,
         hidden,
         threads,
+        warning: warning.map(str::to_string),
         ..Shown::default()
     })
 }
@@ -899,6 +1132,57 @@ fn split_changed(
     out
 }
 
+/// Je Netz in `result` (Körper `shown`) die Kanten, die der Schritt `step` neu in seine Flächen
+/// zieht: Beide Nachbarn tragen dieselbe Flächenmarke, und davor lief dort noch keine solche Kante.
+fn new_split_edges(
+    doc: &Document,
+    real: &Document,
+    shown: &[BodyRef],
+    step: &planora_feature::SplitFaceSpec,
+    result: &[Mesh],
+) -> Vec<Vec<Id<Edge>>> {
+    let inner = |solid: &Solid, faces: &[Id<Face>]| match faces {
+        [a, b] => {
+            let tag = |f| solid.faces.get(f).and_then(|f| f.tag.as_ref());
+            tag(*a).is_some() && tag(*a) == tag(*b)
+        }
+        _ => false,
+    };
+    let tol = Tolerance::default();
+    let mut old = Vec::new();
+    for solid in step.faces.iter().filter_map(|p| doc.body(p.body)) {
+        let mut at: HashMap<Id<Edge>, Vec<Id<Face>>> = HashMap::new();
+        for (f, face) in solid.faces.iter() {
+            let loops = std::iter::once(&face.outer).chain(&face.inner);
+            for h in loops.flat_map(|l| &l.half_edges) {
+                at.entry(h.edge).or_default().push(f);
+            }
+        }
+        let same = at
+            .iter()
+            .filter(|(_, faces)| faces[0] != *faces.last().unwrap_or(&faces[0]));
+        let same = same.filter(|(_, faces)| inner(solid, faces));
+        old.extend(same.map(|(e, _)| solid.edges[*e].curve.clone()));
+    }
+    let was_there = |p: DVec3| {
+        let near = |c: &planora_kernel::Curve| c.point(c.project(p)).distance(p) <= tol.linear;
+        old.iter().any(near)
+    };
+    shown
+        .iter()
+        .zip(result)
+        .map(|(body, mesh)| {
+            let Some(solid) = real.body(*body) else {
+                return Vec::new();
+            };
+            let lines = mesh.edge_lines.iter().filter(|l| inner(solid, &l.faces));
+            // Ein Endpunkt eines Stücks liegt auf der Kurve, die Mitte der Sehne nicht immer.
+            let fresh = lines.filter(|l| !l.points.iter().all(|p| was_there(*p)));
+            fresh.map(|l| l.edge).collect()
+        })
+        .collect()
+}
+
 fn opened_of(solid: &Solid, target: &ShellTarget, chain: bool) -> Vec<Id<Face>> {
     let tol = Tolerance::default();
     let hits = target.faces.iter();
@@ -949,6 +1233,7 @@ mod tests {
             extent: planora_feature::HoleExtent::All,
             flip: false,
             participants: Participants::Auto,
+            kept: Vec::new(),
         };
         let spec = PreviewSpec::Hole {
             spec: HoleSpec {

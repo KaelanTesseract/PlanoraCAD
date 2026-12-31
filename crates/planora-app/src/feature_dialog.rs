@@ -1083,6 +1083,18 @@ impl FeatureDialog {
         Ok(())
     }
 
+    /// Hat sich der Schritt seit dem Öffnen geändert, liest das Fenster ihn neu; die Meldung
+    /// bleibt stehen. `false`: Es gibt ihn nicht mehr, das Fenster schließt.
+    fn reload_if_stale(&mut self, state: &mut AppState) -> bool {
+        let error = self.error.clone();
+        if error == Some(stale_message()) && !self.reload(state) {
+            state.end_edit_of(self.id);
+            return false;
+        }
+        self.error = error;
+        true
+    }
+
     /// Zeigt den Dialog; `true`, solange er offen bleiben soll.
     pub fn show(&mut self, ctx: &egui::Context, state: &mut AppState) -> bool {
         // Anzeigeeinheit umgestellt: Die Texte stehen in der alten Einheit; neu laden statt
@@ -1136,6 +1148,15 @@ impl FeatureDialog {
         if let Some(form) = self.mirror.as_deref_mut() {
             return face_edit_step::show(form, ctx, state);
         }
+        // Rechnet die Änderung noch, ist das Fenster gesperrt ([`crate::background`]).
+        let was_busy = crate::background::running(state);
+        if crate::background::window_done(state, &mut self.error) {
+            return false;
+        }
+        let busy = crate::background::running(state);
+        if was_busy && !busy && !self.reload_if_stale(state) {
+            return false;
+        }
         let mut open = true;
         let (mut apply, mut cancel) = (false, false);
         let scope = state.document.param_scope();
@@ -1150,6 +1171,9 @@ impl FeatureDialog {
             .id(egui::Id::unique(("feature_dialog", self.id)))
             .open(&mut open)
             .show(ctx, |ui| {
+                if busy {
+                    ui.disable();
+                }
                 ui.weak(self.kind.label());
                 ui.add_space(4.0);
                 self.choices(ui, state);
@@ -1253,7 +1277,7 @@ impl FeatureDialog {
                 }
                 ui.add_space(6.0);
                 let ready = errors.is_empty() && self.profiles.problem().is_none();
-                ui.horizontal(|ui| {
+                crate::dialog::button_row(ui, |ui| {
                     if ui
                         .add_enabled(ready, egui::Button::new(tr!("tree-apply")))
                         .clicked()
@@ -1273,21 +1297,22 @@ impl FeatureDialog {
         if let Some(sketch) = self.profile_sketch() {
             crate::profile_pick::publish(state, sketch, &self.profiles.picked);
         }
+        if busy && open {
+            if cancel {
+                crate::background::cancel(state);
+            }
+            return true;
+        }
         if apply {
-            return match self.apply_msg(state) {
-                Ok(()) => {
-                    state.end_edit_of(self.id);
-                    false
+            let (this, id) = (self.clone(), self.id);
+            let done = crate::background::in_window(state, &mut self.error, move |state, error| {
+                *error = this.apply_msg(state).err();
+                if error.is_none() {
+                    state.end_edit_of(id);
                 }
-                Err(e) => {
-                    if e == stale_message() && !self.reload(state) {
-                        state.end_edit_of(self.id);
-                        return false;
-                    }
-                    self.error = Some(e);
-                    true
-                }
-            };
+                error.is_none()
+            });
+            return !done && self.reload_if_stale(state);
         }
         let stays = open && !cancel && state.document.feature(self.id).is_some();
         if !stays {

@@ -415,32 +415,17 @@ impl AppState {
     /// Fenster Kanten von ihm fand, sonst der erste gefundene Körper; Kanten anderer Körper fallen
     /// weg. Wechselt der Körper, ersetzen seine Kanten die Markierung (wie ein Klick auf die
     /// Kante eines anderen Körpers). Die Modellauswahl bleibt, wie sie ist.
-    fn window_edge_marks(&mut self, found: &[EdgeRef], mode: SelectMode) {
+    pub(crate) fn window_edge_marks(&mut self, found: &[EdgeRef], mode: SelectMode) {
         let current = self.marked_edges.first().map(|m| m.body);
         let body = match current {
             Some(b) if found.iter().any(|e| e.body == b) => Some(b),
             _ => found.first().map(|e| e.body),
         };
         let mut group: Vec<EdgeRef> = Vec::new();
-        if let Some(body) = body
-            && let Some(b) = self.bodies.get(body)
-        {
-            for e in found.iter().filter(|e| e.body == body) {
-                if b.solid.edges.get(e.edge).is_none() {
-                    continue;
-                }
-                let chain: Vec<EdgeRef> = if self.chain_marking {
-                    planora_kernel::blend::chain::tangent_chain(&b.solid, e.edge)
-                        .into_iter()
-                        .map(|edge| EdgeRef { body, edge })
-                        .collect()
-                } else {
-                    vec![*e]
-                };
-                for g in chain {
-                    if !group.contains(&g) {
-                        group.push(g);
-                    }
+        for e in found.iter().filter(|e| Some(e.body) == body) {
+            for g in self.edge_group(*e) {
+                if !group.contains(&g) {
+                    group.push(g);
                 }
             }
         }

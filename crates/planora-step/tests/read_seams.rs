@@ -756,8 +756,11 @@ fn coarse_pole_is_recognised_by_its_place() {
         );
     }
     assert_volume(&s, 4.0 / 3.0 * PI * 1000.0, "grobe Kugel");
-    // Genaue Datei: Der Pol bleibt 7e-4 neben der Naht, der Rand schließt sich nicht.
-    let why = skip_of(&coarse_sphere(7e-4, "1.E-6"), "Kugel");
+    // Nennt die Datei 1e-6, hält das aber nicht ein, wird bis 1e-3 geheilt.
+    let s = body(&coarse_sphere(7e-4, "1.E-6"), "Kugel");
+    assert_volume(&s, 4.0 / 3.0 * PI * 1000.0, "geheilte Kugel");
+    // Weiter daneben: Der Pol bleibt neben der Naht, der Rand schließt sich nicht.
+    let why = skip_of(&coarse_sphere(3e-3, "1.E-6"), "Kugel");
     assert_eq!(
         why,
         "Der Rand der Fläche „STEP-Fläche 1“ schließt sich nicht: Eine Kante läuft falsch herum."

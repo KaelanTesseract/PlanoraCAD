@@ -52,6 +52,7 @@ fn with_hole(tap: HoleTap) -> (Rig, FeatureId) {
         extent: HoleExtent::All,
         flip: true,
         participants: Participants::Auto,
+        kept: Vec::new(),
     };
     let kind = FeatureKind::Hole(Box::new(hole));
     let id = s.document.add_feature("Bohrung 1", kind).unwrap();

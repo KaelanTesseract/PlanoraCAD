@@ -672,3 +672,71 @@ fn join_touching_the_cavity_wall_only_along_a_line_reports_plainly() {
         assert!(!m.contains("Kante"), "keine Kernel-Fachbegriffe: {m}");
     }
 }
+
+// --- M-A3: Umordnen beim Drehen ohne gemerkte Kennung ---------------------------------------
+
+/// Ausschneiden durch Drehen mit fester Liste `[A, B]`, danach Verschieben M auf B (Platz 1). Im Bild
+/// fehlt M die gemerkte Kennung (ältere Datei). Liefert das aus dem Bild neu gebaute Dokument.
+fn unpinned_consumer_of_a_revolve() -> (Document, [FeatureId; 4]) {
+    let mut d = Document::new();
+    let size = DVec3::new(55.0, 5.0, 4.0);
+    let a = quader(&mut d, "Quader 1", size, DVec3::new(45.0, 5.0, -2.0));
+    let b = quader(&mut d, "Quader 2", size, DVec3::new(45.0, -10.0, -2.0));
+    let (s, refs, axis) = scheibe_skizze(&mut d, 40.0, 50.0);
+    let list = Participants::Fixed(vec![body(a, 0), body(b, 0)]);
+    let e = drehung(&mut d, s, refs, axis, BodyOp::Cut, list);
+    let delta = DVec3::new(0.0, 0.0, 100.0);
+    let of = body(e, 1);
+    let m = d
+        .add_feature("Verschieben 1", FeatureKind::Move { body: of, delta })
+        .unwrap();
+    assert_eq!(status(&d, m), FeatureStatus::Ok);
+    d.set_suppressed(m, true).unwrap();
+    let mut snap = d.snapshot();
+    let step = snap.features.iter_mut().find(|f| f.id == m).unwrap();
+    step.body_keys.clear();
+    (Document::from_snapshot(snap, 0.05).unwrap(), [a, b, e, m])
+}
+
+fn set_revolve_op(d: &mut Document, e: FeatureId, op: BodyOp, participants: Participants) {
+    d.update(e, |k| {
+        if let FeatureKind::Revolve {
+            options: Some(o), ..
+        } = k
+        {
+            o.op = op;
+            o.participants = participants;
+        }
+    })
+    .unwrap();
+}
+
+fn moved_body(d: &Document, m: FeatureId) -> BodyRef {
+    match &d.feature(m).unwrap().kind {
+        FeatureKind::Move { body, .. } => *body,
+        k => panic!("{k:?}"),
+    }
+}
+
+/// Wie `extrude_ops::reordered_participants_pin_unremembered_consumer`: M folgt B auf Platz 0 und
+/// verschiebt nie still A.
+#[test]
+fn reordered_participants_of_a_revolve_pin_the_unremembered_consumer() {
+    let (mut d, [a, b, e, m]) = unpinned_consumer_of_a_revolve();
+    let list = Participants::Fixed(vec![body(b, 0), body(a, 0)]);
+    set_revolve_op(&mut d, e, BodyOp::Cut, list);
+    d.set_suppressed(m, false).unwrap();
+    assert_eq!(status(&d, m), FeatureStatus::Ok);
+    assert_eq!(moved_body(&d, m), body(e, 0), "M folgt B");
+    assert_eq!(d.body_key(body(m, 0)), d.body_key(body(b, 0)));
+}
+
+/// Auch der Wechsel zu „Neuer Körper“ merkt vorher die Kennung: M meint danach B selbst.
+#[test]
+fn a_revolve_switched_to_new_body_pins_the_unremembered_consumer() {
+    let (mut d, [_, b, e, m]) = unpinned_consumer_of_a_revolve();
+    set_revolve_op(&mut d, e, BodyOp::NewBody, Participants::default());
+    d.set_suppressed(m, false).unwrap();
+    assert_eq!(status(&d, m), FeatureStatus::Ok);
+    assert_eq!(moved_body(&d, m), body(b, 0));
+}

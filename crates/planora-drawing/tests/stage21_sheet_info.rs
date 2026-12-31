@@ -531,3 +531,19 @@ fn title_material_from_context() {
     let t = resolve_texts(&d, Some(&p), &various, Some(HALF));
     assert_eq!(t.get(TitleField::Material), "S235");
 }
+
+/// Handtest dev.10, Teil 3: Um 00:28 Uhr Ortszeit stand im Schriftfeld noch der Vortag.
+#[test]
+fn the_date_is_local_time() {
+    use planora_drawing::sheet_info::local_date;
+    // 2026-12-28 23:28 UTC = 29.12. 00:28 in Berlin; im Sommer gelten zwei Stunden.
+    let berlin = jiff::tz::TimeZone::get("Europe/Berlin").unwrap();
+    assert_eq!(local_date(1_798_500_480, None), "2026-12-28");
+    assert_eq!(local_date(1_798_500_480, Some(&berlin)), "2026-12-29");
+    assert_eq!(local_date(1_782_857_400, None), "2026-06-30");
+    assert_eq!(local_date(1_782_857_400, Some(&berlin)), "2026-07-01");
+    let west = jiff::tz::TimeZone::fixed(jiff::tz::offset(-8));
+    assert_eq!(local_date(1_798_500_480, Some(&west)), "2026-12-28");
+    let now = jiff::ZonedDateTime::now().date().to_string();
+    assert_eq!(planora_drawing::sheet_info::Stamp::now().date, now);
+}

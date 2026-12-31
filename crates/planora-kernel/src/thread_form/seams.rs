@@ -68,8 +68,13 @@ pub fn is_thread_flank(surface: &Surface, tag: Option<&FaceTag>) -> bool {
     matches!(surface, Surface::Nurbs(_)) && tag.is_some_and(|t| of_flank(&t.role))
 }
 
-fn is_flank(f: &Face) -> bool {
+pub(super) fn is_flank(f: &Face) -> bool {
     is_thread_flank(&f.surface, f.tag.as_ref())
+}
+
+/// Hat der Körper Gänge?
+pub(super) fn has_flanks(solid: &Solid) -> bool {
+    solid.faces.iter().any(|(_, f)| is_flank(f))
 }
 
 /// Beginnt das Flankenstück `b` glatt an dem Umriss, an dem `a` endet? Zwei Stücke desselben

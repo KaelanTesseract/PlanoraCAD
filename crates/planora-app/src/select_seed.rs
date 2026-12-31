@@ -38,6 +38,7 @@ use planora_i18n::tr;
 use planora_kernel::{Edge, Face, Id, Solid};
 use planora_render::{EdgeRef, FaceRef, Pick};
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 /// Platz des Fensters ([`crate::detach::DIALOG_KEYS`]).
 pub const DOCK_KEY: &str = "select_seed_boundary";
@@ -224,6 +225,32 @@ pub fn clear_view(state: &mut AppState) {
 
 // ---- Fenster ----------------------------------------------------------------------------------
 
+/// Ein Körper, wie ihn die Bezüge der Felder meinen.
+#[derive(Clone, Debug)]
+struct Known {
+    index: usize,
+    source: BodyRef,
+    stamp: u64,
+    solid: Arc<Solid>,
+}
+
+impl PartialEq for Known {
+    fn eq(&self, other: &Self) -> bool {
+        (self.index, self.source, self.stamp) == (other.index, other.source, other.stamp)
+            && self.solid.same_ids(&other.solid)
+    }
+}
+
+/// Der jetzige Stand des Körpers `j`, wenn es ihn gibt.
+fn known(state: &AppState, j: usize) -> Option<Known> {
+    state.bodies.get(j).map(|b| Known {
+        index: j,
+        source: b.source,
+        stamp: b.stamp,
+        solid: Arc::clone(&b.solid),
+    })
+}
+
 /// Befehlsfenster „Anfangsknoten und Umgrenzung“.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SeedDialog {
@@ -234,16 +261,11 @@ pub struct SeedDialog {
     /// Das aktive Feld.
     pub field: SeedField,
     /// Stand der Körper, an dem die Bezüge der Felder gelten: Index, Quelle und
-    /// [`Body::stamp`] (gleicher Stempel heißt gleiche Nummerierung der Flächen und Kanten).
-    known: Vec<(usize, BodyRef, u64)>,
+    /// [`Body::stamp`] und Kennungen.
+    known: Vec<Known>,
     saved: Saved,
     /// Schon als laufender Befehl gemeldet (ab dann beendet es ein anderer Befehl).
     registered: bool,
-}
-
-/// Quelle und Stempel des Körpers `j`, wenn es ihn gibt.
-fn body_id(state: &AppState, j: usize) -> Option<(BodyRef, u64)> {
-    state.bodies.get(j).map(|b| (b.source, b.stamp))
 }
 
 /// Körper eines Feldeintrags.
@@ -295,10 +317,7 @@ impl SeedDialog {
 
     /// Gilt der Stand des Körpers `j`, an dem die Bezüge auf ihn genommen wurden, noch?
     fn is_current(&self, state: &AppState, j: usize) -> bool {
-        let now = body_id(state, j);
-        self.known
-            .iter()
-            .any(|(k, src, stamp)| *k == j && now == Some((*src, *stamp)))
+        known(state, j).is_some_and(|now| self.known.contains(&now))
     }
 
     /// Merkt den Stand des Körpers eines neuen Eintrags (nach [`SeedDialog::drop_stale`]).
@@ -306,10 +325,8 @@ impl SeedDialog {
         let Some(j) = body_of(p) else {
             return;
         };
-        if !self.known.iter().any(|(k, ..)| *k == j)
-            && let Some((src, stamp)) = body_id(state, j)
-        {
-            self.known.push((j, src, stamp));
+        if !self.known.iter().any(|k| k.index == j) {
+            self.known.extend(known(state, j));
         }
     }
 
@@ -321,13 +338,13 @@ impl SeedDialog {
         let stale: Vec<usize> = self
             .known
             .iter()
-            .map(|(j, ..)| *j)
+            .map(|k| k.index)
             .filter(|j| !self.is_current(state, *j))
             .collect();
         if stale.is_empty() {
             return false;
         }
-        self.known.retain(|(j, ..)| !stale.contains(j));
+        self.known.retain(|k| !stale.contains(&k.index));
         self.boundary
             .retain(|p| body_of(p).is_some_and(|j| !stale.contains(&j)));
         if self.seed.is_some_and(|f| stale.contains(&f.body)) {

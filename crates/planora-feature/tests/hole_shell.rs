@@ -79,6 +79,7 @@ fn hole(at: (FeatureId, PointId), diameter: f64, extent: HoleExtent) -> HoleFeat
         extent,
         flip: false,
         participants: Participants::Auto,
+        kept: Vec::new(),
     }
 }
 

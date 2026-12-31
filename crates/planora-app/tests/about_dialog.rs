@@ -352,6 +352,43 @@ fn small_icon_is_shown_only_when_the_whole_field_fits() {
     }
 }
 
+/// Viele offene Tabs verdrängen das Programmzeichen nicht: Die Tabs rollen, Zeichen, Menüs und
+/// „Neu“ bleiben an ihrem Platz.
+#[test]
+fn many_tabs_leave_the_small_icon_and_the_menus_alone() {
+    let c = context();
+    let mut app = new_app();
+    let one = settle(&c, &mut app, FULL);
+    let top = field(&c, "oben");
+    let offset = |shot: &Shot, top: Rect, text: &str| {
+        let r = shot.rect(text).unwrap_or_else(|| panic!("{text} fehlt"));
+        assert!(top.contains_rect(r), "{text}: {r:?} in {top:?}");
+        r.left() - top.left()
+    };
+    let help = planora_app::app::help_menu_title();
+    let before = (offset(&one, top, "Datei"), offset(&one, top, &help));
+    for tabs in 2..=30 {
+        app.ws_mut().new_tab();
+        // Bis die Leiste zum neuen Tab gerollt ist.
+        for _ in 0..10 {
+            settle(&c, &mut app, FULL);
+        }
+        let shot = settle(&c, &mut app, FULL);
+        let top = field(&c, "oben");
+        assert!(top_icon(&shot, top).is_some(), "{tabs} Tabs: kein Zeichen");
+        assert_no_scroll(&shot, top, &format!("{tabs} Tabs"));
+        let now = (offset(&shot, top, "Datei"), offset(&shot, top, &help));
+        assert!(
+            (now.0 - before.0).abs() < 0.5 && (now.1 - before.1).abs() < 0.5,
+            "{tabs} Tabs: {before:?} {now:?}"
+        );
+        // Der aktive (neueste) Tab ist ins Bild gerollt.
+        let name = app.ws().active_tab().title();
+        let tab = shot.rect(&name).expect("aktiver Tab");
+        assert!(top.contains_rect(tab), "{tabs} Tabs: {tab:?} in {top:?}");
+    }
+}
+
 #[test]
 fn icon_rule_is_consistent_around_the_threshold() {
     // Reine Regel: genau an der Grenze passt es noch, einen Punkt darunter nicht.
@@ -371,10 +408,9 @@ fn icon_rule_is_consistent_around_the_threshold() {
     assert!(!planora_app::shell::top_icon_fits(1100.0, 536.0, lead));
     assert!(!planora_app::shell::top_icon_fits(800.0, 536.0, lead));
 
-    // Im Fenster: mit einem und mit mehreren Tabs. Ist das Zeichen da, rollt nichts; ist es
-    // nicht da, ist das Feld wie ohne Logo. Mit mehr Tabs liegt die Grenze höher; je Tabzahl
-    // gibt es genau einen Übergang (erst ohne, dann mit Zeichen). Bis 2000: mit den Menüs „Hilfe“
-    // und „Prüfen“ liegt die Grenze bei vier Tabs über 1800.
+    // Im Fenster: mit einem und mit mehreren Tabs. Ist das Zeichen da, ist „Neu“ ganz zu sehen;
+    // ist es nicht da, ist das Feld wie ohne Logo. Bis zwei Tabs steigt die Grenze, weitere Tabs
+    // rollen. Je Tabzahl gibt es genau einen Übergang (erst ohne, dann mit Zeichen).
     for tabs in [1usize, 2, 4] {
         let mut shown = Vec::new();
         for w in (800..=2000).step_by(25) {

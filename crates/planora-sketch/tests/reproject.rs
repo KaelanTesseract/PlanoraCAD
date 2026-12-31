@@ -44,7 +44,8 @@ fn a_projected_line_follows_when_the_body_changes() {
     }
     let (curve, edge) = copied.expect("eine Kante der Länge 10");
     let b = k().make_box(DVec3::new(12.0, 20.0, 5.0)).unwrap();
-    s.reproject_edge(curve, &b, edge).unwrap();
+    s.reproject_edge(curve, &b, b.edges.counterpart(edge))
+        .unwrap();
     assert!((s.line_length(curve).unwrap() - 12.0).abs() < 1e-9);
     let rep = s.solve();
     assert_eq!(rep.status, SolveStatus::Solved, "{rep:?}");
@@ -70,7 +71,8 @@ fn a_projected_circle_follows_the_radius() {
     }
     let (curve, edge) = copied.expect("Kreis");
     let b = k().make_cylinder(5.0, 8.0).unwrap();
-    s.reproject_edge(curve, &b, edge).unwrap();
+    s.reproject_edge(curve, &b, b.edges.counterpart(edge))
+        .unwrap();
     assert!((s.radius(curve).unwrap() - 5.0).abs() < 1e-9);
     assert_eq!(s.solve().status, SolveStatus::Solved);
     assert!((s.radius(curve).unwrap() - 5.0).abs() < 1e-7);

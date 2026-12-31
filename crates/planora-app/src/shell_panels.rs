@@ -3,8 +3,9 @@
 //! Eigenschaften oder Versionen, links unten die Statuszeile und bei alten Versionen ein
 //! schmaler Hinweis unter dem oberen Feld. Jedes Feld ist ein `egui::Area` an der Stelle aus
 //! [`shell::layout_in_mode`]; die Inhalte zeichnen die bisherigen Bereichsfunktionen. Im
-//! Skizzenmodus (Etappe C) entfallen Baum, Eigenschaften und Befehlsfeld; Leiste, Skizzenfeld und
-//! Fuß zeichnet `sketch_panel::show` an den hier berechneten Rechtecken. Im Zeichnungsmodus bleibt
+//! Skizzenmodus (Etappe C) bleibt der Baum links wie in Fusion, Eigenschaften und Befehlsfeld
+//! entfallen; Leiste, Skizzenfeld und Fuß zeichnet `sketch_panel::show` an den hier berechneten
+//! Rechtecken. Im Zeichnungsmodus bleibt
 //! der Baum links; Werkzeugfeld, Ansichtsfeld (statt Eigenschaften) und Hinweisfeld (statt des
 //! Befehlsfelds) zeichnet `drawing_view::show_with` an den hier berechneten Rechtecken. Im Modell
 //! steht über dem Befehlsfeld die Verlaufsleiste (`history_bar::show_with`).
@@ -138,7 +139,7 @@ fn top_width_key() -> egui::Id {
     top_id().with("wanted")
 }
 
-/// Gemerkte Wunschbreite des oberen Felds ohne das Programmzeichen (außen).
+/// Gemerkte Breite, die das obere Feld neben dem Programmzeichen braucht (außen).
 fn top_base_key() -> egui::Id {
     top_id().with("base")
 }
@@ -148,6 +149,10 @@ const DRAWING_HINT_MIN_W: f32 = 2.0 * shell::MIN_FIELD_W;
 
 /// Platz, den die Tab-Leiste neben dem Menü mindestens bekommt (etwa ein Tab).
 const MIN_TABS_W: f32 = 120.0;
+
+/// Platz, den die Tab-Leiste samt „Neu“ neben dem Programmzeichen mindestens behält (etwa zwei
+/// Tabs); mit weniger Platz fehlt das Zeichen, damit der aktive Tab ganz zu sehen bleibt.
+const ICON_TABS_W: f32 = 2.0 * MIN_TABS_W;
 
 /// Gemerkte Mindestbreite des oberen Felds: Menü, Trennstrich, [`MIN_TABS_W`], Rand.
 fn top_min_key() -> egui::Id {
@@ -208,6 +213,9 @@ const MAX_ROWS: usize = 2;
 
 /// Höchstzahl der Zeilen im Status: bei schmalem Platz (Befehlsfeld daneben) bis zu drei.
 const STATUS_ROWS: usize = 3;
+/// So viel Breite behält der Text der Statuszeile neben der ganzen Knopfleiste mindestens: genug
+/// für rund 160 Zeichen in [`STATUS_ROWS`] Zeilen.
+const STATUS_MIN_W: f32 = 360.0;
 
 /// Bricht `text` (Textstil `Body`) bei `max_width` um, höchstens `rows` Zeilen.
 pub(crate) fn wrapped(
@@ -591,14 +599,20 @@ pub(crate) fn field<R>(
 
 /// Welche Plätze gerade im eigenen Fenster liegen. Während eines Bilds liegt der Zustand in
 /// `ctx.data` ([`crate::detach::install`]), sonst (Tests) in `app.ws.detach`. Gefragt wird nur
-/// nach den Plätzen, die der Modus zeigt (Skizze: Skizzenfeld, sonst Baum und rechte Spalte):
+/// nach den Plätzen, die der Modus zeigt (Baum, dazu Skizzenfeld oder rechte Spalte):
 /// So prüft [`crate::detach::is_undocked`] den Monitor beim Wechsel in den Modus neu, nicht
 /// laufend.
 pub fn undocked_places(ctx: &egui::Context, app: &PlanoraApp) -> shell::Undocked {
     use crate::detach::{DetachState, Place, is_undocked, with_state};
     let sketch = mode_of(&app.ws.active_tab().state) == ShellMode::Sketch;
+    // Der Baum bleibt beim Wechsel in die Skizze und zurück stehen; seinen Monitor prüft der
+    // Wechsel trotzdem.
+    let last = egui::Id::unique("planora-undocked-mode");
+    if ctx.data_mut(|d| std::mem::replace(d.get_temp_mut_or(last, sketch), sketch)) != sketch {
+        crate::detach::recheck(ctx, Place::Tree);
+    }
     let of = |s: &DetachState| shell::Undocked {
-        tree: !sketch && is_undocked(ctx, s, Place::Tree),
+        tree: is_undocked(ctx, s, Place::Tree),
         right: !sketch && is_undocked(ctx, s, Place::Right),
         sketch_side: sketch && is_undocked(ctx, s, Place::SketchSide),
     };
@@ -636,6 +650,18 @@ pub fn show_fields(ctx: &egui::Context, app: &mut PlanoraApp) -> egui::Rect {
         };
         // Das Feld bleibt immer da: mindestens die drei Chips mit Trennstrich; der Status nimmt
         // den Rest links davon (bis zu drei Zeilen, sonst gekürzt mit vollem Text beim Überfahren).
+        // Im Modell verkürzt eine lange Meldung die Knopfleiste nicht, solange neben der ganzen
+        // Leiste [`STATUS_MIN_W`] für den Text bleiben: Dann kürzt die Meldung (Handtest dev.10).
+        let status_least = STATUS_MIN_W + extra + margin;
+        let bottom_cap = if mode == ShellMode::Model {
+            let whole = content.width() - 2.0 * (shell::SHELL_INSET + shell::GAP + status_least);
+            match stored(ctx, wanted_key) {
+                Some(wanted) if wanted <= whole => bottom_cap.max(wanted),
+                _ => bottom_cap,
+            }
+        } else {
+            bottom_cap
+        };
         let bottom_w = match stored(ctx, wanted_key) {
             // Das Hinweisfeld der Zeichnung nimmt die ganze Breite, die der Status ihm lässt,
             // mindestens aber [`DRAWING_HINT_MIN_W`].
@@ -673,12 +699,10 @@ pub fn show_fields(ctx: &egui::Context, app: &mut PlanoraApp) -> egui::Rect {
     // Im Skizzenmodus zeichnet `sketch_panel::show` Leiste, Skizzenfeld und Fuß an `rects`, im
     // Zeichnungsmodus `drawing_view::show_with` Werkzeug-, Ansichts- und Hinweisfeld.
     let undocked = undocked_places(ctx, app);
-    if rects.strip.is_none() {
-        if undocked.tree {
-            tree_window(ctx, &rects, app);
-        } else {
-            left_field(ctx, &rects, app);
-        }
+    if undocked.tree {
+        tree_window(ctx, &rects, app);
+    } else if rects.left.width() > 0.0 {
+        left_field(ctx, &rects, app);
     }
     if mode_before == ShellMode::Canvas {
         canvas_tool_field(ctx, &rects, app);
@@ -724,6 +748,10 @@ pub fn show_fields(ctx: &egui::Context, app: &mut PlanoraApp) -> egui::Rect {
     // des Programms).
     let shown = plugin_status_shown(app, now).is_some();
     app.ws.plugins.status.hover(now, clicks.hovered && shown);
+    let state = &mut app.ws.active_tab_mut().state;
+    if let Some(left) = state.expire_info(now, clicks.hovered) {
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64(left));
+    }
     // Ein Klick auf den Text zeigt den Verlauf der Plug-in-Meldungen.
     let mut chosen = clicks.extra;
     if let Some(text) = &clicks.text {
@@ -915,8 +943,9 @@ fn top_field(ctx: &egui::Context, rects: &ShellRects, app: &mut PlanoraApp) {
         ui.horizontal_centered(|ui| {
             // Kleines Programmzeichen links vom Menü; sein Platz (mit Abstand) zählt zur
             // Wunsch- und Mindestbreite des Felds.
-            // Es steht nur da, wenn das ganze Feld damit ohne Rollen zwischen die Spalten passt
-            // (`shell::top_icon_fits`); vor der ersten Messung fehlt es.
+            // Es steht nur da, wenn das Feld damit und mit zwei Tabs ([`ICON_TABS_W`]) zwischen
+            // die Spalten passt (`shell::top_icon_fits`; mehr Tabs rollen); vor der ersten Messung
+            // fehlt es.
             let lead_w = logo::SMALL_SIZE + ui.spacing().item_spacing.x;
             let fits = stored(ctx, top_base_key())
                 .is_some_and(|base| shell::top_icon_fits(ctx.content_rect().width(), base, lead_w));
@@ -972,6 +1001,8 @@ fn top_field(ctx: &egui::Context, rects: &ShellRects, app: &mut PlanoraApp) {
                     .max_rect(area_rect)
                     .layout(egui::Layout::left_to_right(egui::Align::Min)),
             );
+            // Das Mausrad rollt die Tabs auch ohne Umschalt.
+            strip.style_mut().always_scroll_the_only_direction = true;
             let area = egui::ScrollArea::horizontal()
                 .id_salt("planora-field-tabs")
                 .auto_shrink([true, true]);
@@ -1004,7 +1035,10 @@ fn top_field(ctx: &egui::Context, rects: &ShellRects, app: &mut PlanoraApp) {
             // Das Zeichen zählt nach der Regel mit, auch wenn es in diesem Durchgang noch fehlt:
             // so stehen die gemerkten Breiten schon nach dem ersten Durchgang fest (kein Sprung).
             let base = menu_natural + gap + tabs.content_size.x + new_w + margin;
-            let planned = if shell::top_icon_fits(ctx.content_rect().width(), base, lead_w) {
+            // Passen nicht alle Tabs, reicht dem Zeichen Platz für zwei: Weitere rollen.
+            let tabs_w = (tabs.content_size.x + new_w).min(ICON_TABS_W);
+            let base_min = menu_natural + gap + tabs_w + margin;
+            let planned = if shell::top_icon_fits(ctx.content_rect().width(), base_min, lead_w) {
                 lead_w
             } else {
                 0.0
@@ -1014,7 +1048,7 @@ fn top_field(ctx: &egui::Context, rects: &ShellRects, app: &mut PlanoraApp) {
                 top_min_key(),
                 planned + menu_natural + gap + MIN_TABS_W + margin,
             );
-            remember_width(ui, top_base_key(), base);
+            remember_width(ui, top_base_key(), base_min);
             remember_width(ui, top_width_key(), planned + base);
             // Erst als erledigt merken, wenn dieser Durchgang gilt (sonst rollt der nächste).
             if !ui.ctx().will_discard() {
@@ -1275,7 +1309,8 @@ enum Command {
     Create(CreateKind),
     /// `true`: Fase, sonst Verrunden.
     Blend(bool),
-    Shell,
+    /// Ein Befehl des Menüs „Bearbeiten“.
+    Modify(Action),
 }
 
 /// Warum Befehlsfeld und Knöpfe Rückgängig/Wiederholen gerade gesperrt sind (wie das Menü).
@@ -1362,7 +1397,6 @@ fn bottom_field(ctx: &egui::Context, rects: &ShellRects, app: &mut PlanoraApp) {
     let lock = edit_lock(&app.ws).or_else(|| app.ws.active_tab().state.insert_lock());
     let boolean_blocked = app.ws.active_tab().state.boolean_blocked();
     let blend_blocked = app.ws.active_tab().state.blend_blocked();
-    let shell_blocked = app.ws.active_tab().state.shell_blocked();
     let mut command = None;
     let mut create_sketch = false;
     // Befehle der Plug-ins in der Leiste: gesperrt wie das Feld und bei gesperrtem Dokument.
@@ -1454,6 +1488,13 @@ fn bottom_field(ctx: &egui::Context, rects: &ShellRects, app: &mut PlanoraApp) {
                             (k.label(), k.icon(), Command::Create(*k), own, k.action())
                         })
                         .collect();
+                    // Wie „Ändern“ in Fusion ab Werk (T-A14): „Kombinieren“ sind die Chips vorn,
+                    // „Fläche versetzen“ und „Fläche ersetzen“ stehen nur im Menü.
+                    let modify = |a: Action, (label, source): (String, icons::IconSource)| {
+                        let own = crate::command_catalog::availability(&app.ws, a).err();
+                        (label, source, Command::Modify(a), own, Some(a))
+                    };
+                    items.push(modify(Action::PressPull, icons::press_pull_entry()));
                     for (label, source, chamfer) in icons::blend_entries() {
                         let action = (!chamfer).then_some(Action::Fillet);
                         items.push((
@@ -1464,14 +1505,9 @@ fn bottom_field(ctx: &egui::Context, rects: &ShellRects, app: &mut PlanoraApp) {
                             action,
                         ));
                     }
-                    let (label, source) = icons::shell_entry();
-                    items.push((
-                        label,
-                        source,
-                        Command::Shell,
-                        shell_blocked.clone(),
-                        Some(Action::Shell),
-                    ));
+                    items.push(modify(Action::Shell, icons::shell_entry()));
+                    items.push(modify(Action::SplitBody, icons::split_body_entry()));
+                    items.push(modify(Action::MoveCopy, icons::move_copy_entry()));
                     for (i, (label, source, cmd, own, action)) in items.into_iter().enumerate() {
                         if i == CreateKind::ALL.len() {
                             // Plug-in-Knöpfe `toolbar.create` hinter den Erstellen-Knöpfen.
@@ -1534,9 +1570,9 @@ fn bottom_field(ctx: &egui::Context, rects: &ShellRects, app: &mut PlanoraApp) {
         }
         Some(Command::Create(kind)) => app::run_create(&mut app.ws, kind),
         Some(Command::Blend(chamfer)) => app::run_blend(&mut app.ws, chamfer),
-        Some(Command::Shell) => {
+        Some(Command::Modify(a)) => {
             use crate::commands::{Origin, run_action_from};
-            run_action_from(&mut app.ws, Action::Shell, Origin::Menu);
+            run_action_from(&mut app.ws, a, Origin::Menu);
         }
         None => {}
     }

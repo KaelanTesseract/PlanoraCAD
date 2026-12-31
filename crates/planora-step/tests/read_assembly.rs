@@ -738,6 +738,47 @@ fn names() {
     assert!(found.iter().all(|b| b.placement_note.is_none()));
 }
 
+/// Ein Teil mit mehreren Körpern (so exportiert Fusion ein Dokument): Es zählen die Namen der
+/// Körper. Fehlt einer oder sind sie gleich, bleibt es beim Produktnamen.
+#[test]
+fn several_bodies_of_one_part_keep_their_own_names() {
+    let part = |solids: &[&str]| {
+        let mut g = Gen::new();
+        let items: Vec<u64> = solids.iter().map(|n| g.solid(n)).collect();
+        let rep = g.rep("", &items, MM);
+        g.product("Dokument", rep);
+        let found = bodies(&parse(&g.text())).expect("Körper");
+        names_of(&found)
+            .into_iter()
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(part(&["Teil", "Ring", "Rohr"]), ["Teil", "Ring", "Rohr"]);
+    assert_eq!(part(&["Teil"]), ["Dokument"]);
+    assert_eq!(part(&["Teil", ""]), ["Dokument", "Dokument (2)"]);
+    assert_eq!(part(&["Teil", "Teil"]), ["Dokument", "Dokument (2)"]);
+}
+
+/// Ein mehrfach platziertes Teil mit zwei Körpern: jeder Körper behält seinen Namen.
+#[test]
+fn placed_part_with_two_bodies_keeps_body_names() {
+    let mut g = Gen::new();
+    let r = g.part("R", None);
+    let axis = g.shift([0.0; 3]);
+    let (a, b) = (g.solid("Fuss"), g.solid("Kopf"));
+    let rep = g.rep("P", &[axis, a, b], MM);
+    let pd = g.product("P", rep);
+    let p = Part { pd, rep, axis };
+    for x in [0.0, 50.0] {
+        let t = g.shift([x, 0.0, 0.0]);
+        g.place(r, p, t);
+    }
+    let found = bodies(&parse(&g.text())).expect("Körper");
+    let mut names = names_of(&found);
+    names.sort_unstable();
+    assert_eq!(names, ["Fuss", "Fuss (2)", "Kopf", "Kopf (2)"]);
+}
+
 #[test]
 fn limits() {
     for (n, ok) in [(50usize, true), (51, false)] {

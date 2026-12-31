@@ -120,6 +120,42 @@ fn step_counts_bodies_and_faces_and_names_the_mesh_bodies() {
     );
 }
 
+/// 1830: „Alle sichtbaren Körper“ lässt ausgeblendete weg, bei STEP wie beim Netz, und sagt es.
+/// Umschalten des Auges bei offenem Fenster rechnet neu.
+#[test]
+fn hidden_bodies_stay_out_of_the_file() {
+    let mut s = AppState::new();
+    for x in [1.0, 2.0] {
+        s.create_box(DVec3::new(x, 1.0, 1.0)).unwrap();
+    }
+    s.selected_body = None;
+    let mut d = ExportDialog::new(&s);
+    for format in [ExportFormat::Step, ExportFormat::Mesh(Format::Stl)] {
+        d.format = format;
+        s.set_body_hidden(0, false);
+        s.set_body_hidden(1, false);
+        assert_eq!(d.items(&s).len(), 2);
+        d.tick(&s, true);
+        s.set_body_hidden(1, true);
+        assert!(
+            matches!(d.status(&s), ExportStatus::Computing(_)),
+            "veraltet"
+        );
+        d.tick(&s, true);
+        let items = d.items(&s);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].name, s.bodies[0].name);
+        let text = draw(&mut d, &mut s);
+        assert!(
+            text.contains(&planora_i18n::tr!("export-scope-hidden", n = 1)),
+            "{text}"
+        );
+        s.set_body_hidden(0, true);
+        let all = planora_i18n::tr!("export-all-hidden");
+        assert!(matches!(d.status(&s), ExportStatus::Unavailable(m) if m == all));
+    }
+}
+
 #[test]
 fn the_window_shows_step_texts_without_the_quality_card() {
     let mut s = mixed_state();

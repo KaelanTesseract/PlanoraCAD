@@ -8,8 +8,7 @@ use planora_feature::*;
 use planora_i18n::{english, german, tr, with_lang};
 use planora_math::{DVec2, DVec3, Tolerance};
 use planora_project::{
-    FORMAT_VERSION, ProjectError, decode_version, encode_version, needs_format_49, needs_format_53,
-    required_format,
+    ProjectError, decode_version, encode_version, needs_format_49, needs_format_53, required_format,
 };
 use serde_json::Value;
 
@@ -102,6 +101,7 @@ fn with_hole(tap: HoleTap) -> Document {
         extent: HoleExtent::Distance(20.0),
         flip: false,
         participants: Participants::Auto,
+        kept: Vec::new(),
     };
     add(&mut d, "Bohrung 1", FeatureKind::Hole(Box::new(hole)));
     d
@@ -157,11 +157,6 @@ fn both() -> Vec<(&'static str, Snapshot)> {
         ("Bohrung", with_hole(tapped(false, range)).snapshot()),
         ("Bohrung voll", with_hole(tapped(false, None)).snapshot()),
     ]
-}
-
-#[test]
-fn the_highest_number_is_53() {
-    assert_eq!(FORMAT_VERSION, 53);
 }
 
 #[test]
@@ -300,15 +295,15 @@ fn modeled_in_an_older_file_is_refused_with_a_reason() {
     }
 }
 
-/// 53 ist bekannt, erst 54 ist zu neu.
+/// 53 und 54 sind bekannt, erst 55 ist zu neu.
 #[test]
 fn only_numbers_above_53_are_too_new() {
     let mut s = bolt(None).0.snapshot();
     model(&mut s, true);
     let mut v = value(&encode_version(&s).unwrap());
-    v["format"] = 54.into();
+    v["format"] = 55.into();
     let e = decode_version(&v.to_string(), "x.json").map(|_| ());
-    assert!(matches!(e, Err(ProjectError::TooNew { found: 54, .. })));
+    assert!(matches!(e, Err(ProjectError::TooNew { found: 55, .. })));
     v["format"] = 53.into();
     decode_version(&v.to_string(), "x.json").unwrap();
 }

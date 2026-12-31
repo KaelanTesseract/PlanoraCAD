@@ -110,7 +110,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) -> bool {
                     ui.end_row();
                 });
             ui.add_space(6.0);
-            ui.horizontal(|ui| {
+            crate::dialog::button_row(ui, |ui| {
                 ui.add_enabled(false, egui::Button::new(tr!("create-create")));
                 cancel |= ui.button(tr!("common-cancel")).clicked();
             });
@@ -119,6 +119,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) -> bool {
     profile_pick_ui::publish_filter(state, FILTER);
     let stays = open && !cancel;
     if !stays {
+        state.press_pull_hover = None;
         ExtrudeForm::finish(state);
     }
     stays

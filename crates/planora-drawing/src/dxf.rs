@@ -162,6 +162,7 @@ struct Layers {
     hatch: String,
     section: String,
     section_heavy: String,
+    note: String,
 }
 
 impl Layers {
@@ -172,9 +173,9 @@ impl Layers {
     /// Baut die Ebenen aus den Namen der Sprache; ein leerer Name, „0“ oder ein doppelter Name
     /// (Groß-/Kleinschreibung egal) wäre in der Datei ungültig: dann gilt der englische Name
     /// dieser Ebene.
-    fn from_texts(own: [String; 13], english: [String; 13]) -> Layers {
+    fn from_texts(own: [String; 14], english: [String; 14]) -> Layers {
         let mut used: BTreeSet<String> = BTreeSet::from(["0".to_string()]);
-        let mut out: Vec<String> = Vec::with_capacity(13);
+        let mut out: Vec<String> = Vec::with_capacity(14);
         for (own, en) in own.into_iter().zip(english) {
             let own = layer_name(&own);
             let pick = if own.is_empty() || used.contains(&own.to_uppercase()) {
@@ -199,7 +200,8 @@ impl Layers {
             hatch,
             section,
             section_heavy,
-        ]: [String; 13] = out.try_into().expect("13 Ebenen");
+            note,
+        ]: [String; 14] = out.try_into().expect("14 Ebenen");
         Layers {
             visible,
             hidden,
@@ -214,11 +216,12 @@ impl Layers {
             hatch,
             section,
             section_heavy,
+            note,
         }
     }
 
     /// Die Namen in der aktuellen Sprache, Reihenfolge wie die Felder.
-    fn texts() -> [String; 13] {
+    fn texts() -> [String; 14] {
         [
             tr!("drawing-layer-visible"),
             tr!("drawing-layer-hidden"),
@@ -233,6 +236,7 @@ impl Layers {
             tr!("drawing-layer-hatch"),
             tr!("drawing-layer-section"),
             tr!("drawing-layer-section-heavy"),
+            tr!("drawing-layer-texts"),
         ]
     }
 
@@ -241,6 +245,7 @@ impl Layers {
         match kind {
             MarkKind::Dimension => &self.dim,
             MarkKind::Hatch => &self.hatch,
+            MarkKind::Note => &self.note,
             MarkKind::SectionLine(SectionPen::Chain) => &self.section,
             MarkKind::SectionLine(SectionPen::End) => &self.section_heavy,
             MarkKind::CenterLine => &self.center,
@@ -336,6 +341,9 @@ pub fn dxf_string(model: &SheetModel) -> Result<String, DrawError> {
         entities.text(100, "AcDbBlockReference");
         entities.text(2, &encode(name));
         entities.point(10, DVec2::ZERO)?;
+    }
+    for m in &model.texts {
+        write_mark(&mut entities, &mut hs, br_model, m, 1.0, &layers)?;
     }
 
     let head = header(4, true, DVec2::ZERO, DVec2::new(w, h), hs.0 + 1)?;
@@ -763,6 +771,8 @@ struct UsedKinds {
     hatch: bool,
     section: bool,
     section_heavy: bool,
+    /// Freie Texte (Ebene `TEXTE`).
+    note: bool,
     /// Faktor des Blatts (bestimmt die Linienstärken der Ebenen der Nummernkreise).
     paper_scale: f64,
 }
@@ -782,6 +792,7 @@ impl UsedKinds {
         let mut u = UsedKinds {
             sheet_scale: model.frame.as_ref().map_or(1.0, |f| f.scale),
             paper_scale: sheet_scale(model.sheet),
+            note: !model.texts.is_empty(),
             ..UsedKinds::default()
         };
         for m in model.frame.iter().flat_map(|f| &f.marks) {
@@ -791,6 +802,7 @@ impl UsedKinds {
             match mark_kind(m) {
                 MarkKind::Dimension => u.dim = true,
                 MarkKind::Hatch => u.hatch = true,
+                MarkKind::Note => u.note = true,
                 MarkKind::SectionLine(SectionPen::Chain) => u.section = true,
                 MarkKind::SectionLine(SectionPen::End) => u.section_heavy = true,
                 MarkKind::CenterLine => u.center = true,
@@ -930,6 +942,7 @@ fn sheet_layer_specs(used: UsedKinds, l: &Layers) -> Vec<LayerSpec> {
             used.section_heavy,
             (l.section_heavy.as_str(), "CONTINUOUS", 7, 50),
         ),
+        (used.note, (l.note.as_str(), "CONTINUOUS", 7, 25)),
     ] {
         if on {
             layers.push(layer);
@@ -1493,11 +1506,11 @@ pub fn dxf_char_ok(c: char) -> bool {
 mod tests {
     use super::*;
 
-    fn names(list: [&str; 13]) -> [String; 13] {
+    fn names(list: [&str; 14]) -> [String; 14] {
         list.map(String::from)
     }
 
-    const EN: [&str; 13] = [
+    const EN: [&str; 14] = [
         "VISIBLE",
         "HIDDEN",
         "DIMENSIONS",
@@ -1511,6 +1524,7 @@ mod tests {
         "HATCHING",
         "SECTION_LINE",
         "SECTION_LINE_HEAVY",
+        "TEXTS",
     ];
 
     #[test]

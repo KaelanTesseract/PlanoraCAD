@@ -7,6 +7,7 @@ use crate::format::*;
 use crate::plugin_blobs;
 use crate::protokoll;
 use planora_compound as pc;
+use planora_drawing::center_mark::{CenterMark, CenterMarkId};
 use planora_drawing::dimension::{
     ChainMode, ChainSpec, DimId, DimKind, DimSpec, EndSel, GeoRef, GeoRefData, TagData,
     Tolerance as DimTolerance, ref_count,
@@ -17,6 +18,7 @@ use planora_drawing::sheet_info::{
     FieldValue, NotesValue, ProjectInfo, Revision, SheetInfo, validate_project_info,
     validate_sheet_info,
 };
+use planora_drawing::sheet_text::{SheetText, TextAlign, TextId as SheetTextId};
 use planora_drawing::{
     Balloon, BalloonId, BodyKey, Drawing, DrawingId, DrawingKind, HatchSpec, Paper, Placement,
     Projection, RowOverride, Scale, SectionSpec, Sheet, ViewId, ViewKind, ViewSpec,
@@ -89,7 +91,7 @@ use planora_feature::{
 };
 use planora_feature::{
     HoleEdge, HoleExtent, HoleFeature, HolePlacement, HolePoint, HoleShape, HoleTap, HoleTarget,
-    ThreadEnd, ThreadFeature, ThreadPart, ThreadRange, ThreadSpec,
+    KeptPoint, ThreadEnd, ThreadFeature, ThreadPart, ThreadRange, ThreadSpec,
 };
 use planora_i18n::{DisplayUnit, tr};
 use planora_kernel::face_ops::MovingSide;
@@ -114,7 +116,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 /// Höchste lesbare Formatnummer der Versionsdateien (P7, P12, F7).
-pub const FORMAT_VERSION: u32 = 53;
+pub const FORMAT_VERSION: u32 = 54;
 
 /// Stammt eine Datei mit dieser Formatnummer aus einem neueren Programm?
 pub(crate) fn is_too_new(format: u32) -> bool {
@@ -131,7 +133,8 @@ const MAX_MESH_BYTES: u64 = MAX_FILE_BYTES;
 /// Einfügen). Ein einzelnes Bild ist zusätzlich auf `MAX_IMAGE_BYTES` begrenzt.
 const MAX_IMAGES_BYTES: u64 = MAX_IMAGES_TOTAL_BYTES;
 
-/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 53
+/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 54
+/// mit einer projizierten Achse ([`needs_format_54`], Restpunkte M-B1), 53
 /// mit einem modellierten Gewinde ([`needs_format_53`], TP 11 Etappe 3), 52
 /// mit einer Anordnung oder Spiegelung ([`needs_format_52`], TP 12), 51
 /// mit einer Verjüngung ([`needs_format_51`], TP 13 Etappe 4), 50
@@ -212,7 +215,9 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
     // Isokurven- und Krümmungskamm-Analysen (34) stehen vor Verbund-Körpern und Verjüngung (33),
     // diese vor den Entformschrägen- und Zugänglichkeitsanalysen (32), diese vor den
     // Krümmungskarten und Minimalradius-Analysen (31), diese vor den Zebras (30).
-    if needs_format_53(s) {
+    if needs_format_54(s) {
+        54
+    } else if needs_format_53(s) {
         53
     } else if needs_format_52(s) {
         52
@@ -337,6 +342,70 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
         1
     }
 }
+
+/// Braucht der Stand Format 54? Eine Skizze mit einer projizierten Achse
+/// ([`CopySource::Projected`]), auch wenn die Achse selbst gelöscht ist, mit einem Drehprofil um
+/// die projizierte Achse oder mit einer exakt auf Flächen projizierten Achse; dazu
+/// jede Anordnung auf einem geschlossenen Pfad ([`PathRow::closed`]), jedes Verbinden ohne Nähte
+/// ([`ExtrudeOptions::merge_whole`]) und jede Bohrung, die an einem gelöschten Skizzenpunkt stehen
+/// bleibt ([`HoleFeature::kept`]), sowie ein eingeblendeter Ursprungspunkt oder eine eingeblendete
+/// Ursprungsachse ([`Visibility::origin_parts`]). [`decode_version`]
+/// prüft damit auch gelesene Dateien.
+pub fn needs_format_54(s: &Snapshot) -> bool {
+    s.drawings.iter().any(has_drawing_tools)
+        || shows_origin_parts(&s.visibility)
+        || s.features.iter().any(|f| match &f.kind {
+            FeatureKind::Sketch(sf) => sf.copies.iter().any(|c| match &c.source {
+                CopySource::Projected(_) => true,
+                CopySource::SpunProfile(p) => p.project,
+                CopySource::OnSurface(p) => p.exact,
+                _ => false,
+            }),
+            FeatureKind::Pattern(p) => matches!(&p.layout, PatternLayout::Path(p) if p.closed),
+            FeatureKind::Hole(h) => !h.kept.is_empty(),
+            FeatureKind::Extrude { options, .. } => options
+                .as_ref()
+                .is_some_and(|o| o.op == BodyOp::Join && o.merge_faces && o.merge_whole),
+            FeatureKind::Revolve { options, .. } => options
+                .as_ref()
+                .is_some_and(|o| o.op == BodyOp::Join && o.merge_faces && o.merge_whole),
+            _ => false,
+        })
+}
+
+/// Ist der Ursprungspunkt oder eine Ursprungsachse eingeblendet (oder nur durch die Isolierung aus)?
+fn shows_origin_parts(v: &Visibility) -> bool {
+    let layer = v.isolation.as_ref().map(|i| i.hidden_origin_parts);
+    v.origin_parts.contains(&true) || layer.is_some_and(|l| l.contains(&true))
+}
+
+/// Ursprungspunkt und Ursprungsachsen in der Reihenfolge von [`Visibility::origin_parts`].
+const ORIGIN_PARTS: [BksTeilArtDto; 4] = [
+    BksTeilArtDto::Ursprung,
+    BksTeilArtDto::X,
+    BksTeilArtDto::Y,
+    BksTeilArtDto::Z,
+];
+
+fn origin_parts_dto(parts: [bool; 4]) -> Vec<BksTeilArtDto> {
+    let all = ORIGIN_PARTS.into_iter().zip(parts);
+    all.filter(|(_, on)| *on).map(|(d, _)| d).collect()
+}
+
+fn origin_parts_from(list: &[BksTeilArtDto]) -> [bool; 4] {
+    ORIGIN_PARTS.map(|d| list.contains(&d))
+}
+
+/// Enthält die Zeichnung etwas aus den Werkzeugen von O-A9 (Mittelpunktmarken, Texte,
+/// projizierte Isometrien)?
+fn has_drawing_tools(d: &Drawing) -> bool {
+    !d.center_marks.is_empty()
+        || !d.texts.is_empty()
+        || d.views.iter().any(|v| {
+            matches!(v.kind, ViewKind::Corner(_)) || (!v.kind.is_normal() && v.parent.is_some())
+        })
+}
+
 /// Braucht der Stand Format 53? Mindestens ein Schritt „Gewinde“ oder eine Bohrung mit Gewinde, in
 /// dem „Modelliert“ an ist (TP 11 Etappe 3), auch unterdrückt oder hinter der Verlaufsmarke.
 /// Muster und Spiegelungen tragen keine eigenen Schritte, sie verweisen nur auf Körper: Ein Gewinde
@@ -2358,6 +2427,7 @@ fn options_to(o: &ExtrudeOptions) -> ExtrusionOptionenDto {
         automatisch: matches!(o.participants, Participants::Auto),
         // Nur beim Verbinden von Bedeutung.
         flaechen_zusammenfuehren: o.merge_faces && o.op == BodyOp::Join,
+        naehte_entfernen: o.merge_faces && o.merge_whole && o.op == BodyOp::Join,
         beteiligte: match &o.participants {
             Participants::Auto => Vec::new(),
             Participants::Fixed(list) => list.iter().map(body_to).collect(),
@@ -2461,6 +2531,7 @@ fn revolve_options_to(o: &RevolveOptions) -> RotationOptionenDto {
         automatisch: matches!(o.participants, Participants::Auto),
         // Nur beim Verbinden von Bedeutung.
         flaechen_zusammenfuehren: o.merge_faces && o.op == BodyOp::Join,
+        naehte_entfernen: o.merge_faces && o.merge_whole && o.op == BodyOp::Join,
         beteiligte: match &o.participants {
             Participants::Auto => Vec::new(),
             Participants::Fixed(list) => list.iter().map(body_to).collect(),
@@ -2516,6 +2587,7 @@ fn revolve_options_from(
             Participants::Fixed(d.beteiligte.iter().map(body_from).collect())
         },
         merge_faces: d.flaechen_zusammenfuehren,
+        merge_whole: d.naehte_entfernen,
     })
 }
 
@@ -2570,6 +2642,7 @@ fn options_from(origin: &str, name: &str, d: &ExtrusionOptionenDto) -> Result<Ex
             Participants::Fixed(d.beteiligte.iter().map(body_from).collect())
         },
         merge_faces: d.flaechen_zusammenfuehren,
+        merge_whole: d.naehte_entfernen,
     })
 }
 
@@ -3634,6 +3707,8 @@ fn copy_to(c: &EdgeCopy) -> EdgeCopyDto {
         schnittkurve: None,
         drehprofil: None,
         isokurve: None,
+        projizierte_achse: None,
+        projizierter_punkt: None,
     };
     match &c.source {
         CopySource::Edge(e) => d.kante = Some(edge_to(e)),
@@ -3650,6 +3725,8 @@ fn copy_to(c: &EdgeCopy) -> EdgeCopyDto {
             });
         }
         CopySource::Include(r) => d.einbezug = Some(include_to(r)),
+        CopySource::Projected(r) if r.is_point() => d.projizierter_punkt = Some(include_to(r)),
+        CopySource::Projected(r) => d.projizierte_achse = Some(include_to(r)),
         CopySource::SketchCurve { sketch, curve } => {
             d.skizzenkurve = Some(SkizzenkurveDto {
                 skizze: sketch.0,
@@ -3737,6 +3814,7 @@ fn spun_to(p: &SpunSpec) -> DrehprofilDto {
         },
         toleranz: p.tolerance,
         umkehren: p.flip,
+        achse_projiziert: p.project,
     }
 }
 
@@ -3782,6 +3860,7 @@ fn spun_from(origin: &str, name: &str, d: &DrehprofilDto) -> Result<SpunSpec> {
         axis,
         tolerance,
         flip: d.umkehren,
+        project: d.achse_projiziert,
     })
 }
 
@@ -4035,6 +4114,7 @@ fn on_surface_to(p: &SurfaceProjection) -> AufFlaecheDto {
             ProjectType::ClosestPoint => ProjektionsartDto::NaechsterPunkt,
             ProjectType::AlongVector(d) => ProjektionsartDto::EntlangVektor { richtung: v3(d) },
         },
+        achsen_exakt: p.exact,
     }
 }
 
@@ -4073,6 +4153,7 @@ fn on_surface_from(origin: &str, name: &str, d: &AufFlaecheDto) -> Result<Surfac
         sources,
         faces,
         kind,
+        exact: d.achsen_exakt,
     })
 }
 
@@ -4090,6 +4171,8 @@ fn copy_from(origin: &str, name: &str, d: &EdgeCopyDto) -> Result<EdgeCopy> {
         d.schnittkurve.is_some(),
         d.drehprofil.is_some(),
         d.isokurve.is_some(),
+        d.projizierte_achse.is_some(),
+        d.projizierter_punkt.is_some(),
     ];
     if sources.iter().filter(|s| **s).count() != 1 {
         return Err(corrupt());
@@ -4121,6 +4204,18 @@ fn copy_from(origin: &str, name: &str, d: &EdgeCopyDto) -> Result<EdgeCopy> {
         CopySource::SpunProfile(spun_from(origin, name, p)?)
     } else if let Some(p) = &d.isokurve {
         iso_from(origin, name, p)?
+    } else if let Some(r) = &d.projizierte_achse {
+        let axis = include_from(origin, name, r)?;
+        if !axis.is_axis() {
+            return Err(corrupt());
+        }
+        CopySource::Projected(axis)
+    } else if let Some(r) = &d.projizierter_punkt {
+        let point = include_from(origin, name, r)?;
+        if !point.is_point() || d.punkt.is_none() {
+            return Err(corrupt());
+        }
+        CopySource::Projected(point)
     } else {
         return Err(corrupt());
     };
@@ -4695,6 +4790,7 @@ fn pattern_layout_to(l: &PatternLayout) -> AnordnungslageDto {
         PatternLayout::Path(p) => AnordnungslageDto::Pfad {
             kanten: p.edges.iter().map(axis_edge_to).collect(),
             umgekehrt: p.flip,
+            geschlossen: p.closed,
             anzahl: p.count,
             verteilung: spread_name(p.spread).to_string(),
             wert: p.value,
@@ -4733,6 +4829,7 @@ fn pattern_layout_from(origin: &str, name: &str, d: &AnordnungslageDto) -> Resul
         AnordnungslageDto::Pfad {
             kanten,
             umgekehrt,
+            geschlossen,
             anzahl,
             verteilung,
             wert,
@@ -4745,6 +4842,7 @@ fn pattern_layout_from(origin: &str, name: &str, d: &AnordnungslageDto) -> Resul
             PatternLayout::Path(PathRow {
                 edges: kanten.iter().map(edge).collect::<Result<_>>()?,
                 flip: *umgekehrt,
+                closed: *geschlossen,
                 count: num(origin, &|| tr!("pattern-field-count"), *anzahl)?,
                 spread: spread_from(origin, name, verteilung)?,
                 value: num(origin, &|| tr!("proj-l-distance"), *wert)?,
@@ -5449,6 +5547,15 @@ fn hole_to(h: &HoleFeature) -> BohrungDto {
             Participants::Auto => Vec::new(),
             Participants::Fixed(list) => list.iter().map(body_to).collect(),
         },
+        verlorene_punkte: h
+            .kept
+            .iter()
+            .map(|k| VerlorenerPunktDto {
+                skizze: k.sketch.0,
+                punkt: k.point.index(),
+                lage: [k.at.x, k.at.y, k.at.z],
+            })
+            .collect(),
     }
 }
 
@@ -5457,6 +5564,7 @@ fn hole_to(h: &HoleFeature) -> BohrungDto {
 fn hole_from(origin: &str, name: &str, d: &BohrungDto) -> Result<HoleFeature> {
     let n = |label: Label, x: f64| num(origin, &|| field_label(name, label()), x);
     check_len(origin, &|| tr!("proj-l-hole-bodies"), d.beteiligte.len())?;
+    check_len(origin, &|| tr!("proj-l-points"), d.verlorene_punkte.len())?;
     Ok(HoleFeature {
         placement: hole_placement_from(origin, name, &d.platzierung)?,
         shape: match &d.form {
@@ -5501,6 +5609,21 @@ fn hole_from(origin: &str, name: &str, d: &BohrungDto) -> Result<HoleFeature> {
         } else {
             Participants::Fixed(d.beteiligte.iter().map(body_from).collect())
         },
+        kept: d
+            .verlorene_punkte
+            .iter()
+            .map(|k| {
+                let mut at = k.lage;
+                for x in &mut at {
+                    *x = n(|| tr!("hole-point"), *x)?;
+                }
+                Ok(KeptPoint {
+                    sketch: FeatureId(k.skizze),
+                    point: PointId::from_index(sketch_index(origin, name, k.punkt)?),
+                    at: DVec3::new(at[0], at[1], at[2]),
+                })
+            })
+            .collect::<Result<_>>()?,
     })
 }
 
@@ -8120,6 +8243,22 @@ fn step_forms_from(
 
 // ---- Zeichnungen (Format 4 und 5) -------------------------------------------------------------
 
+/// Ausrichtung freier Texte.
+const TEXT_ALIGNS: [(TextAlign, &str); 3] = [
+    (TextAlign::Left, "links"),
+    (TextAlign::Center, "mitte"),
+    (TextAlign::Right, "rechts"),
+];
+
+/// Isometrie aus einer Ecke (rechts, vorn, oben).
+const fn corner(right: bool, front: bool, above: bool) -> ViewKind {
+    ViewKind::Corner(planora_drawing::model::Corner {
+        right,
+        front,
+        above,
+    })
+}
+
 const PAPERS: [(Paper, &str); 5] = [
     (Paper::A4, "A4"),
     (Paper::A3, "A3"),
@@ -8129,7 +8268,7 @@ const PAPERS: [(Paper, &str); 5] = [
 ];
 const PROJECTIONS: [(Projection, &str); 2] =
     [(Projection::First, "erst"), (Projection::Third, "dritt")];
-const VIEW_KINDS: [(ViewKind, &str); 7] = [
+const VIEW_KINDS: [(ViewKind, &str); 14] = [
     (ViewKind::Front, "vorne"),
     (ViewKind::Back, "hinten"),
     (ViewKind::Left, "links"),
@@ -8137,6 +8276,14 @@ const VIEW_KINDS: [(ViewKind, &str); 7] = [
     (ViewKind::Top, "oben"),
     (ViewKind::Bottom, "unten"),
     (ViewKind::Isometric, "iso"),
+    // Ecke des Auges: links/rechts, vorn/hinten, oben/unten (ab Format 54).
+    (corner(false, false, false), "iso-links-hinten-unten"),
+    (corner(false, false, true), "iso-links-hinten-oben"),
+    (corner(false, true, false), "iso-links-vorn-unten"),
+    (corner(false, true, true), "iso-links-vorn-oben"),
+    (corner(true, false, false), "iso-rechts-hinten-unten"),
+    (corner(true, false, true), "iso-rechts-hinten-oben"),
+    (corner(true, true, false), "iso-rechts-vorn-unten"),
 ];
 
 fn name_of<T: PartialEq + Copy>(table: &[(T, &'static str)], x: T) -> String {
@@ -8701,6 +8848,7 @@ fn visibility_to(v: &Visibility) -> Option<SichtbarkeitDto> {
             .filter(|(p, _)| v.origin_shown(*p))
             .map(|(_, d)| d)
             .collect(),
+        ursprung: origin_parts_dto(v.origin_parts),
         bks_teile: v
             .ucs_parts
             .iter()
@@ -8738,6 +8886,7 @@ fn visibility_to(v: &Visibility) -> Option<SichtbarkeitDto> {
                 .filter(|(p, _)| i.hidden_origin[origin_slot(*p)])
                 .map(|(_, d)| d)
                 .collect(),
+            ursprung: origin_parts_dto(i.hidden_origin_parts),
         }),
     })
 }
@@ -8801,8 +8950,10 @@ fn visibility_from(d: Option<&SichtbarkeitDto>) -> Visibility {
             hidden_features: i.features.iter().map(|f| FeatureId(*f)).collect(),
             hidden_groups: i.gruppen.iter().map(|g| SketchGroupId(*g)).collect(),
             hidden_origin,
+            hidden_origin_parts: origin_parts_from(&i.ursprung),
         })
     });
+    v.origin_parts = origin_parts_from(&d.ursprung);
     v.ucs_parts = d
         .bks_teile
         .iter()
@@ -8934,6 +9085,38 @@ fn drawing_to(d: &Drawing, with_marks: bool, with_parts: bool) -> Result<Zeichnu
         } else {
             0
         },
+        mittelpunktmarken: d
+            .center_marks
+            .iter()
+            .map(|m| {
+                Ok(MittelpunktmarkeDto {
+                    id: m.id.0,
+                    ansicht: m.view.0,
+                    bezug: georef_to(&m.geo)
+                        .ok_or_else(|| ProjectError::Invalid(tr!("feature-dim-ref-invalid")))?,
+                    ueberstand: m.over,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?,
+        // Der Zähler geht mit der letzten Marke verloren: Ohne Marken bleibt die Datei wie bisher.
+        naechste_mittelpunktmarke: if d.center_marks.is_empty() {
+            0
+        } else {
+            d.next_center_mark
+        },
+        texte: d
+            .texts
+            .iter()
+            .map(|t| BlatttextDto {
+                id: t.id.0,
+                ecke: [t.pos.x, t.pos.y],
+                breite: t.width,
+                text: t.text.clone(),
+                hoehe: t.height,
+                ausrichtung: name_of(&TEXT_ALIGNS, t.align),
+            })
+            .collect(),
+        naechster_text: if d.texts.is_empty() { 0 } else { d.next_text },
         einheit: match d.unit {
             DisplayUnit::Millimeter => None,
             u => Some(u.id().to_string()),
@@ -9042,6 +9225,46 @@ fn drawing_from(origin: &str, d: &ZeichnungDto) -> Result<Drawing> {
             offset: (b.versatz[0], b.versatz[1]),
         });
     }
+    let mark_label = tr!("proj-w-center-mark-counter", name = d.name.as_str());
+    let next_center_mark = counter(
+        origin,
+        &mark_label,
+        d.naechste_mittelpunktmarke,
+        d.mittelpunktmarken.iter().map(|m| m.id),
+    )?;
+    let center_marks = d
+        .mittelpunktmarken
+        .iter()
+        .map(|m| {
+            Ok(CenterMark {
+                id: CenterMarkId(m.id),
+                view: ViewId(m.ansicht),
+                geo: georef_from(origin, &mark_label, &m.bezug)?,
+                over: m.ueberstand,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let next_text = counter(
+        origin,
+        &tr!("proj-w-text-counter", name = d.name.as_str()),
+        d.naechster_text,
+        d.texte.iter().map(|t| t.id),
+    )?;
+    let texts = d
+        .texte
+        .iter()
+        .map(|t| {
+            Ok(SheetText {
+                id: SheetTextId(t.id),
+                pos: DVec2::new(t.ecke[0], t.ecke[1]),
+                width: t.breite,
+                text: t.text.clone(),
+                height: t.hoehe,
+                align: value_of(&TEXT_ALIGNS, &t.ausrichtung)
+                    .ok_or_else(|| ctx(tr!("feature-text-invalid")))?,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
     // Fehlt die Einheit (Dateien bis Format 11, Zeichnungen in mm), gilt Millimeter.
     let unit = match d.einheit.as_deref() {
         None => DisplayUnit::Millimeter,
@@ -9072,11 +9295,16 @@ fn drawing_from(origin: &str, d: &ZeichnungDto) -> Result<Drawing> {
         },
         balloons,
         next_balloon,
+        center_marks,
+        next_center_mark,
+        texts,
+        next_text,
         unit,
     };
     // Stücklistenblätter und Nummernkreise prüft dieselbe Regel wie beim Anlegen im Dokument;
     // die Meldung nennt die Zeichnung.
     if drawing.balloons.is_empty()
+        && !has_drawing_tools(&drawing)
         && drawing.kind == DrawingKind::Views
         && drawing.views.iter().all(|v| v.section.is_none())
     {
@@ -10388,6 +10616,22 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
         views,
         plugin_sections,
     };
+    if file.format < 54 && needs_format_54(&snapshot) {
+        return Err(ProjectError::corrupt(
+            origin,
+            tr!(
+                "proj-since-format",
+                what = if snapshot.drawings.iter().any(has_drawing_tools) {
+                    tr!("proj-l-drawing-tools")
+                } else if shows_origin_parts(&snapshot.visibility) {
+                    tr!("proj-l-origin-parts")
+                } else {
+                    tr!("proj-l-projected-axis")
+                },
+                format = "54"
+            ),
+        ));
+    }
     if file.format < 53 && needs_format_53(&snapshot) {
         return Err(ProjectError::corrupt(
             origin,

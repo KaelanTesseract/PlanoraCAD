@@ -77,6 +77,8 @@ action-view-pan-tool = Pan
 action-view-zoom-tool = Zoom
 action-view-window-zoom = Zoom-Fenster
 action-view-look-at = Ausrichten nach (3D)
+action-view-set-orbit-center = Orbitmittelpunkt festlegen
+action-view-reset-orbit-center = Orbitmittelpunkt zurücksetzen
 action-view-multi-toggle = Mehrere Ansichten
 action-view-sync = Ansichten synchronisieren
 action-view-reset = Ansichten zurücksetzen
@@ -204,6 +206,7 @@ action-drawing-dimension = Maß
 action-drawing-balloon = Position
 action-canvas-toggle-grid-snap = Auf Raster fangen
 action-canvas-fit = Anpassen (Zeichenfläche)
+action-drawing-fit = Anpassen (Zeichnung)
 area-all = Überall
 area-model = Modell
 area-sketch = Skizze
@@ -565,6 +568,7 @@ project-untitled = Unbenannt { $n }
 project-read-only-save = Diese Version ist schreibgeschützt. Zuerst abzweigen oder wiederherstellen.
 project-pick-target = Bitte ein Projekt oder einen Ordner als Ziel wählen.
 project-no-readable-version = Es gibt keine lesbare Version.
+proj-unknown-parts = Dieses Dokument enthält Teile, die diese Version von PlanoraCAD nicht kennt: { $list }. Sie werden nicht angezeigt. Eine neu gespeicherte Version enthält sie nicht mehr; ältere Versionen des Dokuments behalten sie.
 project-note-orphans = Reste eines abgebrochenen Speicherns gefunden und ignoriert: { $list }.
 project-note-missing = Versionsdateien fehlen: { $list }.
 project-note-tip-unreadable = Die neueste Version ist nicht lesbar; v{ $v } wurde geladen.
@@ -652,6 +656,13 @@ undo-dim-change = Maß ändern
 undo-balloon-add = Positionsnummer anlegen
 undo-balloon-delete = Positionsnummer löschen
 undo-balloon-move = Positionsnummer verschieben
+undo-center-mark-add = Mittelpunktmarke setzen
+undo-center-mark-delete = Mittelpunktmarke löschen
+undo-center-mark-change = Mittelpunktmarke ändern
+undo-sheet-text-add = Text einfügen
+undo-sheet-text-delete = Text löschen
+undo-sheet-text-move = Text verschieben
+undo-sheet-text-change = Text ändern
 undo-edge-project = Projizieren
 undo-sketch-intersect = Schneiden
 undo-silhouette = Silhouette
@@ -944,6 +955,7 @@ tree-show-folder = Alles im Ordner einblenden
 tree-hide-folder = Alles im Ordner ausblenden
 tree-in-progress = { $name } (in Bearbeitung)
 tree-sketch-hint = Doppelklick öffnet die Skizze zum Bearbeiten; Rechtsklick zeigt weitere Befehle.
+tree-edit-step-body = Ein eingelesener STEP-Körper hat kein Fenster zum Bearbeiten.
 tree-edit = Bearbeiten
 tree-rename = Umbenennen
 tree-rename-empty = Der Name darf nicht leer sein.
@@ -966,6 +978,8 @@ tree-revolve = Drehen …
 tree-redefine-plane = Skizzenebene neu festlegen
 tree-delete = Löschen
 tree-plane-hint = Grundebene; „Skizze erstellen“ legt darauf eine Skizze an, wenn sie gewählt ist.
+tree-origin-point-hint = Klick wählt den Ursprungspunkt; das Auge blendet ihn ein oder aus.
+tree-origin-axis-hint = Klick wählt die Ursprungsachse; das Auge blendet sie ein oder aus.
 tree-apply = Übernehmen
 tree-confirm-title = Rückfrage
 
@@ -1053,7 +1067,15 @@ blend-position-range = „Position { $n }“ muss zwischen 0 und 100 % liegen
 blend-body-n = Körper { $n }
 blend-mixed-bodies = Die Kanten gehören zu verschiedenen Körpern ({ $names }); es geht nur ein Körper auf einmal
 blend-chosen-edges = Gewählte Kanten: { $n }
-blend-click-edge = Kante im Fenster anklicken (Umschalt: mehrere).
+blend-chosen-faces = Gewählt: { $n ->
+    [one] 1 Fläche
+   *[other] { $n } Flächen
+}
+blend-chosen-faces-edges = { $faces }, { $n ->
+    [one] 1 Kante
+   *[other] { $n } Kanten
+}
+blend-click-edge = Kanten in der Ansicht anklicken; ein zweiter Klick nimmt eine Kante wieder heraus.
 blend-point-n = Punkt { $n }
 blend-remove = Entfernen
 blend-add-point = Punkt hinzufügen
@@ -1418,7 +1440,7 @@ sketch-not-dimension = Das ist kein Maß
 sketch-only-dimension-driven = Nur Maße können nur anzeigend sein
 sketch-stays-driven = Dieses Maß ist bereits durch andere Abhängigkeiten bestimmt und bleibt nur anzeigend
 sketch-enter-number = Bitte eine Zahl eingeben
-sketch-pick-project = Bitte eine Kante oder Fläche eines Körpers anklicken (Filter „Körper“: irgendwo auf den Körper)
+sketch-pick-project = Bitte eine Kante oder Fläche eines Körpers, eine Ecke, einen Konstruktionspunkt, eine Achse oder eine Kurve einer früheren Skizze anklicken (Filter „Körper“: irgendwo auf den Körper)
 sketch-pick-intersect = Bitte eine Fläche eines Körpers anklicken (Filter „Körper“: irgendwo auf den Körper)
 sketch-pick-silhouette = Bitte eine Fläche eines Körpers anklicken
 sketch-pick-include-3d = Bitte eine Kante, Fläche, Ecke, Ebene, Achse, den Ursprung oder eine Kurve einer früheren Skizze anklicken
@@ -1606,13 +1628,14 @@ sketch-project-skipped-other = { $count ->
     [one] Eine Kante ließ sich nicht projizieren und wurde übersprungen
    *[other] { $count } Kanten ließen sich nicht projizieren und wurden übersprungen
 }
+sketch-project-axis-perpendicular = Die Achse steht senkrecht zur Skizzenebene und wäre dort nur ein Punkt.
 sketch-project-nothing-new = Nichts Neues: Diese Kanten sind schon projiziert oder ergeben nur Punkte
 sketch-intersect-unsupported = Die Skizzenebene lässt sich mit dieser Fläche ({ $surface }) in dieser Lage nicht schneiden
-sketch-intersect-freeform = Schneiden mit Freiformflächen geht noch nicht
+sketch-intersect-freeform = Diese Freiformfläche lässt sich in dieser Lage nicht schneiden. Eine etwas andere Ebene hilft oft.
 sketch-intersect-nothing = Die Skizzenebene schneidet diese Auswahl nicht
 sketch-intersect-nothing-new = Nichts Neues: Dieser Schnitt ist schon in der Skizze
 sketch-silhouette-unsupported = Den Umriss dieser Fläche ({ $surface }) gibt es in dieser Lage noch nicht
-sketch-silhouette-freeform = Die Silhouette von Freiformflächen geht noch nicht
+sketch-silhouette-freeform = Die Silhouette von Freiformflächen, zum Beispiel Gewindeflanken, geht nicht. An der Zylinderfläche der Gewindespitze geht sie.
 sketch-silhouette-nothing = Diese Fläche hat in Blickrichtung der Skizze keinen Umriss
 sketch-silhouette-nothing-new = Nichts Neues: Dieser Umriss ist schon in der Skizze
 sketch-include-failed = Diese Auswahl lässt sich nicht einbeziehen
@@ -1687,7 +1710,7 @@ sketch-extend-no-hit = Keine Kurve zum Dehnen in dieser Richtung.
 sketch-show-profile = Profil anzeigen
 sketch-show-profile-hint = Färbt die geschlossenen Flächen der Skizze (Profile) hell ein.
 sketch-palette-slice = Slice
-sketch-palette-slice-hint = Schneidet die Körper an der Skizzenebene auf: Was auf der Kameraseite davor liegt, wird ausgeblendet. Gilt nur, solange die Skizze offen ist.
+sketch-palette-slice-hint = Schneidet die Körper an der Skizzenebene auf: Was auf der Seite der Skizzennormalen liegt, wird ausgeblendet. Von der anderen Seite blickst du auf den stehenden Teil. Gilt nur, solange die Skizze offen ist.
 sketch-show-points = Punkte anzeigen
 sketch-show-points-hint = Zeigt die Skizzenpunkte (freie Punkte, Endpunkte, Mittelpunkte). Aus: Sie sind nicht zu sehen und nicht wählbar; beim Zeichnen fangen End- und Mittelpunkte weiter.
 sketch-show-dimensions = Maße anzeigen
@@ -1865,6 +1888,7 @@ drawing-views-failed-no-dims = { $count ->
    *[other] Die Ansichten { $names } ließen sich nicht berechnen und bekamen keine Maße.
 }
 drawing-pending = wird berechnet … { $percent } %
+drawing-pending-unknown = wird berechnet …
 
 ## Maße
 dim-views-pending = Die Ansichten werden noch berechnet.
@@ -2078,6 +2102,11 @@ export-scope = Umfang
 export-scope-selected = Gewählter Körper
 export-scope-selected-tip = Dafür zuerst einen Körper wählen.
 export-scope-visible = Alle sichtbaren Körper
+export-all-hidden = Alle Körper sind ausgeblendet. Blende den gewünschten Körper ein oder wähle ihn aus.
+export-scope-hidden = { $n ->
+    [one] 1 ausgeblendeter Körper kommt nicht in die Datei.
+   *[other] { $n } ausgeblendete Körper kommen nicht in die Datei.
+}
 export-scope-note = Unterdrückte Schritte zählen nicht.
 export-format-stl = STL – für den 3D-Druck
 export-format-obj = OBJ – für viele 3D-Programme
@@ -2661,6 +2690,10 @@ extrude-slot-empty = Auswählen …
 extrude-slot-hint = Feld anklicken, dann in der Ansicht oder im Browser wählen.
 extrude-pick-start-object = Bitte ein Startobjekt wählen (Ebene oder ebene Fläche).
 extrude-pick-target = Bitte das Objekt wählen, an dem die Extrusion endet (Ebene, ebene Fläche oder Eckpunkt).
+shell-later-steps-affected = { $n ->
+    [one] 1 späterer Schritt bezieht sich auf Körper dieser Schale und wird umgehängt.
+   *[other] { $n } spätere Schritte beziehen sich auf Körper dieser Schale und werden umgehängt.
+}
 extrude-later-steps-affected = { $n ->
     [one] 1 späterer Schritt bezieht sich auf Körper dieser Extrusion und wird umgehängt.
    *[other] { $n } spätere Schritte beziehen sich auf Körper dieser Extrusion und werden umgehängt.
@@ -2775,6 +2808,7 @@ feature-sketch-reference-mismatch = { $count ->
     [one] Bezug passt nicht mehr: Die Quelle einer Kurve ergibt eine andere Zahl von Stücken; die Kurve bleibt an ihrer letzten Stelle.
    *[other] Bezug passt nicht mehr: Die Quelle von { $count } Kurven ergibt eine andere Zahl von Stücken; die Kurven bleiben an ihrer letzten Stelle.
 }
+feature-sketch-offset-moved = Der Versatz ging nicht auf, ohne die Vorlage zu bewegen. Prüfe das Maß der Vorlage und den Abstand.
 feature-sketch-too-slow = { $count ->
     [one] Die Neuberechnung einer Kurve auf Flächen oder einer Schnittkurve dauert zu lange (über { $seconds } s); die Kurve bleibt an ihrer letzten Stelle.
    *[other] Die Neuberechnung von { $count } Kurven auf Flächen oder Schnittkurven dauert zu lange (über { $seconds } s); die Kurven bleiben an ihrer letzten Stelle.
@@ -2928,6 +2962,7 @@ surface-curve-not-2d = Nur 2D-Skizzenkurven sind wählbar; diese Kurve liegt nic
 feature-surface-lost = Eine Kurve oder Fläche der Projektion ist nicht mehr vorhanden
 sketch-spun-axis-off-plane = Die Achse muss in der Skizzenebene liegen oder parallel zu ihr sein.
 sketch-spun-not-revolved = Drehprofil geht in dieser Fassung nur für Drehkörper um die gewählte Achse.
+sketch-spun-not-revolved-projected = Um die projizierte Achse ist der Körper kein Drehkörper. Schalte „Achse projizieren“ aus oder wähle eine Achse in der Skizzenebene.
 sketch-spun-lost = Die Achse, ein Körper oder ein Element des Drehprofils ist nicht mehr vorhanden
 sketch-spun-nothing = Die Auswahl ergibt kein Drehprofil
 spun-filter-bodies = Körper
@@ -2970,6 +3005,7 @@ iso-lost = Die Fläche der Isokurve ist nicht mehr vorhanden.
 feature-err-body-not-found = Körper { $index } von Feature { $feature } ist nicht vorhanden
 feature-body-key-lost = Der Körper ‚{ $name }‘ ist an dieser Stelle nicht mehr vorhanden; bitte den Körper neu wählen
 feature-err-kernel = So lässt sich die Form nicht bilden: { $detail }
+feature-err-foreign-id = Ein Bezug gehört zu einem anderen Körper ({ $place }).
 feature-err-sketch = Fehler in der Skizze: { $detail }
 feature-err-implausible = Das Ergebnis ist unplausibel (Volumenprobe fehlgeschlagen)
 feature-err-implausible-freeform = Bei Körpern mit Freiformflächen: Das Ergebnis ist unplausibel (Volumenprobe fehlgeschlagen); bitte Lage oder Maße eines Körpers leicht ändern
@@ -3014,6 +3050,10 @@ feature-label-split-face = Fläche teilen
 feature-label-silhouette-split = Silhouette geteilt
 feature-split-no-body = Mindestens einen Körper wählen.
 feature-split-no-tool = Mindestens ein Teilungswerkzeug wählen.
+feature-split-body-whole = { $n ->
+    [one] Ein Körper bleibt
+   *[other] { $n } Körper bleiben
+} ganz, weil ein Teilungswerkzeug nicht ganz hindurchgeht. Das Erweitern des Werkzeugs einschalten.
 feature-split-curves-only = Dieser Teilungstyp braucht Skizzenkurven als Werkzeug.
 feature-split-curve-lost = Die Skizzenkurve des Teilungswerkzeugs gibt es nicht mehr.
 feature-split-curve-branches = Der Linienzug des Teilungswerkzeugs verzweigt sich.
@@ -3087,6 +3127,13 @@ feature-drawing-name-taken = Eine Zeichnung mit diesem Namen gibt es schon
 feature-drawing-id-fixed = Die Kennung einer Zeichnung lässt sich nicht ändern
 feature-drawing-kind-fixed = Die Art einer Zeichnung lässt sich nicht ändern
 feature-view-unknown = Die Ansicht gibt es nicht
+feature-texts-max = Es sind höchstens { $max } Texte je Zeichnung möglich
+feature-text-id = Ein Text hat eine ungültige Kennung
+feature-text-invalid = Ein Text ist leer, zu lang oder hat eine ungültige Lage oder Größe
+feature-center-marks-max = Es sind höchstens { $max } Mittelpunktmarken je Zeichnung möglich
+feature-center-mark-id = Eine Mittelpunktmarke hat eine ungültige Kennung
+feature-center-mark-view = Eine Mittelpunktmarke braucht eine Ansicht, die gerade auf das Teil blickt
+feature-center-mark-over = Eine Linie der Mittelpunktmarke ist zu lang
 feature-balloon-place = Die Stelle der Positionsnummer ist ungültig
 feature-drawing-counter-invalid = Der Zeichnungszähler ist ungültig
 feature-drawing-id-invalid = Eine Zeichnung hat eine ungültige Kennung
@@ -3160,6 +3207,7 @@ kernel-blend-ball-near-axis = Die Kugelbahn kommt der Drehachse näher als der R
 kernel-blend-corner-face-count = An der Ecke treffen { $n } Flächen zusammen; unterstützt sind drei
 kernel-blend-face-continues-smooth = Die Fläche „{ $a }“ setzt an der Ecke die Fläche „{ $b }“ glatt fort; dort lässt sich die Rundung oder Fase nicht abschließen (fortsetzen lässt sie sich nur zusammen mit einer glatt anschließenden Kante, etwa über „Tangentenkette“)
 kernel-blend-edge-not-two-of-three = Die Kante grenzt an der Ecke nicht an zwei der drei Flächen
+kernel-blend-end-ambiguous = Die Rundung kann hier an mehreren Flächen enden; das ist nicht eindeutig
 kernel-blend-cannot-end-on-face = Die Rundung lässt sich an der Fläche „{ $face }“ nicht abschließen
 kernel-blend-smooth-switch = Am glatten Übergang wechselt die Kante zwischen konvex und konkav
 kernel-blend-smooth-no-continue = Die Rundung lässt sich am glatten Übergang nicht fortsetzen
@@ -3187,10 +3235,8 @@ kernel-corner-convex-concave = An der Ecke treffen eine konvexe und eine konkave
 kernel-corner-no-common-face = Die beiden Kanten haben keine gemeinsame Fläche
 kernel-corner-more-edges = An der Ecke der Flächen { $faces } treffen { $n } weitere Kanten zusammen; unterstützt ist eine
 kernel-corner-third-not-sharp = Die dritte Kante an der Ecke der Flächen { $faces } ist keine scharfe Kante; dort lässt sich keine Gehrung bilden
-kernel-corner-mixed = Zwei { $rounded } Rundungen an einer Ecke, deren dritte Kante { $other } ist (Flächen { $faces }), werden noch nicht unterstützt
 kernel-corner-same-direction = Die beiden Kanten laufen in dieselbe Richtung
 kernel-corner-cannot-join = Die Rundungen lassen sich an der Ecke der Flächen { $faces } nicht zusammenführen
-kernel-corner-not-mirrored = Die Rundungen treffen sich an der Ecke der Flächen { $faces } nicht auf der winkelhalbierenden Ebene, weil sie dort nicht spiegelbildlich liegen (etwa bei verschieden großen Kantenwinkeln oder verschiedenen Maßen auf den Flächen); eine solche Gehrung wird nicht unterstützt
 kernel-corner-rounded-count = An der Ecke treffen { $n } gerundete Kanten zusammen; unterstützt sind höchstens drei
 kernel-corner-three-chamfers = Ecken mit drei Fasen werden nicht unterstützt
 kernel-corner-straight-only = Nur gerade Kanten zwischen Ebenen bekommen ein Kugelstück (Kante zwischen { $faces })
@@ -3227,10 +3273,6 @@ kernel-what-distance-2 = Abstand 2
 kernel-blend-too-many-edges = Zu viele Kanten (höchstens { $max })
 kernel-blend-var-radius-points = Ein variabler Radius braucht 2 bis { $max } Punkte
 kernel-blend-chamfer-angle-range = Der Winkel der Fase muss zwischen 1° und 179° liegen (war { $deg }°)
-kernel-word-convex-adj = konvexe
-kernel-word-concave-adj = konkave
-kernel-word-convex = konvex
-kernel-word-concave = konkav
 kernel-names-and = { $rest } und { $last }
 kernel-blend-cavity = Der Körper hat mehrere Schalen (etwa einen Hohlraum); Rundungen und Fasen an solchen Körpern werden noch nicht unterstützt
 kernel-blend-section-arc = Der Querschnitt der Rundung ist an dieser Kante zu flach oder fast ein Halbkreis (Kantenwinkel sehr spitz oder fast gestreckt); als Freiform-Rundung lässt er sich nicht darstellen
@@ -3246,10 +3288,18 @@ kernel-blend-invalid-input = Der Körper ist ungültig: { $msg }
 kernel-blend-seam-edge = Die Kante ist die Naht einer gekrümmten Fläche und lässt sich nicht runden
 kernel-blend-nearly-tangent = Die Flächen an der Kante gehen fast tangential ineinander über (Kantenwinkel { $angle }°); dort ist keine Rundung oder Fase möglich
 kernel-blend-too-large = Das Maß ist zu groß für die Fläche „{ $face }“; bitte ein kleineres Maß wählen
+kernel-blend-radius-above-oval = Die Fläche „{ $face }“ ist enger gekrümmt als der Radius; er muss unter { $mm } { $unit } bleiben
 kernel-blend-curvature-too-small = Die Fläche „{ $face }“ ist enger gekrümmt als der Radius; bitte einen kleineren Radius wählen
 kernel-blend-spine-lost = Die Kugel findet entlang der Kante keine Lage (die Bahn bricht ab)
 kernel-blend-corner = Diese Ecke lässt sich nicht runden: { $msg }
 kernel-blend-too-expensive = Die Berechnung der Rundung ist zu aufwendig (Arbeitsgrenze erreicht); bitte weniger Kanten oder eine einfachere Form verwenden
+kernel-blend-thread-all-edges = An der Stirn eines modellierten Gewindes gehen Fase und Rundung nur an allen vier Kanten zusammen. Alle Kanten der Stirn wählen
+kernel-blend-thread-shape = An dieser Gewindestirn lassen sich die Fase- oder Rundungsflächen nicht aneinanderfügen
+kernel-blend-thread-same-side = An der Stirn eines modellierten Gewindes muss Abstand 1 an allen Kanten auf derselben Seite liegen
+kernel-blend-thread-kind = An der Stirn eines modellierten Gewindes gehen nur Fasen mit Abständen und Rundungen mit festem Radius
+kernel-blend-thread-too-large = An der Stirn eines modellierten Gewindes muss das Maß kleiner als die Gangtiefe sein ({ $limit } { $unit })
+kernel-blend-thread-too-short = Unter der Stirn ist das modellierte Gewinde zu kurz oder unterbrochen für dieses Maß. Ein kleineres Maß wählen
+kernel-blend-thread-neighbour = Neben der Stirn des modellierten Gewindes ist für dieses Maß kein Platz: Eine andere Fläche liegt zu nah
 kernel-blend-result-invalid = Das Ergebnis der Rundung ist ungültig: { $msg }
 kernel-profile-not-closed = Das Profil ist nicht geschlossen
 kernel-degenerate-segment = Ein Profilsegment hat die Länge null
@@ -3353,8 +3403,7 @@ kernel-boolean-not-closed = Das Ergebnis ist nicht geschlossen
 kernel-boolean-result-invalid = Das Ergebnis ist ungültig: { $msg }
 kernel-boolean-empty-result = Das Ergebnis ist leer
 kernel-boolean-invalid-input = Ein Eingangskörper ist ungültig: { $msg }
-kernel-face-op-freeform = Körper mit Freiformflächen lassen sich noch nicht aushöhlen.
-kernel-face-op-round-edge = „Abgerundet“ geht nur an geraden Kanten und Kreiskanten. „Scharfkantig“ wählen.
+kernel-face-op-round-edge = „Abgerundet“ gelingt an einer Kante dieses Körpers nicht. „Scharfkantig“ wählen.
 kernel-face-op-too-thick = Die Wand ist zu dick für diesen Körper. Kleinere Dicke oder andere Flächen wählen.
 kernel-face-op-thickness = Die Dicke muss größer als 0 sein.
 kernel-face-op-unknown-face = Eine gewählte Fläche gehört nicht zum Körper.
@@ -3381,9 +3430,16 @@ kernel-face-op-not-rigid = Flächen lassen sich nur verschieben und drehen, nich
 kernel-face-op-tilted-detail = Eine angrenzende Rundung oder Fase lässt sich an der schrägen Lage noch nicht neu bilden.
 kernel-face-op-corner-radii = An dieser Ecke träfen Rundungen mit verschiedenen Radien zusammen. Das geht noch nicht.
 kernel-face-op-round-too-big = Eine angrenzende Rundung hat an der neuen Lage keinen Platz mehr. Den Abstand, den Winkel oder die Rundung kleiner wählen.
+kernel-face-op-rounds-miss = Eine angrenzende Rundung lässt sich an der neuen Lage nicht bilden, etwa weil die Wände oben und unten verschieden geneigt sind. Beide Winkel gleich wählen oder die Rundung entfernen.
+kernel-face-op-offset-curvature = Die Fläche ist enger gekrümmt als der Abstand; er muss unter { $mm } { $unit } bleiben.
+kernel-face-op-offset-corner = Die Fläche hat eine Spitze oder einen Knick und lässt sich deshalb nicht versetzen.
+kernel-face-op-offset-inaccurate = Die versetzte Fläche lässt sich nicht genau genug berechnen. Einen kleineren Abstand wählen.
+kernel-face-op-topology = So stark lässt sich der Körper an dieser Stelle nicht ändern: Eine Kante oder Fläche würde verschwinden oder in eine andere laufen. Einen kleineren Wert wählen.
+kernel-face-op-extend-freeform = Eine Freiformfläche lässt sich nicht weit genug verlängern. Einen kleineren Abstand wählen.
 kernel-face-op-no-intersection = Das Teilungswerkzeug schneidet das Ziel nicht.
 kernel-face-op-tool-too-short = Das Teilungswerkzeug geht nicht ganz durch. Das Erweitern des Werkzeugs einschalten.
 kernel-face-op-cutter-freeform = Diese Fläche lässt sich noch nicht als Teilungswerkzeug verwenden.
+kernel-face-op-cutter-freeform-short = Diese Freiformfläche endet im Körper und lässt sich nicht weit genug verlängern, um ihn ganz zu teilen. Eine größere Fläche oder eine Ebene als Werkzeug wählen.
 kernel-face-op-parting-not-planar = Die Trennlinie dieses Körpers liegt in keiner Ebene. Eine andere Ansichtsrichtung oder „Nur Flächen teilen“ wählen.
 kernel-face-op-no-shell = Das geht nur bei Körpern mit geschlossenem Hohlraum. „Volumenkörper teilen“ wählen.
 kernel-face-op-silhouette-surface = Für eine Fläche dieses Körpers lässt sich der Umriss in dieser Richtung noch nicht berechnen.
@@ -3400,8 +3456,8 @@ kernel-thread-trim = Das Gewinde lässt sich nicht an den Körper anpassen: { $r
 kernel-thread-cutout-rounded = Eine Aussparung ist zur Zylinderwand hin abgerundet. Das geht nur, wenn die Wand schon vor dem Runden auf dem Nennmaß lag (außen der Nenndurchmesser, innen der Kerndurchmesser) und an ebenen Flächen quer zur Achse oder an Kegelflächen (Fase, Senkung) endet.
 kernel-thread-cutout-leftover = Neben den Aussparungen bliebe ein Rest der alten Wand stehen. Die Aussparung erst nach dem Gewinde anlegen.
 kernel-thread-cutout-split = Eine Fläche neben der Wand ist geteilt. Das Gewinde vor dem Teilen anlegen.
-kernel-thread-protrusion = Im Bereich des Gewindes steht an der Wand Material vor, zum Beispiel eine Nase, eine Feder oder die flache Seite eines D-Lochs. Das Gewinde davor enden lassen oder das Material erst danach anbauen.
-kernel-thread-smooth = Die Zylinderwand geht im Bereich des Gewindes glatt in eine Nachbarfläche über, zum Beispiel an einem Langloch oder einer gerundeten Kante.
+kernel-thread-protrusion = Im Bereich des Gewindes steht an der Wand Material vor, zum Beispiel eine Nase oder eine Feder. Darunter laufen die Gänge nur durch, wenn die Wand sonst ringsum voll ist, ohne Nut und Querloch. Das Gewinde davor enden lassen oder das Material erst danach anbauen.
+kernel-thread-smooth = Die Zylinderwand geht im Bereich des Gewindes glatt in eine Nachbarfläche über, und die Gänge lägen dort im Freien. Dort lässt sich die Nut hier nicht schneiden.
 kernel-thread-edge-too-far = Die Wand ist zu weit vom Gewindemaß entfernt, um die gerundete Kante daran mitzunehmen. Die Wand schon vor dem Runden auf das Nennmaß bringen: außen auf den Nenndurchmesser, innen auf den Kerndurchmesser.
 kernel-thread-cutout-close = Im Bereich des Gewindes steht Material zu dicht vor der Wand. Das Gewinde davor enden lassen oder das Material erst danach anbauen.
 kernel-thread-into-bore = Das Loch mündet in eine Bohrung oder schräge Fläche, die das Gewinde behindert. Zuerst das Gewinde anlegen, danach diese Bohrung oder diesen Ausschnitt.
@@ -3409,7 +3465,7 @@ kernel-thread-cutout-next = Direkt am Ende des Gewindes steht an der Wand Materi
 kernel-thread-cutout-lost = Neben der Wand ginge eine kleine Fläche verloren.
 kernel-thread-cutout-thin = Eine Aussparung lässt am Ende der Wand weniger als 0,01 mm stehen. Die Aussparung erst nach dem Gewinde anlegen.
 kernel-section-unsupported = Der Ebenenschnitt mit dieser Fläche ({ $surface }) wird in dieser Lage nicht unterstützt
-kernel-section-freeform = Der Ebenenschnitt mit Freiformflächen wird noch nicht unterstützt
+kernel-section-freeform = Der Ebenenschnitt durch eine Freiformfläche gelingt in dieser Lage nicht
 kernel-kind-plane = Ebene
 kernel-kind-cylinder = Zylinderfläche
 kernel-kind-cone = Kegelfläche
@@ -3428,6 +3484,8 @@ kernel-validate-euler = Die Euler-Poincaré-Formel liefert kein ganzzahliges Ges
 kernel-validate-shell = Die Fläche { $face } gehört nicht zu genau einer Schale
 kernel-validate-edge-off-surface = Die Kante { $edge } liegt nicht auf der Fläche { $face } (Freiformkurve oder -fläche beteiligt)
 kernel-validate-hole-seam = Ein Loch der Fläche { $face } reicht über die Naht ihrer Trägerfläche
+kernel-validate-edge-end = Kante { $edge } endet nicht an ihrer Ecke
+kernel-validate-loop-layout = Fläche { $face }: Ihre Ränder liegen nicht richtig ineinander
 kernel-face-n = Fläche { $n }
 kernel-blend-near-new-face = Die Fläche „{ $name }“ kommt der neuen Fläche „{ $new_name }“ nahe; ob sie sich durchdringen, lässt sich nicht sicher prüfen. Bitte ein kleineres Maß wählen
 kernel-role-top = Deckel
@@ -3451,6 +3509,14 @@ kernel-role-outside = { $rest }, außen
 kernel-role-rim = { $rest }, Rand
 kernel-role-edge-of = Kante { $rest }
 kernel-role-corner-of = Ecke { $rest }
+kernel-role-bore = Bohrung { $key } { $zone }
+kernel-role-bore-wall = Wand
+kernel-role-bore-sink = Senkung
+kernel-role-bore-sink-floor = Senkboden
+kernel-role-bore-taper = Verjüngung
+kernel-role-bore-tip = Spitze
+kernel-role-bore-floor = Boden
+kernel-role-bore-top = Deckel
 kernel-quoted = „{ $text }“
 
 ## Fehlermeldungen des STEP-Moduls
@@ -3638,6 +3704,8 @@ step-r-faces-not-closed = Die Flächen schließen den Körper nicht richtig ab.
 step-r-face-shell = Die Fläche { $face } gehört nicht zu genau einer Schale.
 step-r-edge-off-face = Die Kante bei { $place } liegt nicht auf der Fläche { $face }.
 step-r-hole-seam = Ein Loch der Fläche { $face } reicht über ihre Naht.
+step-r-edge-end = Die Kante bei { $place } endet nicht an ihrer Ecke.
+step-r-loop-layout = Die Ränder der Fläche { $face } liegen nicht richtig ineinander.
 step-r-body-invalid = Der Körper ist ungültig: { $why }
 step-r-rim-not-closing-face = Der Rand der Fläche { $face } schließt sich nicht: Eine Kante läuft falsch herum.
 step-r-face-twisted-face = Die Fläche { $face } ist verdreht: Rand und Außenseite passen nicht zusammen.
@@ -3650,6 +3718,10 @@ step-r-face-side-unclear = Die Seite der Fläche { $face } ist nicht eindeutig: 
 step-r-edge-off-faces = Die Kante bei { $place } liegt nicht auf ihren Flächen.
 step-r-accuracy-unknown = Genauigkeit der Datei unbekannt (angenommen { $mm } { $unit }): Rechnen mit diesem Körper kann scheitern.
 step-r-accuracy-coarse = Genauigkeit der Datei { $mm } { $unit }: Rechnen mit diesem Körper kann scheitern.
+step-r-healed = { $count ->
+    [one] Eine Kante lag bis { $mm } { $unit } neben ihren Flächen und wurde beim Einlesen genau nachgezogen.
+   *[other] { $count } Kanten lagen bis { $mm } { $unit } neben ihren Flächen und wurden beim Einlesen genau nachgezogen.
+}
 step-r-body-far = Der Körper liegt weiter als 1 000 km vom Ursprung entfernt.
 step-r-gap = Lücke von { $gap } { $unit } an der Kante bei { $at }.
 step-r-body-invalid-edge = Der Körper ist ungültig: Die Kante bei { $at } gehört nur zu einer Fläche.
@@ -3779,6 +3851,7 @@ update-detail-thread = Thread: { $error }
 update-detail-create-dir = Ordner anlegen: { $error }
 
 ## Fehlermeldungen der Projektdateien
+proj-file-too-large = Die Datei ist zu groß; erlaubt sind höchstens { $max } MB.
 proj-err-io = Dateifehler bei „{ $path }“: { $msg }
 proj-err-corrupt = Die Datei „{ $path }“ ist beschädigt: { $msg }
 proj-err-too-new = Die Datei „{ $path }“ wurde mit einer neueren Programmversion erstellt (Format { $found }).
@@ -3870,6 +3943,8 @@ proj-w-quoted = „{ $name }“
 proj-w-dimension = Zeichnung „{ $drawing }“, Maß { $id }
 proj-w-dimension-counter = Zeichnung „{ $name }“, Maß
 proj-w-view-counter = Zeichnung „{ $name }“, Ansicht
+proj-w-text-counter = Zeichnung „{ $name }“, Text
+proj-w-center-mark-counter = Zeichnung „{ $name }“, Mittelpunktmarke
 proj-w-balloon-counter = Zeichnung „{ $name }“, Positionsnummer
 proj-w-drawing-counter = Zeichnung
 proj-w-parameter-counter = Parameter
@@ -4216,6 +4291,7 @@ drawing-tb-revision = Index
 drawing-tb-projection = Projektion
 drawing-rev-head-letter = Rev.
 drawing-rev-head-change = Änderung
+drawing-group-texts = Texte
 drawing-group-frame = Blattrahmen
 drawing-group-dims = Maße
 drawing-group-centre = Mittellinien
@@ -4272,6 +4348,7 @@ drawing-layer-positions = POSITIONEN
 drawing-layer-position-line = POSITIONEN_LINIE
 drawing-layer-hatch = SCHRAFFUR
 drawing-layer-section = SCHNITTLINIE
+drawing-layer-texts = TEXTE
 drawing-layer-section-heavy = SCHNITTLINIE_DICK
 
 ## Rückmeldung
@@ -5451,6 +5528,14 @@ compound-build-hint = Abbrechen lässt das Dokument stehen; die Körper zeigen d
 compound-build-hint-command = Abbrechen nimmt den Befehl zurück.
 compound-build-command-cancelled = Befehl abgebrochen: Das Dokument ist unverändert.
 compound-build-locked = Verbund-Körper werden noch berechnet.
+background-running = Wird berechnet …
+background-opening = „{ $name }“ wird geöffnet …
+background-opening-cancelled = Öffnen abgebrochen.
+background-restoring = „{ $name }“ wird wiederhergestellt …
+background-restoring-cancelled = Wiederherstellen abgebrochen.
+background-locked = Es wird noch gerechnet. Warte das Ende ab oder brich ab.
+background-changed = Das Dokument hat sich während der Rechnung geändert. Es wurde nichts übernommen.
+background-lost = Die Rechnung endete ohne Ergebnis. Das Dokument ist unverändert.
 interference-results-title = Interferenzergebnisse
 interference-results-count = { $n ->
     [one] 1 Interferenz gefunden
@@ -5535,7 +5620,7 @@ draft-angle = Entformschräge
 draft-start = Start
 draft-stop = Stopp
 draft-tolerance = Toleranzzone
-draft-pick-direction = Kante, Fläche, Ebene oder Grundebene in der Ansicht anklicken, oder eine Grundebene bzw. Achse im Ordner „Ursprung“.
+draft-pick-direction = Kante, Fläche, Konstruktionsebene, Konstruktionsachse oder Grundebene in der Ansicht anklicken, oder im Browser eine Konstruktionsebene, eine Konstruktionsachse oder eine Grundebene bzw. Achse im Ordner „Ursprung“.
 tree-draft-hint = Entformschräge-Analyse: Klick wählt sie; Doppelklick öffnet „Bearbeiten“; Rechtsklick zeigt weitere Befehle.
 tree-direction-pick-hint = Ein Klick übernimmt sie als Richtung in das offene Fenster.
 
@@ -5709,6 +5794,7 @@ catalog-ok-not-ready = Der laufende Befehl kann so noch nicht übernommen werden
 catalog-needs-sketch-open = Nur in einer offenen Skizze
 catalog-not-in-drawing = Gibt es nicht in einer Zeichnung
 catalog-not-isolated = Es ist nichts isoliert
+catalog-no-orbit-center = Es ist kein Orbitmittelpunkt gesetzt
 action-edit-feature = Element bearbeiten
 catalog-edit-feature-need-face = Erst eine Fläche wählen
 catalog-edit-feature-no-owner = Die Fläche gehört zu keinem bearbeitbaren Element
@@ -5751,6 +5837,10 @@ command-box-search = Suchen
 command-box-pin = An Verknüpfungen anheften
 command-box-unpin = Von Verknüpfungen lösen
 command-box-no-hits = Keine Treffer
+list-edit-profile-sketch = Profilskizze bearbeiten
+list-edit-plane = Konstruktionsebene bearbeiten
+list-edit-axis = Konstruktionsachse bearbeiten
+list-edit-point = Konstruktionspunkt bearbeiten
 list-need-selection = Zuerst Kurven oder Punkte wählen
 list-clip-empty = Die Zwischenablage ist leer
 # TP 8 E3: Markierungsmenü in der Ansicht
@@ -5953,16 +6043,9 @@ hole-error-size = Jedes Maß der Bohrung muss größer als 0 sein.
 hole-error-angle = Der Winkel der Bohrung liegt außerhalb des gültigen Bereichs.
 hole-error-counterbore-depth = Die Tiefe der Bohrung muss größer als die Tiefe der zylindrischen Senkung sein.
 hole-error-sink-diameter = Der Durchmesser der Senkung muss größer als der Durchmesser der Bohrung sein.
+hole-error-too-many-points = Die Bohrung hat zu viele Skizzenpunkte ({ $n }); erlaubt sind höchstens { $max }. Verteile sie auf mehrere Bohrungen.
 hole-error-no-point = Wähle mindestens einen Skizzenpunkt für die Bohrung.
 hole-error-face-name = Eine Fläche der Bohrung lässt sich keinem Teil ihres Profils zuordnen. Ändere ein Maß der Bohrung ein wenig und versuche es noch einmal.
-feature-role-hole = Bohrung { $key } { $zone }
-feature-role-hole-wall = Wand
-feature-role-hole-sink = Senkung
-feature-role-hole-sink-floor = Senkboden
-feature-role-hole-taper = Verjüngung
-feature-role-hole-tip = Spitze
-feature-role-hole-floor = Boden
-feature-role-hole-top = Deckel
 hole-error-edges-count = Die Bohrung nimmt höchstens zwei Bezugskanten.
 hole-error-edge-tilted = Die Bezugskante liegt nicht parallel zur Platzierungsebene.
 hole-error-edges-parallel = Die beiden Bezugskanten sind parallel und legen den Punkt nicht fest.
@@ -5971,8 +6054,7 @@ hole-error-target-miss = Die Bohrachse trifft das Ziel von „Bis“ nicht.
 hole-error-target-at-start = Das Ziel von „Bis“ liegt in der Platzierungsebene.
 hole-error-target-parallel = Die Zielebene von „Bis“ verläuft fast parallel zur Bohrachse. Wähle eine Ebene in größerem Winkel zur Bohrachse oder ein anderes Ziel.
 hole-error-target-partial = Die Bohrung liegt nicht mit ihrem ganzen Querschnitt über der Zielfläche von „Bis“. Verschiebe sie, wähle einen kleineren Durchmesser oder ein anderes Ziel.
-hole-error-target-surface = Bis zu einer Torus- oder Freiformfläche kann nicht gebohrt werden. Wähle eine ebene, zylindrische, konische oder kugelige Fläche, eine Ebene oder einen Punkt.
-hole-error-target-elliptic = Bis zur ovalen Fläche „{ $face }“ kann nicht gebohrt werden. Wähle eine ebene, zylindrische, konische oder kugelige Fläche, eine Ebene oder einen Punkt.
+hole-error-target-surface = Bis zu dieser Fläche kann nicht gebohrt werden. Wähle eine andere Fläche, eine Ebene oder einen Punkt.
 hole-error-thread-unknown = Das Gewinde „{ $designation }“ mit der Klasse „{ $class }“ ist nicht in der Gewindebibliothek.
 hole-error-taper-unknown = Das kegelige Gewinde „{ $designation }“ ist nicht in der Gewindebibliothek.
 hole-error-thread-length = Das Gewinde ist länger als die Bohrung tief ist.
@@ -5993,6 +6075,10 @@ thread-error-modeled-protrusion = Das Gewinde lässt sich nicht modellieren. { $
 thread-error-modeled-smooth = Das Gewinde lässt sich nicht modellieren. { $cause } „Modelliert“ ausschalten.
 thread-error-modeled-hole-length = Ein modelliertes Gewinde darf nicht über die Wand der Bohrung hinausreichen. Verkleinere Gewindelänge oder Gewindeversatz, oder nimm die volle Länge.
 hole-error-not-cut = Die Bohrung lässt sich an keinem Körper schneiden. { $cause }
+hole-warning-kept = { $n ->
+    [one] Ein gewählter Skizzenpunkt fehlt. Seine Bohrung bleibt an der letzten Stelle stehen; beim Bearbeiten fällt sie weg.
+   *[other] { $n } gewählte Skizzenpunkte fehlen. Ihre Bohrungen bleiben an der letzten Stelle stehen; beim Bearbeiten fallen sie weg.
+}
 hole-warning-missing = { $n ->
     [one] 1 Bohrung fehlt: Ihr Skizzenpunkt ist gelöscht, oder sie lässt sich am Körper nicht schneiden, etwa weil ihre Wand eine Fläche nur tangential berührt.
    *[other] { $n } Bohrungen fehlen: Ihre Skizzenpunkte sind gelöscht, oder sie lassen sich am Körper nicht schneiden, etwa weil ihre Wand eine Fläche nur tangential berührt.
@@ -6024,16 +6110,12 @@ hole-face = Fläche
 hole-point = Punkt
 hole-point-free = Punkt auf der Fläche
 hole-sketch-points = Skizzenpunkte
-hole-points-picked = { $n ->
-    [one] 1 Punkt gewählt
-   *[other] { $n } Punkte gewählt
-}
+hole-faces-or-points = Flächen/Skizzenpunkte
 hole-edges = Bezugskanten
-hole-edges-picked = { $n ->
-    [one] 1 Kante gewählt
-   *[other] { $n } Kanten gewählt
-}
-hole-edge-remove = Entfernen
+hole-edge = Bezugskante { $n }
+hole-edge-clear = Entfernen: { $edge }
+slot-picked = { $n } ausgewählt
+slot-clear = Auswahl leeren
 hole-extents = Grenzen
 hole-extent-to = Bis
 hole-flip = Richtung umkehren
@@ -6216,9 +6298,16 @@ pattern-error-intersect = Eine Extrusion oder Drehung mit „Schnittmenge“ lä
 pattern-error-step-kind = „{ $name }“ lässt sich nicht anordnen.
 pattern-error-no-faces = Von den gewählten Arbeitsschritten ist am Körper keine Fläche mehr da. Wähle „Angepasst“ oder „Identisch“.
 pattern-error-thread-on-itself = Eine Kopie liegt genau auf dem Gewinde des Originals. Wähle „Angepasst“ oder lass diese Kopie weg.
+pattern-error-bore-on-itself = Eine Kopie der Bohrung mit Gewinde liegt genau auf dem Original, dort lässt sich nichts mehr schneiden. Lass diese Kopie weg oder ändere Abstand oder Ebene.
 pattern-error-thread-meets = Eine Kopie trifft auf ein anderes modelliertes Gewinde. Ändere den Abstand oder nimm bei einem der Gewinde „Modelliert“ heraus. ({ $cause })
 pattern-error-thread-depth = Das Gewinde ist an einer Kopie länger als die Bohrung tief ist. Gib eine Gewindelänge an oder ändere den Abstand.
 pattern-error-no-instance-hits = Keine der Kopien trifft den Körper. Ändere Abstand oder Richtung.
+pattern-error-cone-tip = Die Spitze des Kegels liegt an der Kopie im Material. Wähle „Identisch“ oder „Angepasst“.
+pattern-warning-thread-without-wall = Das Gewinde wird nicht wiederholt: An den neuen Stellen gibt es keine passende Wand. Wähle auch die Bohrung oder den Zapfen dazu.
+pattern-warning-cone-tip = { $n ->
+    [one] 1 Kopie fehlt: Die Spitze ihres Kegels liegt im Material. Wähle „Identisch“ oder „Angepasst“.
+   *[other] { $n } Kopien fehlen: Die Spitze ihres Kegels liegt im Material. Wähle „Identisch“ oder „Angepasst“.
+}
 pattern-error-edge-alone = „{ $name }“ geht nur zusammen mit dem Arbeitsschritt, dessen Kante sie bearbeitet.
 pattern-error-no-edge = Für „{ $name }“ fehlt an einer Kopie die Kante.
 pattern-error-shell-alone = „{ $name }“ geht nur zusammen mit dem Arbeitsschritt, der den Körper erzeugt.
@@ -6227,9 +6316,13 @@ pattern-field-start = Startpunkt
 feature-label-mirror = Spiegeln
 pattern-error-no-axis = Es ist keine Achse gewählt.
 pattern-error-too-many = Es sind höchstens { $max } Exemplare möglich.
+pattern-error-too-big = Das wären { $count } neue Körper mit zusammen zu vielen Flächen für den Arbeitsspeicher. Wähle weniger Körper oder eine kleinere Anzahl.
 mirror-warning-not-joined = Verbinden nicht möglich, es wurden mehrere Körper erstellt.
 proj-l-pattern = Eine Anordnung oder Spiegelung
 proj-l-modeled-thread = Ein modelliertes Gewinde
+proj-l-drawing-tools = Mittelpunktmarken, Texte und Isometrien aus anderen Ecken
+proj-l-origin-parts = eingeblendeter Ursprungspunkt oder Ursprungsachsen
+proj-l-projected-axis = Eine projizierte Achse oder ein projizierter Punkt
 proj-pattern-mixed = Der Schritt enthält verschiedene Arten von Objekten zugleich.
 proj-pattern-compute = Zu den Arbeitsschritten fehlt eine gültige Berechnung.
 proj-pattern-spread-unknown = unbekannte Verteilung „{ $value }“
@@ -6305,3 +6398,60 @@ mirror-field-plane = Spiegelebene
 mirror-tip-plane = Ebene Fläche, Grundebene oder Konstruktionsebene.
 mirror-pick-plane = Wähle die Spiegelebene.
 mirror-tip-operation = „Verbinden“ vereinigt jede Kopie mit ihrem Original.
+
+center-mark-tool = Mittelpunktmarke
+center-mark-tool-tip = Setzt ein Achsenkreuz in die Mitte eines Kreises oder Bogens.
+center-mark-hint = Klick auf den Rand eines Kreises, einer Bohrung oder einer Rundung. Esc beendet.
+center-mark-missed = Hier liegt keine Linie. Klick auf den Rand eines Kreises oder einer Rundung.
+center-mark-not-round = Eine Mittelpunktmarke geht nur an einem Kreis oder Bogen, den du gerade von vorn siehst.
+center-mark-twice = Dieser Kreis hat in dieser Ansicht schon eine Mittelpunktmarke.
+center-mark-isometric = Eine Mittelpunktmarke braucht eine Ansicht, die gerade auf das Teil blickt.
+center-mark-lost-note = { $n ->
+    [one] 1 Mittelpunktmarke hat ihren Kreis verloren.
+   *[other] { $n } Mittelpunktmarken haben ihren Kreis verloren.
+}
+sheet-tools-more = Weitere Zeichnungswerkzeuge
+sheet-tool-read-only = Eine alte Version lässt sich nur ansehen.
+sheet-tool-parts-sheet = Auf einem Stücklistenblatt geht das nicht.
+
+projected-view-tool = Projizierte Ansicht
+projected-view-tool-tip = Leitet aus einer Ansicht weitere ab: gerade daneben eine Seitenansicht, schräg daneben eine Isometrie.
+projected-view-hint-parent = Klick auf die Ansicht, von der du ausgehen willst. Esc beendet.
+projected-view-hint-place = Klick setzt die Ansicht, mehrere hintereinander gehen auch. Enter übernimmt, Esc verwirft.
+projected-view-missed = Hier liegt keine Ansicht.
+projected-view-isometric = Von einer isometrischen Ansicht lässt sich nichts ableiten.
+projected-view-no-views = Auf dem Blatt ist noch keine Ansicht.
+
+sheet-text-tool = Text
+sheet-text-tool-tip = Schreibt einen freien Text aufs Blatt.
+sheet-text-hint = Zieh ein Feld für den Text auf oder klick auf zwei Ecken. Esc beendet.
+sheet-text-hint-corner = Klick auf die gegenüberliegende Ecke. Esc bricht ab.
+sheet-text-hint-type = Schreib den Text ins Fenster. Ein Klick daneben übernimmt, Esc verwirft.
+sheet-text-height = Höhe
+sheet-text-height-range = Die Höhe liegt zwischen 1 und 100 mm.
+sheet-text-left = Links
+sheet-text-center = Mitte
+sheet-text-right = Rechts
+
+sheet-move-tool = Verschieben
+sheet-move-tool-tip = Verschiebt mehrere Ansichten, Maße, Positionsnummern und Texte auf einmal.
+sheet-move-hint-select = Klick an, was du verschieben willst, oder zieh ein Fenster darum. Enter geht weiter, Esc bricht ab.
+sheet-move-hint-base = Klick auf den Punkt, von dem aus du verschieben willst.
+sheet-move-hint-target = Klick auf den Punkt, an den er soll. Esc bricht ab.
+sheet-move-nothing = Auf dem Blatt ist noch nichts zum Verschieben.
+sheet-move-chosen = { $n ->
+    [0] Noch nichts gewählt
+    [one] 1 Objekt gewählt
+   *[other] { $n } Objekte gewählt
+}
+sheet-move-transform = Bewegen
+sheet-move-point-to-point = Punkt zu Punkt
+
+# Fenster nach Klicken und Halten in der Ansicht (4831)
+hold-tab-depth = Tiefe
+hold-tab-parents = Übergeordnete Objekte
+hold-face = Fläche
+hold-empty = Hier gibt es nichts zu wählen.
+
+# Beim Ziehen eines Pfeils auf der Höhe eines Körpers (E2-043)
+grip-object-snap = Objektfang: { $value }

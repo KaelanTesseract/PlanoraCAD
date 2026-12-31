@@ -8,6 +8,7 @@ use crate::formula_field::{
     number_from_unit, resolve_kept, stored_formula, text_from_unit, value_field_text,
 };
 use crate::msg::{Msg, MsgArg};
+use crate::selection::SelectMode;
 use crate::sketch_view::{format_number, parse_number};
 use crate::state::{AppState, MAX_COORD_MM};
 use crate::theme;
@@ -17,11 +18,12 @@ use planora_feature::{
     ParamUnit,
 };
 use planora_i18n::{DisplayUnit, current_unit, tr};
+use planora_kernel::blend::chain::is_flat;
 use planora_kernel::blend::topo::{edge_uses, face_name};
 use planora_kernel::blend::{MAX_RADIUS_POINTS, min_blend_size_request};
 use planora_kernel::{BlendKind, Edge, Id, Solid};
 use planora_math::Tolerance;
-use planora_render::{EdgeRef, Pick};
+use planora_render::{EdgeRef, FaceRef, Pick};
 
 /// Meldung, solange keine Kante angeklickt ist.
 pub fn no_edge() -> Msg {
@@ -256,8 +258,14 @@ pub struct BlendDialog {
     /// Rolle der gewählten Fläche 1 (nur bei „zwei Abstände“ und „Abstand und Winkel“);
     /// `None`: die erste Fläche der Kante.
     pub first_face: Option<String>,
-    /// Die beim Öffnen angeklickte Kante ist schon in die Markierung übernommen.
+    /// Die beim Öffnen gewählten Kanten und Flächen sind schon in die Markierung übernommen.
     seeded: bool,
+    /// Je beim Öffnen gewählter Fläche ihre markierten Kanten (samt Ketten): Solange alle markiert
+    /// sind, zählt das Fenster sie als eine Fläche.
+    faces: Vec<Vec<EdgeRef>>,
+    /// Beim Öffnen blieben Kanten anderer Körper weg: der Hinweis dazu und die Markierung, für die
+    /// er gilt (ändert sie sich, geht er).
+    left_out: Option<(Vec<EdgeRef>, Msg)>,
     error: Option<Msg>,
     /// Als Verrunden geöffnet (sonst als Fase): Platz und Kennung des Fensters bleiben beim
     /// Wechsel der Art fest, sonst spränge ein abgedockter Dialog ins Hauptfenster oder an den
@@ -347,6 +355,8 @@ impl BlendDialog {
             points: Vec::new(),
             first_face: None,
             seeded: false,
+            faces: Vec::new(),
+            left_out: None,
             error: None,
             opened_as_fillet: true,
         }
@@ -362,6 +372,8 @@ impl BlendDialog {
             points: Vec::new(),
             first_face: None,
             seeded: false,
+            faces: Vec::new(),
+            left_out: None,
             error: None,
             opened_as_fillet: false,
         }
@@ -476,7 +488,8 @@ impl BlendDialog {
 
     /// Die Meldung im Fenster in der aktuellen Sprache.
     pub fn error(&self) -> Option<String> {
-        self.error.as_ref().map(Msg::text)
+        let left_out = self.left_out.as_ref().map(|(_, m)| m);
+        self.error.as_ref().or(left_out).map(Msg::text)
     }
 
     /// Wechselt die Art. Das zweite Maß bekommt dabei die Vorgabe der neuen Art (sonst stünde
@@ -551,14 +564,83 @@ impl BlendDialog {
         state.clear_edge_marks();
     }
 
-    /// Meldung, wenn die Markierung Kanten mehrerer Körper enthält (Körper mit Namen).
-    fn mixed_bodies(state: &AppState) -> Option<Msg> {
-        let first = state.marked_edges.first()?.body;
-        if state.marked_edges.iter().all(|m| m.body == first) {
+    /// Übernimmt beim Öffnen alle in der Ansicht gewählten Kanten und Flächen (wie Fusion), jede
+    /// Kante mit `chain_marking` samt ihrer Tangentenkette; eine Fläche steht für ihre Kanten
+    /// außer Nähten und glatten Übergängen. Danach gilt nur noch die Wahl des Fensters. Eine
+    /// Rundung gehört zu einem Körper: Es gilt der Körper des zuletzt gewählten Elements, und das
+    /// Fenster sagt, dass die anderen Kanten nicht dabei sind.
+    fn take_selection(&mut self, state: &mut AppState) {
+        let mut all: Vec<EdgeRef> = Vec::new();
+        let mut faces: Vec<Vec<EdgeRef>> = Vec::new();
+        for p in state.selection.items() {
+            match p {
+                Pick::Edge(e) => all.push(*e),
+                Pick::Face(f) => {
+                    let edges = Self::edges_of_face(state, *f);
+                    all.extend(&edges);
+                    faces.push(edges);
+                }
+                _ => {}
+            }
+        }
+        let Some(body) = all.last().map(|e| e.body) else {
+            return;
+        };
+        let own: Vec<EdgeRef> = all.iter().filter(|e| e.body == body).copied().collect();
+        state.set_selection(None);
+        state.window_edge_marks(&own, SelectMode::Replace);
+        state.selected_body = Some(body);
+        faces.retain(|f| f.first().is_some_and(|e| e.body == body));
+        self.faces = faces
+            .iter()
+            .map(|f| f.iter().flat_map(|e| state.edge_group(*e)).collect())
+            .collect();
+        self.left_out = Self::mixed_bodies(state, &all).map(|m| (state.marked_edges.clone(), m));
+    }
+
+    /// Die Kanten der Fläche `f`, die sich verrunden lassen: ohne Nähte und ohne Kanten, über die
+    /// sie glatt in die Nachbarfläche übergeht.
+    fn edges_of_face(state: &AppState, f: FaceRef) -> Vec<EdgeRef> {
+        let Some(b) = state.bodies.get(f.body) else {
+            return Vec::new();
+        };
+        crate::state::face_edges(&b.solid, f.face)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|&e| !is_flat(&b.solid, e))
+            .map(|edge| EdgeRef { body: f.body, edge })
+            .collect()
+    }
+
+    /// Zeile zur Auswahl: „Gewählte Kanten: 3“ oder, mit einer vorab gewählten Fläche,
+    /// „Gewählt: 1 Fläche, 2 Kanten“; `None` ohne Auswahl.
+    fn chosen_text(&self, state: &AppState) -> Option<String> {
+        let (_, edges) = self.chosen_edges(state)?;
+        let marks = &state.marked_edges;
+        let whole: Vec<_> = self
+            .faces
+            .iter()
+            .filter(|f| f.iter().all(|e| marks.contains(e)))
+            .collect();
+        if whole.is_empty() {
+            return Some(tr!("blend-chosen-edges", n = edges.len()));
+        }
+        let single = |e: &&EdgeRef| !whole.iter().any(|f| f.contains(e));
+        let faces = tr!("blend-chosen-faces", n = whole.len());
+        Some(match marks.iter().filter(single).count() {
+            0 => faces,
+            n => tr!("blend-chosen-faces-edges", faces = faces, n = n),
+        })
+    }
+
+    /// Meldung, wenn `marks` Kanten mehrerer Körper enthält (Körper mit Namen).
+    fn mixed_bodies(state: &AppState, marks: &[EdgeRef]) -> Option<Msg> {
+        let first = marks.first()?.body;
+        if marks.iter().all(|m| m.body == first) {
             return None;
         }
         let mut names: Vec<MsgArg> = Vec::new();
-        for m in &state.marked_edges {
+        for m in marks {
             let name = state.bodies.get(m.body).map_or_else(
                 || MsgArg::Msg(Box::new(crate::msg!("blend-body-n", n = m.body + 1))),
                 |b| MsgArg::Text(b.name.clone()),
@@ -638,10 +720,10 @@ impl BlendDialog {
     }
 
     /// „Erzeugen“: `true`, wenn das Fenster offen bleiben soll (Fehler stehen dann im Fenster
-    /// und in der Statuszeile).
+    /// und in der Statuszeile, oder der Schritt rechnet noch, [`crate::background`]).
     pub fn execute(&mut self, state: &mut AppState) -> bool {
         state.message = None;
-        if let Some(e) = Self::mixed_bodies(state) {
+        if let Some(e) = Self::mixed_bodies(state, &state.marked_edges) {
             state.message = Some(e.text());
             self.error = Some(e);
             return true;
@@ -665,30 +747,35 @@ impl BlendDialog {
         };
         let first_face = self
             .first_face
-            .as_deref()
+            .clone()
             .filter(|_| self.art.uses_first_face());
-        match state.add_blend_with(body, &edges, art, self.tangentenkette, first_face, formulas) {
-            Ok(_) => {
-                self.error = None;
-                false
-            }
-            Err(e) => {
-                self.error = Some(Msg::Raw(e));
-                true
-            }
-        }
+        let chain = self.tangentenkette;
+        !crate::background::in_window(state, &mut self.error, move |state, error| {
+            let first_face = first_face.as_deref();
+            let done = state.add_blend_with(body, &edges, art, chain, first_face, formulas);
+            *error = done.err().map(Msg::Raw);
+            error.is_none()
+        })
     }
 
     /// Zeigt das Fenster; `true`, solange es offen bleiben soll.
     pub fn show(&mut self, ctx: &egui::Context, state: &mut AppState) -> bool {
+        if crate::background::window_done(state, &mut self.error) {
+            self.finish(state);
+            return false;
+        }
+        // Rechnet der Schritt noch, ist das Fenster gesperrt ([`crate::background`]).
+        let busy = crate::background::running(state);
         self.follow_unit(&state.document.param_scope());
-        state.edge_picking = true;
+        state.edge_picking = !busy;
         state.set_chain_marking(self.tangentenkette);
         if !self.seeded {
             self.seeded = true;
-            if let Some(Pick::Edge(e)) = state.primary_pick() {
-                state.toggle_edge_mark(e, false);
-            }
+            self.take_selection(state);
+        }
+        let stale = |(marks, _): &(Vec<EdgeRef>, Msg)| *marks != state.marked_edges;
+        if self.left_out.as_ref().is_some_and(stale) {
+            self.left_out = None;
         }
         let mut open = true;
         let (mut run, mut cancel) = (false, false);
@@ -703,8 +790,11 @@ impl BlendDialog {
             .show(ctx, |ui| {
                 // Abgedockt läuft der Inhalt mehrmals je Aufruf (Durchgänge des Kindfensters): neu sammeln.
                 errors.clear();
-                match self.chosen_edges(state) {
-                    Some((_, edges)) => ui.label(tr!("blend-chosen-edges", n = edges.len())),
+                if busy {
+                    ui.disable();
+                }
+                match self.chosen_text(state) {
+                    Some(text) => ui.label(text),
                     None => ui.weak(tr!("blend-click-edge")),
                 };
                 ui.add_space(4.0);
@@ -826,7 +916,7 @@ impl BlendDialog {
                 // Wie in Fusion: ohne Kante gibt es nichts zu übernehmen; Knopf, Enter und OK im
                 // Rad sind dann gesperrt (TP 8 E3).
                 let ready = errors.is_empty() && self.chosen_edges(state).is_some();
-                ui.horizontal(|ui| {
+                crate::dialog::button_row(ui, |ui| {
                     if ui
                         .add_enabled(ready, egui::Button::new(tr!("create-create")))
                         .clicked()
@@ -845,7 +935,12 @@ impl BlendDialog {
                     cancel = true;
                 }
             });
-        let keep = if run {
+        let keep = if busy && open {
+            if cancel {
+                crate::background::cancel(state);
+            }
+            true
+        } else if run {
             self.execute(state)
         } else {
             open && !cancel

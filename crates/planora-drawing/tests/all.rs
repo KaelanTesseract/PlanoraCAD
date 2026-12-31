@@ -34,6 +34,8 @@ mod hand_samples_sheet;
 mod modeled_thread;
 #[path = "plain_dxf.rs"]
 mod plain_dxf;
+#[path = "sheet_text_output.rs"]
+mod sheet_text_output;
 #[path = "stage10_svg.rs"]
 mod stage10_svg;
 #[path = "stage11_dxf.rs"]

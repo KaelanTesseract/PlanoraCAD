@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Punkt: zwei Einträge im Variablenvektor, ein 3D-Punkt drei (Skizzen 10).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct PointData {
     pub x: usize,
     pub y: usize,
@@ -171,7 +171,7 @@ pub enum LineStyle {
     Centerline,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct CurveData {
     pub kind: CurveKind,
     pub construction: bool,
@@ -321,11 +321,11 @@ impl Sketch {
             frame,
             tol,
             vars: Vec::new(),
-            points: Arena::new(),
-            curves: Arena::new(),
-            constraints: Arena::new(),
-            patterns: Arena::new(),
-            texts: Arena::new(),
+            points: Arena::unstamped(),
+            curves: Arena::unstamped(),
+            constraints: Arena::unstamped(),
+            patterns: Arena::unstamped(),
+            texts: Arena::unstamped(),
             revision: next_revision(),
             solve_cache: SolveCache::default(),
             solver_path: crate::sparse::SolverPath::from_env(),
@@ -356,6 +356,29 @@ impl Sketch {
     /// Stand heißt also gleicher Inhalt (Kopien mit `clone` teilen den Stand ihres Originals).
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+
+    /// Gleicher Inhalt, auch wenn beide Skizzen getrennt entstanden sind und darum verschiedene
+    /// Stände haben ([`Sketch::revision`]). Vergleicht alles; für jedes Bild zu teuer.
+    pub fn same_content(&self, other: &Sketch) -> bool {
+        fn same<T: PartialEq>(a: &Arena<T>, b: &Arena<T>) -> bool {
+            a.len() == b.len() && a.iter().zip(b.iter()).all(|((_, a), (_, b))| a == b)
+        }
+        let same_vars = || {
+            let bits = self.vars.iter().map(|v| v.to_bits());
+            bits.eq(other.vars.iter().map(|v| v.to_bits()))
+        };
+        self.name == other.name
+            && (self.revision == other.revision
+                || self.frame == other.frame
+                    && self.tol == other.tol
+                    && self.three_d == other.three_d
+                    && same_vars()
+                    && same(&self.points, &other.points)
+                    && same(&self.curves, &other.curves)
+                    && same(&self.constraints, &other.constraints)
+                    && same(&self.patterns, &other.patterns)
+                    && same(&self.texts, &other.texts))
     }
 
     /// Objekte oder Abhängigkeiten haben sich geändert: neuer Stand, Solver-Zwischenspeicher

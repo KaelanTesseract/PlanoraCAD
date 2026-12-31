@@ -7,9 +7,10 @@
 use crate::extrude_grip::{
     ANGLE_STEP, Pointer, TAPER_LIMIT, TURN, drag_value, grip_start, snap, taper_screen_frame,
 };
+use crate::grip_set::paint_value;
 use crate::plane_grip::{ARROW_PX, GripDrag, GripShape, Map, PlaneGrip, arrow, nearest, paint_one};
 use crate::state::AppState;
-use egui::{PointerButton, Pos2, Rect};
+use egui::{Pos2, Rect};
 use planora_feature::ParamUnit;
 use planora_math::DVec3;
 
@@ -241,15 +242,7 @@ pub fn input(ui: &egui::Ui, rect: Rect, state: &mut AppState, hover: Option<Pos2
     if state.taper_grip.is_none() {
         return false;
     }
-    let typing = crate::viewport::typing(ui.ctx());
-    let p = ui.input(|i| Pointer {
-        down: i.pointer.primary_down(),
-        pressed: i.pointer.primary_pressed(),
-        pos: i.pointer.latest_pos(),
-        secondary: i.pointer.button_pressed(PointerButton::Secondary),
-        esc: i.key_pressed(egui::Key::Escape) && !typing,
-    });
-    grip_input(state, rect, hover, p);
+    grip_input(state, rect, hover, Pointer::read(ui));
     state.taper_grip.as_ref().is_some_and(TaperGrips::busy)
 }
 
@@ -266,17 +259,9 @@ pub fn paint(painter: &egui::Painter, rect: Rect, state: &AppState) {
         }
     }
     let shown = tg.held().filter(|i| *i != PULL);
-    if let Some(shape) = shown.and_then(|i| shape_of(&tg.spec, i, 1.0))
-        && let Some(p) = painter.ctx().input(|i| i.pointer.latest_pos())
-    {
+    if let Some(shape) = shown.and_then(|i| shape_of(&tg.spec, i, 1.0)) {
         let v = crate::formula_field::value_field_text(shape.value(), ParamUnit::Angle);
-        let col = crate::theme::sketch_colors(state.dark);
-        let font = egui::FontId::proportional(14.0);
-        let galley = painter.layout_no_wrap(format!("{v}°"), font, col.text);
-        let at = p + egui::vec2(16.0, -26.0);
-        let bg = Rect::from_min_size(at, galley.size()).expand(4.0);
-        painter.rect_filled(bg, 4.0, col.label_bg);
-        painter.galley(at, galley, col.text);
+        paint_value(painter, state, format!("{v}°"));
     }
 }
 

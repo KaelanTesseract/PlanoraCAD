@@ -9,7 +9,8 @@
 //! NURBS-Parameter.
 
 use crate::curves::{CONIC_KNOTS, Sampled, conic_weight, nurbs_breaks, nurbs_samples};
-use crate::model::{CurveId, CurveKind, Sketch, plane_basis};
+use crate::error::SketchError;
+use crate::model::{CurveId, CurveKind, PointId, Sketch, plane_basis};
 use planora_kernel::nurbs_divisions;
 use planora_math::nurbs::NurbsCurve;
 use planora_math::{DVec2, DVec3, TAU};
@@ -851,6 +852,30 @@ impl Sketch {
     /// `None`); Freiformkurven mit ihrem NURBS-Bereich. `None` für unbekannte oder entartete
     /// Kurven.
     pub fn curve_world(&self, c: CurveId) -> Option<(planora_kernel::Curve, f64, f64)> {
+        self.curve_in(c, self.frame())
+    }
+
+    /// Lage des Punkts `p` in Weltkoordinaten, bei einem 3D-Punkt mit seiner Höhe.
+    pub fn point_world(&self, p: PointId) -> Result<DVec3, SketchError> {
+        let l = self.point_xyz(p)?;
+        Ok(self.frame().point(l.x, l.y, l.z))
+    }
+
+    /// Normale der Ebene, in der die Kurve `c` liegt ([`Self::curve_normal`]), in Weltkoordinaten.
+    pub fn curve_normal_world(&self, c: CurveId) -> DVec3 {
+        let (f, n) = (self.frame(), self.curve_normal(c));
+        if n == DVec3::Z {
+            return f.z;
+        }
+        f.x * n.x + f.y * n.y + f.z * n.z
+    }
+
+    /// Wie [`Self::curve_world`], mit `f` als Lage der Skizze.
+    pub(crate) fn curve_in(
+        &self,
+        c: CurveId,
+        f: &planora_math::Frame,
+    ) -> Option<(planora_kernel::Curve, f64, f64)> {
         use planora_kernel::Curve;
         use planora_math::Frame;
         let tol = *self.tolerance();
@@ -938,7 +963,6 @@ impl Sketch {
                 (Curve::Nurbs(curve), lo, hi)
             }
         };
-        let f = *self.frame();
         let dir = |v: DVec3| f.x * v.x + f.y * v.y + f.z * v.z;
         let at = |p: DVec3| f.point(p.x, p.y, p.z);
         let world = match local {

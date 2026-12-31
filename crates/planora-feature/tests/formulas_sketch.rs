@@ -1711,3 +1711,93 @@ fn bad_text_height_formula_is_issue() {
     assert!(d.snapshot().same_content(&before));
     d.check_invariants().unwrap();
 }
+
+/// Quadrat 40 x 40 mit Versatzkopie nach außen; das Maß der unteren Seite
+/// und der Abstand hängen an `a` und `d`.
+fn offset_doc() -> (Document, [ParamId; 2], FeatureId, Vec<PointId>) {
+    let mut s = Sketch::new(Frame::WORLD, "S", Tolerance::default());
+    let p = [(0.0, 0.0), (40.0, 0.0), (40.0, 40.0), (0.0, 40.0)]
+        .map(|(x, y)| s.add_point(x, y).unwrap());
+    let lines: Vec<_> = (0..4)
+        .map(|i| s.add_line(p[i], p[(i + 1) % 4]).unwrap())
+        .collect();
+    for (i, &l) in lines.iter().enumerate() {
+        let kind = if i % 2 == 0 {
+            ConstraintKind::Horizontal(LineOrPoints::Line(l))
+        } else {
+            ConstraintKind::Vertical(LineOrPoints::Line(l))
+        };
+        s.add_constraint(kind).unwrap();
+    }
+    let width = s
+        .add_constraint(ConstraintKind::Distance(p[0], p[1], 40.0))
+        .unwrap();
+    let chains = s.ordered_chains(&lines).unwrap();
+    let side = s.offset_side(&chains[0], DVec2::new(20.0, -5.0)).unwrap();
+    let plan = s.offset_plan(&chains, side.signum() * 5.0).unwrap();
+    let made = s.add_offset(&plan).unwrap();
+    s.solve();
+    let mut d = Document::new();
+    let a = d.add_parameter("a", "40", Length, "").unwrap();
+    let dist = d.add_parameter("d", "5", Length, "").unwrap();
+    let mut formulas = one(width, "a");
+    formulas.insert(made.distance_dim.unwrap(), "d".into());
+    let id = d
+        .add_feature("S", FeatureKind::Sketch(on_xy(s, formulas)))
+        .unwrap();
+    (d, [a, dist], id, p.to_vec())
+}
+
+fn corners(d: &Document, id: FeatureId, pts: &[PointId]) -> Vec<DVec2> {
+    let s = d.sketch_of(id).unwrap();
+    pts.iter().map(|&p| s.point_xy(p).unwrap()).collect()
+}
+
+/// Kleinstes und größtes x und y aller Kurvenenden.
+fn span(d: &Document, id: FeatureId) -> [f64; 4] {
+    let s = d.sketch_of(id).unwrap();
+    let mut out = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+    for (_, c) in s.curves().filter(|(_, c)| !c.construction) {
+        for p in c.kind.points() {
+            let q = s.point_xy(p).unwrap();
+            out = [
+                out[0].min(q.x),
+                out[1].min(q.y),
+                out[2].max(q.x),
+                out[3].max(q.y),
+            ];
+        }
+    }
+    out
+}
+
+/// O-A3: Treibt ein Parameter das Versatzmaß, bleibt die Vorlage stehen wie beim Ändern von Hand.
+#[test]
+fn an_offset_formula_leaves_the_source_in_place() {
+    let (mut d, [a, dist], id, pts) = offset_doc();
+    assert_eq!(status(&d, id), FeatureStatus::Ok);
+    let before = corners(&d, id, &pts);
+    for value in ["12", "2", "30"] {
+        d.set_parameter(dist, edit(&d, dist, value)).unwrap();
+        assert_eq!(status(&d, id), FeatureStatus::Ok);
+        for (p, q) in before.iter().zip(corners(&d, id, &pts)) {
+            assert!(p.distance(q) < 1e-6, "{value}: {p} -> {q}");
+        }
+        let v: f64 = value.parse().unwrap();
+        let want = [-v, -v, 40.0 + v, 40.0 + v];
+        for (g, w) in span(&d, id).iter().zip(want) {
+            assert!((g - w).abs() < 1e-6, "{value}: {:?}", span(&d, id));
+        }
+        assert_eq!(d.feature(id).unwrap().warning(), None);
+    }
+    // Ein Maß der Vorlage bewegt sie weiterhin, auch zusammen mit dem Abstand.
+    d.set_parameter(dist, edit(&d, dist, "a / 10")).unwrap();
+    d.set_parameter(a, edit(&d, a, "80")).unwrap();
+    assert_eq!(status(&d, id), FeatureStatus::Ok);
+    let c = corners(&d, id, &pts);
+    assert!((c[0].distance(c[1]) - 80.0).abs() < 1e-6, "{c:?}");
+    let height = c[1].distance(c[2]); // ohne eigenes Maß
+    let s = span(&d, id);
+    assert!((s[2] - s[0] - 96.0).abs() < 1e-6, "{s:?}");
+    assert!((s[3] - s[1] - height - 16.0).abs() < 1e-6, "{s:?}");
+}

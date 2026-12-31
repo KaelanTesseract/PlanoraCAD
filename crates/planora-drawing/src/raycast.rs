@@ -29,6 +29,7 @@
 
 use crate::DrawBody;
 use crate::error::DrawError;
+use crate::helicoid::Helicoid;
 use crate::limits::geom_tol;
 use planora_exchange::Progress;
 use planora_kernel::boolean::{
@@ -146,7 +147,14 @@ pub trait Caster {
         None
     }
 
-    /// Flicken, die streifende Strahlen bisher untersucht haben (Maß für die Rechenzeit).
+    /// Wie [`Caster::cast`], vollständig aber nur bis zum ersten Innentreffer hinter `enough`. Was
+    /// dahinter liegt, kann fehlen, auch eine unsichere Fläche.
+    fn cast_front(&self, origin: DVec3, dir: DVec3, min_s: f64, _enough: f64) -> Ray {
+        self.cast(origin, dir, min_s)
+    }
+
+    /// Flicken, die streifende Strahlen bisher untersucht haben (Maß für die Rechenzeit):
+    /// an Gewindeflanken alle, an anderen Freiformflächen im Mittel je Körper.
     fn patch_visits(&self) -> u64 {
         0
     }
@@ -163,7 +171,7 @@ struct Search<'a> {
 }
 
 /// Schnittparameter `s` und, wenn bekannt (Freiform), die Flächenparameter `(u, v)`.
-type Candidate = (f64, Option<(f64, f64)>);
+pub(crate) type Candidate = (f64, Option<(f64, f64)>);
 /// Prüfungen der Flickenteilung: Macht eine Berührung (Strahlparameter, Diagonale des Flickens) den
 /// Strahl unsicher; genügt ein Treffer schon.
 type LeafTests<'a> = (
@@ -173,7 +181,7 @@ type LeafTests<'a> = (
 /// Lagefragen an eine Freiformfläche: liegt ein Punkt auf der beschnittenen Fläche; liegt er
 /// höchstens `tol` + Größe von ihrem Rand entfernt; genügt ein Treffer (Strahlparameter,
 /// Flächenparameter) schon.
-type FaceTests<'a> = (
+pub(crate) type FaceTests<'a> = (
     &'a dyn Fn(DVec3) -> bool,
     &'a dyn Fn(DVec3, f64) -> bool,
     &'a dyn Fn(f64, (f64, f64)) -> bool,
@@ -186,6 +194,8 @@ struct FaceData {
     region: Region,
     /// Flanke eines modellierten Gewindes?
     flank: bool,
+    /// Flanke: ihre Schraubenfläche (beim ersten Bedarf; None, wenn sie keine mehr ist).
+    helicoid: std::cell::OnceCell<Option<Helicoid>>,
     /// Freiform: Unterteilung in [`Scene::store`] (beim ersten Bedarf; None, wenn zu viele
     /// Bézier-Flicken).
     tree: std::cell::OnceCell<Option<RayTree>>,
@@ -357,8 +367,12 @@ pub struct Scene {
     /// Gemerkte Unterteilungen aller Freiformflächen, zusammen begrenzt; mit der Szene (also
     /// nach der Ansicht, auch nach Abbruch oder Fehler) wieder frei.
     store: RayStore,
-    /// Siehe [`Caster::patch_visits`].
-    patch_visits: Cell<u64>,
+    /// Flicken an Gewindeflanken, siehe [`Caster::patch_visits`].
+    flank_visits: Cell<u64>,
+    /// Flicken an den übrigen Freiformflächen aller Körper.
+    free_visits: Cell<u64>,
+    /// Derselbe Aufwand je Körper (Nummern wie [`FaceData::body`]).
+    body_visits: Vec<Cell<u64>>,
     /// Hüllbox-Baum über den (aufgeblähten) Flächenboxen: Strahlen und Durchstoßsuche prüfen
     /// nur Flächen, deren Box sie erreichen (bei vielen Körpern sonst je Strahl alle Flächen).
     bvh: Bvh,
@@ -409,6 +423,7 @@ impl Scene {
                     face: fid.index(),
                     region: Region::new(geom, pad),
                     flank: is_thread_flank(&face.surface, face.tag.as_ref()),
+                    helicoid: std::cell::OnceCell::new(),
                     tree: std::cell::OnceCell::new(),
                     lo: lo - DVec3::splat(p),
                     hi: hi + DVec3::splat(p),
@@ -424,7 +439,9 @@ impl Scene {
         Ok(Scene {
             faces,
             store: RayStore::new(RAY_STORE_BYTES),
-            patch_visits: Cell::new(0),
+            flank_visits: Cell::new(0),
+            free_visits: Cell::new(0),
+            body_visits: vec![Cell::new(0); bodies.len()],
             bvh,
             reach: diameter + extent,
             scene_lo: all_lo,
@@ -442,6 +459,11 @@ impl Scene {
     /// `Err(AmbiguousVisibility)` wird NICHT hier erzeugt; unsichere Strahlen liefern
     /// `Ray::Unsafe`.
     pub fn cast(&self, origin: DVec3, dir: DVec3, min_s: f64) -> Ray {
+        self.cast_to(origin, dir, min_s, None)
+    }
+
+    /// Siehe [`Scene::cast`] und, mit `front`, [`Caster::cast_front`].
+    fn cast_to(&self, origin: DVec3, dir: DVec3, min_s: f64, front: Option<f64>) -> Ray {
         let len = dir.length();
         if !(origin.is_finite() && len.is_finite() && len > 0.0 && !min_s.is_nan()) {
             return Ray::Unsafe("invalid ray");
@@ -466,7 +488,55 @@ impl Scene {
         self.bvh
             .ray(origin, d, min_s, self.reach, &mut |i| idx.push(i));
         idx.sort_unstable();
-        self.cast_among(idx, origin, d, min_s, f64::INFINITY)
+        match front {
+            None => self.cast_among(idx, origin, d, min_s, f64::INFINITY),
+            Some(enough) => self.cast_in_order(&idx, origin, d, min_s, enough),
+        }
+    }
+
+    /// Die Flächen in der Reihenfolge, in der der Strahl ihre Hüllboxen erreicht: Liegt der erste
+    /// Innentreffer hinter `enough` vor der nächsten Box, ist alles Weitere dahinter. Bei 200 Gängen von
+    /// oben liegen sonst je Strahl Hunderte Flanken hintereinander.
+    fn cast_in_order(
+        &self,
+        idx: &[usize],
+        origin: DVec3,
+        d: DVec3,
+        min_s: f64,
+        enough: f64,
+    ) -> Ray {
+        let mut order: Vec<(f64, usize)> = idx
+            .iter()
+            .filter_map(|&i| {
+                let f = &self.faces[i];
+                Some((ray_box(origin, d, min_s, self.reach, f.lo, f.hi)?.0, i))
+            })
+            .collect();
+        order.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        let mut out: Vec<Hit> = Vec::new();
+        let mut first = f64::INFINITY;
+        for (entry, i) in order {
+            if entry > first {
+                break;
+            }
+            match self.cast_among(vec![i], origin, d, min_s, f64::INFINITY) {
+                Ray::Hits(hits) => {
+                    for h in &hits {
+                        if h.class == HitClass::Inside && h.s > enough {
+                            first = first.min(h.s);
+                        }
+                    }
+                    out.extend(hits);
+                }
+                unsure => return unsure,
+            }
+        }
+        // Gleich weit entfernte Treffer stehen wie sonst in der Reihenfolge der Flächen.
+        out.sort_by(|a, b| {
+            let key = |h: &Hit| (h.body, h.face);
+            a.s.total_cmp(&b.s).then(key(a).cmp(&key(b)))
+        });
+        Ray::Hits(out)
     }
 
     /// Treffer mit den Flächen `idx` (Richtung `d` normiert), siehe [`Scene::cast`]; `enough` wie bei
@@ -606,6 +676,23 @@ impl Scene {
                 if end < start {
                     return Ok(Vec::new());
                 }
+                // Abstand zum Rand der Fläche (Randkurven einschließlich Nähte, also auch zum
+                // Rand des Parameterbereichs, soweit er Rand der Fläche ist).
+                let near_rim = |p: DVec3, size: f64| {
+                    let reach = self.tol.linear + size;
+                    f.region.rim_within(p, 2.0 * reach) <= reach
+                };
+                let done = |t: f64, uv: (f64, f64)| {
+                    t > enough && self.classify(f, o + d * t, uv).is_some()
+                };
+                if f.flank
+                    && let Some(h) = f.helicoid.get_or_init(|| Helicoid::fit(n))
+                {
+                    let on_face = |p: DVec3| self.classify(f, p, h.params(n, p)).is_some();
+                    let tests = (&on_face as _, &near_rim as _, &done as _);
+                    let near = (crate::limits::own_eps(e), IN_SURFACE_REL * e);
+                    return h.hits(n, o, d, (start, end), near, tests);
+                }
                 let on_face = |p: DVec3| {
                     let uv = f.region.geom.surface.project(p);
                     self.classify(f, p, uv).is_some()
@@ -613,19 +700,21 @@ impl Scene {
                 let Some(tree) = f.tree.get_or_init(|| self.store.tree(n)) else {
                     return Err("freeform face cannot be decided safely");
                 };
-                // Abstand zum Rand der Fläche (Randkurven einschließlich Nähte, also auch zum
-                // Rand des Parameterbereichs, soweit er Rand der Fläche ist).
-                let near_rim =
-                    |p: DVec3, size: f64| f.region.rim_distance(p) <= self.tol.linear + size;
-                let done = |t: f64, uv: (f64, f64)| {
-                    t > enough && self.classify(f, o + d * t, uv).is_some()
-                };
                 let tests = (&on_face as _, &near_rim as _, &done as _);
+                let visits = if f.flank {
+                    &self.flank_visits
+                } else {
+                    &self.free_visits
+                };
                 let search = Search {
-                    visits: &self.patch_visits,
+                    visits,
                     flank: f.flank,
                 };
-                return nurbs_hits(n, tree, o, d, (start, end), e, min_s, tests, search);
+                let before = visits.get();
+                let hits = nurbs_hits(n, tree, o, d, (start, end), e, min_s, tests, search);
+                let own = &self.body_visits[f.body];
+                own.set(own.get() + visits.get() - before);
+                return hits;
             }
         };
         Ok(roots.into_iter().map(|s| (s, None)).collect())
@@ -713,8 +802,15 @@ impl Region {
     }
 
     /// Kleinster Abstand von `p` zu einem Randstück der Fläche (Nähte eingeschlossen).
+    #[cfg(test)]
     pub(crate) fn rim_distance(&self, p: DVec3) -> f64 {
-        let mut best = f64::INFINITY;
+        self.rim_within(p, f64::INFINITY)
+    }
+
+    /// Wie `rim_distance`, soweit der Abstand unter `limit` liegt; sonst `limit`. Randstücke weiter weg
+    /// kosten so nur den Vergleich ihrer Hüllboxen.
+    fn rim_within(&self, p: DVec3, limit: f64) -> f64 {
+        let mut best = limit;
         for ((s, (lo, hi)), (parts, points)) in self
             .geom
             .loops
@@ -769,6 +865,13 @@ impl Region {
 const PIERCE_BOX_SAMPLES: usize = 65;
 
 impl Scene {
+    /// Der Aufwand für streifende Strahlen je Körper, wenn er die Grenze der Ansicht
+    /// ([`crate::limits::MAX_PATCH_VISITS`]) überschritten hat.
+    pub(crate) fn exhausted_by(&self) -> Option<Vec<u64>> {
+        (Caster::patch_visits(self) > crate::limits::MAX_PATCH_VISITS)
+            .then(|| self.body_visits.iter().map(Cell::get).collect())
+    }
+
     /// Parameter, an denen der Strich die beschnittenen Flächen **anderer** Körper als `body`
     /// durchstößt (oder berührt): Dort kann die Sichtbarkeit wechseln, ohne dass sich im Bild
     /// zwei Striche kreuzen (Körper, die ineinander stecken). Nullstellen der impliziten
@@ -846,6 +949,10 @@ impl Caster for Scene {
         Scene::cast(self, origin, dir, min_s)
     }
 
+    fn cast_front(&self, origin: DVec3, dir: DVec3, min_s: f64, enough: f64) -> Ray {
+        self.cast_to(origin, dir, min_s, Some(enough))
+    }
+
     fn cast_face(
         &self,
         face: (usize, usize),
@@ -866,7 +973,8 @@ impl Caster for Scene {
     }
 
     fn patch_visits(&self) -> u64 {
-        self.patch_visits.get()
+        let bodies = self.body_visits.len().max(1) as u64;
+        self.flank_visits.get().max(self.free_visits.get() / bodies)
     }
 }
 
@@ -2039,6 +2147,32 @@ mod tests {
         assert!(r.is_ok(), "{r:?}");
     }
 
+    /// Freiformflächen vieler Körper teilen sich die Grenze nicht (T-B18), Gewindeflanken schon.
+    #[test]
+    fn the_patch_limit_grows_with_the_bodies_but_not_for_threads() {
+        let bodies: Vec<_> = (0..10)
+            .map(|_| {
+                planora_kernel::primitives::make_box(DVec3::ONE, &Tolerance::default()).unwrap()
+            })
+            .collect();
+        let refs: Vec<DrawBody> = bodies
+            .iter()
+            .map(|solid| DrawBody {
+                name: "K".into(),
+                solid,
+            })
+            .collect();
+        let limit = crate::limits::MAX_PATCH_VISITS;
+        let s = Scene::new(&refs, 10.0, &Progress::new()).unwrap();
+        s.free_visits.set(10 * limit);
+        assert!(s.exhausted_by().is_none());
+        s.free_visits.set(10 * (limit + 1));
+        assert!(s.exhausted_by().is_some());
+        s.free_visits.set(0);
+        s.flank_visits.set(limit + 1);
+        assert!(s.exhausted_by().is_some());
+    }
+
     #[test]
     fn cubic_roots_are_exact() {
         // (x − 1)(x − 2)(x + 3) = x³ − 7x + 6; x³ + x + 1 hat eine Wurzel; x³ = 0.
@@ -2095,5 +2229,65 @@ mod tests {
         );
         assert!(seg_part_boxes(&line).is_empty());
         assert_eq!(parts_distance(&[], DVec3::splat(9.0)), 0.0);
+    }
+
+    /// Strahlen gegen Gewindeflanken als Schraubenflächen treffen dieselben Stellen wie mit der
+    /// Flickenteilung (T-B16): zufällige und solche, die flach über die Flanke laufen.
+    #[test]
+    fn helicoid_hits_agree_with_the_patches() {
+        use planora_kernel::thread_form::{ThreadForm, thread_body};
+        let form = ThreadForm {
+            crest: 4.925,
+            root: 4.0705,
+            flank: 4.464,
+            pitch: 1.5,
+            half_angle: std::f64::consts::FRAC_PI_6,
+            right_handed: true,
+        };
+        let solid = thread_body(&form, &Frame::WORLD, 0.0, 3.0, 0.0).unwrap();
+        let body = [DrawBody {
+            name: "Gewinde".into(),
+            solid: &solid,
+        }];
+        let extent = 10.0;
+        let new = Scene::new(&body, extent, &Progress::new()).unwrap();
+        let old = Scene::new(&body, extent, &Progress::new()).unwrap();
+        for f in &old.faces {
+            assert!(f.helicoid.set(None).is_ok());
+        }
+        let mut rng = Rng(77);
+        let (mut hits, mut unsure) = (0, 0);
+        for k in 0..6000 {
+            let a = rng.range(0.0, std::f64::consts::TAU);
+            let r = rng.range(3.9, 5.1);
+            let o = DVec3::new(r * a.cos(), r * a.sin(), rng.range(0.1, 2.9));
+            let d = if k % 2 == 0 {
+                rng.dir()
+            } else {
+                // Längs der Mantellinie einer Flanke, um bis zu 0,01 gekippt.
+                let slope = form.half_angle.tan() * if k % 4 == 1 { 1.0 } else { -1.0 };
+                let along = DVec3::new(a.cos(), a.sin(), slope).normalize();
+                (along + rng.dir() * 10f64.powf(rng.range(-4.0, -2.0))).normalize()
+            };
+            let (x, y) = (new.cast(o, d, 1e-6), old.cast(o, d, 1e-6));
+            let (Ray::Hits(x), Ray::Hits(y)) = (&x, &y) else {
+                // Sicher muss nur sein, was die Flicken entscheiden; höchstens Einzelne nicht.
+                unsure += u32::from(matches!(x, Ray::Unsafe(_)) && matches!(y, Ray::Hits(_)));
+                continue;
+            };
+            let key = |h: &Hit| (h.face, h.class == HitClass::Inside);
+            assert_eq!(
+                x.iter().map(key).collect::<Vec<_>>(),
+                y.iter().map(key).collect::<Vec<_>>(),
+                "{k}: {o} {d}"
+            );
+            for (a, b) in x.iter().zip(y) {
+                assert!((a.s - b.s).abs() < 1e-8, "{k}: {} {}", a.s, b.s);
+            }
+            hits += x.len();
+        }
+        assert!(hits > 4000, "{hits}");
+        assert!(unsure <= 6, "{unsure}");
+        assert_eq!(Caster::patch_visits(&new), 0);
     }
 }

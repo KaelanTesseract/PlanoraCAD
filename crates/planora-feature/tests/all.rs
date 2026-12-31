@@ -10,6 +10,8 @@
 #![allow(clippy::duplicate_mod)]
 
 // --- BEGIN Testliste (tools/bundle-tests.py) ---
+#[path = "ahead.rs"]
+mod ahead;
 #[path = "align.rs"]
 mod align;
 #[path = "app_perf_timing.rs"]
@@ -92,6 +94,8 @@ mod face_edit;
 mod face_move;
 #[path = "feature_speaks_english.rs"]
 mod feature_speaks_english;
+#[path = "foreign_ids.rs"]
+mod foreign_ids;
 #[path = "formulas.rs"]
 mod formulas;
 #[path = "formulas_blend.rs"]
@@ -104,6 +108,8 @@ mod formulas_sketch;
 mod georef;
 #[path = "hole.rs"]
 mod hole;
+#[path = "hole_any_target.rs"]
+mod hole_any_target;
 #[path = "hole_bodies.rs"]
 mod hole_bodies;
 #[path = "hole_formulas.rs"]
@@ -128,6 +134,8 @@ mod isocurves;
 mod isoparametric;
 #[path = "lost_projections.rs"]
 mod lost_projections;
+#[path = "many_holes.rs"]
+mod many_holes;
 #[path = "materials.rs"]
 mod materials;
 #[path = "mesh_bodies.rs"]
@@ -174,6 +182,8 @@ mod pattern_thread_lines;
 mod pattern_threads;
 #[path = "placement.rs"]
 mod placement;
+#[path = "plane_size.rs"]
+mod plane_size;
 #[path = "planes.rs"]
 mod planes;
 #[path = "plugin_bodies.rs"]
@@ -234,6 +244,8 @@ mod sketch_display;
 mod sketch_dxf;
 #[path = "sketch_groups.rs"]
 mod sketch_groups;
+#[path = "sketch_height.rs"]
+mod sketch_height;
 #[path = "sketch_text.rs"]
 mod sketch_text;
 #[path = "sketch_transfer_data.rs"]
@@ -250,6 +262,8 @@ mod step_bodies;
 mod surface_project;
 #[path = "taper.rs"]
 mod taper;
+#[path = "taper_chamfer.rs"]
+mod taper_chamfer;
 #[path = "text_refs.rs"]
 mod text_refs;
 #[path = "thread_feature.rs"]

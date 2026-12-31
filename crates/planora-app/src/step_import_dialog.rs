@@ -941,7 +941,7 @@ impl StepImportDialog {
     ) -> bool {
         self.tick(false);
         self.drop_if_stale(state);
-        let mut close_footer = false;
+        let (mut close_footer, mut esc) = (false, false);
         let (mut open, mut close, mut cancel, mut import, mut other, mut back) =
             (true, false, false, false, false, false);
         let mut chosen = None;
@@ -980,6 +980,7 @@ impl StepImportDialog {
                 |ui| {
                     // Abgedockt läuft der Inhalt mehrmals je Aufruf (Durchgänge des Kindfensters): neu sammeln.
                     cards.clear();
+                    esc |= crate::window_escape::pressed(ui);
                     let dark = ui.visuals().dark_mode;
                     if choosing {
                         ui.strong(tr!("stepimport-choose"));
@@ -1044,6 +1045,16 @@ impl StepImportDialog {
                     });
                 },
             );
+        // Esc wie „Abbrechen“ (Lesen, dann Dateiauswahl), in der Liste wie „Schließen“.
+        if esc {
+            if loading.is_some() {
+                cancel = true;
+            } else if choosing {
+                footer_action = ChooserAction::Cancel;
+            } else {
+                close_footer = true;
+            }
+        }
         for action in [body_action, footer_action] {
             match action {
                 ChooserAction::Chosen(p) => chosen = Some(p),

@@ -3,6 +3,7 @@
 //! Griffe (gemessen in Fusion, `2026-12-26-tp12-muster-messung.md`).
 
 use crate::model::{CurveId, CurveKind, Sketch};
+use planora_kernel::Curve;
 use planora_math::{DMat4, DQuat, DVec3, Frame, TAU};
 use std::collections::VecDeque;
 
@@ -382,6 +383,28 @@ impl Path {
         best.0
     }
 
+    /// Ein beim Wählen geschlossener Pfad, der seitdem offen ist (Ecke gerundet oder gefast): Er
+    /// beginnt wie in Fusion am freien Ende der zuerst gewählten Kurve (M-D6). `parts` sind die
+    /// Enden der Kurven in der Reihenfolge der Auswahl.
+    pub fn from_first_free_end(
+        self,
+        parts: impl IntoIterator<Item = [DVec3; 2]>,
+        tol: f64,
+    ) -> Path {
+        if self.closed {
+            return self;
+        }
+        let [head, tail] = [self.at(0.0).0, self.at(self.length).0];
+        let touches = |e: &[DVec3; 2], q: DVec3| e.iter().any(|p| p.distance(q) <= tol);
+        let first = parts
+            .into_iter()
+            .find(|e| touches(e, head) || touches(e, tail));
+        match first {
+            Some(e) if !touches(&e, head) => self.reversed(),
+            _ => self,
+        }
+    }
+
     /// Liegt das Ende näher an `q` als der Anfang? Dann beginnt eine neue Anordnung dort.
     pub fn starts_far_from(&self, q: DVec3) -> bool {
         !self.closed && self.at(self.length).0.distance(q) < self.at(0.0).0.distance(q)
@@ -428,6 +451,9 @@ impl Sketch {
     /// Die Kurve als Pfadstück in ihrer Laufrichtung, mit `frame` als Lage der Skizze. `None`, wenn
     /// es sie nicht gibt.
     pub fn path_piece(&self, curve: CurveId, frame: &Frame) -> Option<PathPiece> {
+        if let Some(piece) = self.lifted_piece(curve, frame) {
+            return Some(piece);
+        }
         let arc = |center: planora_math::DVec2, radius, t0, sweep| PathPiece::Arc {
             center: frame.point(center.x, center.y, 0.0),
             ex: frame.x,
@@ -458,6 +484,40 @@ impl Sketch {
                 let line = self.curve_polyline(curve, PATH_POLY_STEPS)?;
                 PathPiece::Poly(line.iter().map(|p| frame.point(p.x, p.y, 0.0)).collect())
             }
+        })
+    }
+
+    /// Pfadstück einer Kurve, die die Skizzenebene verlässt (3D-Skizze). `None`, wenn sie darin
+    /// liegt (dann bleibt es bei der Rechnung in der Ebene) oder eine Linie ist.
+    fn lifted_piece(&self, curve: CurveId, frame: &Frame) -> Option<PathPiece> {
+        if !self.is_3d_curve(curve) {
+            return None;
+        }
+        let steps = match &self.curve(curve)?.kind {
+            CurveKind::Line { .. } => return None,
+            // Je Spanne eines Splines so fein wie sonst je Kurve.
+            CurveKind::Spline { points, .. } => PATH_POLY_STEPS.max(64 * (points.len() - 1)),
+            _ => PATH_POLY_STEPS,
+        };
+        let (local, t0, t1) = self.curve_in(curve, &Frame::WORLD)?;
+        let at = |k: usize| local.point(t0 + (t1 - t0) * k as f64 / steps as f64);
+        if (0..=steps).all(|k| at(k).z == 0.0) {
+            return None;
+        }
+        let world = |p: DVec3| frame.point(p.x, p.y, p.z);
+        Some(match &local {
+            Curve::Circle { frame: f, radius } => {
+                let dir = |v: DVec3| frame.x * v.x + frame.y * v.y + frame.z * v.z;
+                PathPiece::Arc {
+                    center: world(f.origin),
+                    ex: dir(f.x),
+                    ey: dir(f.y),
+                    radius: *radius,
+                    t0,
+                    sweep: t1 - t0,
+                }
+            }
+            _ => PathPiece::Poly((0..=steps).map(|k| world(at(k))).collect()),
         })
     }
 }

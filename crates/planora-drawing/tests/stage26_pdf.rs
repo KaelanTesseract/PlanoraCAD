@@ -40,6 +40,7 @@ fn meta() -> PdfMeta {
 
 fn empty(paper: Paper, landscape: bool) -> SheetModel {
     SheetModel {
+        texts: Vec::new(),
         sheet: Sheet { paper, landscape },
         frame: None,
         views: Vec::new(),
@@ -49,6 +50,7 @@ fn empty(paper: Paper, landscape: bool) -> SheetModel {
 /// A3 quer, eine Ansicht „V“ mit den Linien.
 fn lines_sheet(lines: Vec<(Visibility, Out2d)>) -> SheetModel {
     SheetModel {
+        texts: Vec::new(),
         sheet: Sheet {
             paper: Paper::A3,
             landscape: true,

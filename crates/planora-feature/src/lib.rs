@@ -1,6 +1,7 @@
 //! Feature-Baum von PlanoraCAD: Datenmodell, stabile Verweise auf Flächen und Kanten,
 //! Berechnung und Neuberechnung mit Zwischenspeicher, Änderungsoperationen, Netz-Körper und STEP-Körper.
 
+pub mod ahead;
 pub mod align;
 mod analyses;
 mod appearances;
@@ -52,6 +53,7 @@ mod parts;
 mod parts_sheets;
 pub mod pattern;
 pub mod placement;
+pub mod plane_extent;
 pub mod plane_rect;
 pub mod planes;
 pub mod plugin_bodies;
@@ -63,7 +65,6 @@ pub mod recompute;
 pub mod refs;
 mod revolve_build;
 pub mod revolve_options;
-mod role_label;
 pub mod selection_sets;
 pub mod shell;
 mod sketch_display;
@@ -73,6 +74,7 @@ mod snapshot;
 pub mod split;
 pub mod spun_profile;
 mod step_bodies;
+mod surface_exact;
 pub mod surface_project;
 mod taper;
 pub mod text_refs;
@@ -107,10 +109,10 @@ pub use appearances::{
 };
 pub use axes::{
     AxisDef, AxisEdgeRef, AxisFeature, AxisLine, EDGE_AXIS_OVERHANG, ORIGIN_AXIS_SPAN_MM,
-    ORIGIN_PLANES_AXIS_SPAN_MM, PERP_AT_POINT_AXIS_OVERHANG, PERP_TO_FACE_AXIS_OVERHANG,
-    REVOLVED_AXIS_OVERHANG, TWO_FACES_MIN_PER_BOX_EDGE, TWO_PLANES_AXIS_OVERHANG,
-    TWO_POINTS_AXIS_OVERHANG, UCS_AXIS_SPAN_MM, compute_axis, construction_axis_before,
-    display_segment, origin_axis_segment, ucs_axis_segment,
+    PERP_AT_POINT_AXIS_OVERHANG, PERP_TO_FACE_AXIS_OVERHANG, REVOLVED_AXIS_OVERHANG,
+    TWO_FACES_MIN_PER_BOX_EDGE, TWO_PLANES_AXIS_OVERHANG, TWO_POINTS_AXIS_OVERHANG,
+    UCS_AXIS_SPAN_MM, compute_axis, construction_axis_before, display_segment, origin_axis_segment,
+    ucs_axis_segment,
 };
 pub use body_copy::{BodyCopy, CopyItem};
 pub use body_ends::BodyEnds;
@@ -122,11 +124,13 @@ pub use canvas::{
 };
 pub use clipboard::{ClipFormula, ClipSlot, FeatureClip, PasteReport, copy_selection, paste_clip};
 #[doc(hidden)]
-pub use combine::combine_runs;
-pub use combine::{extrude_tool_bounds, extrude_touched_bodies, revolve_axis_geometry};
+pub use combine::{combine_runs, one_by_one_for_tests};
+pub use combine::{extrude_tool_bounds, extrude_touched_bodies, revolve_axis_geometry, step_tools};
 pub use combine_step::{CombineSpec, MAX_COMBINE_TOOLS};
 pub use compute::MAX_COORD_MM;
-pub use cosmetic_thread::{CosmeticThread, cosmetic_threads};
+pub use cosmetic_thread::{
+    CosmeticThread, LineWall, WallTrim, cosmetic_thread_walls, cosmetic_threads,
+};
 pub use dimensions::{
     MAX_DECIMALS, MAX_DIM_TEXT_CHARS, MAX_FIT_CHARS, MAX_HINT_MM, MAX_ROLE_CHARS, MAX_TOL_MM,
     resolve_drawing_dimensions, resolve_drawing_dimensions_keyed, resolve_drawing_dimensions_views,
@@ -136,7 +140,7 @@ pub use drawings::{
     MAX_DRAWINGS, MAX_NAME_CHARS, MAX_POS_MM, MAX_VIEWS, too_many_balloons, validate_drawing,
 };
 pub use edge_comb::{curve_comb_piece, edge_comb_piece};
-pub use error::FeatureError;
+pub use error::{FeatureError, HoleFault};
 pub use expr::{
     MAX_COMMENT_CHARS, MAX_FORMULA_CHARS, MAX_FORMULA_DEPTH, MAX_PARAM_NAME_CHARS, MAX_PARAMETERS,
     ParamUnit,
@@ -158,15 +162,15 @@ pub use georef::{
 };
 pub use hole::{
     HoleEdge, HoleExtent, HoleFeature, HoleKey, HolePlacement, HolePoint, HoleTap, HoleTarget,
-    ThreadRange, ThreadSpec,
+    KeptPoint, ThreadRange, ThreadSpec,
 };
 pub use hole_bodies::{checked_participants, default_participants, hole_touched};
-pub use hole_build::{HoleAxis, hole_axes, hole_edge_at, hole_tools};
+pub use hole_build::{HoleAxis, hole_axes, hole_edge_at, hole_edge_feet, hole_tools};
 pub use hole_profile::{
     HoleProfile, HoleShape, HoleZone, ProfileInput, hole_profile, profile_volume,
 };
 pub use hole_wall::wall_visits;
-pub use include::{included_pieces, sketch_curve_points};
+pub use include::{axis_piece, included_pieces, projected_point, sketch_curve_points};
 pub use isocurves::{
     FaceIso, FaceOutline, IsoError, IsoParams, IsoPiece, IsoUv, face_isocurves, face_outline,
     iso_fractions,
@@ -192,6 +196,7 @@ pub use parts_sheets::{
     parts_sheet_rename,
 };
 pub use placement::{BodyMove, LineRef, Motion, Space};
+pub use planora_kernel::blend::topo::role_label;
 pub use plugin_bodies::{
     CompoundBuild, DocumentMeshLimitGuard, ExtrudeDirection, MAX_BODY_OPS,
     MAX_DOCUMENT_PLUGIN_MESH_BYTES, MAX_FOLDER_CHARS, MAX_NOTE_CHARS, MAX_PARAMS_BYTES,
@@ -205,7 +210,7 @@ pub use plugin_bodies::{
 pub use plugin_sections::{
     MAX_SECTION_BYTES, MAX_SECTIONS_TOTAL_BYTES, PluginSection, SectionData,
 };
-pub use points::{CenterRef, PointDef, PointFeature, compute_point};
+pub use points::{CenterRef, PointDef, PointFeature, compute_point, curve_center};
 pub use pull_direction::{DirectionRef, PullDirection, direction_kind_ok, resolve_direction};
 pub use recompute::{RecomputeReport, VisibleBody, recompute_runs};
 pub use refs::{
@@ -216,7 +221,6 @@ pub use revolve_build::{ROTATION_SIGN, RevolveAxisGeometry};
 pub use revolve_options::{
     RevolveAxisRef, RevolveDirection, RevolveExtent, RevolveOptions, RevolveSide2,
 };
-pub use role_label::role_label;
 pub use selection_sets::{
     MAX_SELECTION_SET_NAME_CHARS, SelectionSet, SelectionSetId, SelectionSets, SetItem,
 };
@@ -255,4 +259,4 @@ pub use timeline_groups::{
 pub use views::{
     CameraMode, HomeView, MAX_NAMED_VIEW_NAME_CHARS, NamedView, NamedViewId, NamedViews, ViewCam,
 };
-pub use visibility::{HiddenFolders, Isolation, LockedSet, Visibility};
+pub use visibility::{HiddenFolders, Isolation, LockedSet, Visibility, origin_part_index};

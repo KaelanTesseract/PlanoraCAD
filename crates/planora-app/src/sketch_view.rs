@@ -8,7 +8,7 @@ use crate::sketch_handles::HandlePart;
 use crate::sketch_kinds::ToolKind;
 use crate::sketch_pattern::{self, PatternGrip, PatternGripLayout};
 use crate::sketch_state::{Item, ProjectFilter, SketchSession, Snap, Tool};
-use crate::state::{AppState, PickFilter, ProjectTarget};
+use crate::state::{AppState, AxisPick, PickFilter, PointPick, ProjectTarget};
 use crate::theme::{self, lighten as lighter, sketch_colors as colors};
 use crate::view_panes::PaneView;
 use crate::viewport;
@@ -829,7 +829,17 @@ pub fn constraint_name_among(
     driven: bool,
     supplement: bool,
 ) -> String {
-    let label = constraint_label(centers, kind);
+    let label = match kind {
+        // Beim Pfadmuster gibt es nur einen Abstand: Er heißt nicht „Abstand 1“.
+        ConstraintKind::PatternValue(id, PatternSlot::Spacing1, _)
+            if sk.pattern(*id).is_some_and(|p| {
+                matches!(p.kind, planora_sketch::pattern::PatternKind::Path { .. })
+            }) =>
+        {
+            tr!("sketch-field-distance")
+        }
+        _ => constraint_label(centers, kind),
+    };
     match shown_value(sk, kind, driven, supplement) {
         Some(v) if driven => format!("{label} ({})", value_text(kind, v)),
         Some(v) => format!("{label} {}", value_text(kind, v)),
@@ -1349,6 +1359,26 @@ fn shown_planes(state: &AppState) -> Vec<(planora_render::PlaneRect, bool)> {
         .collect()
 }
 
+/// Die Ebenen, die im offenen Fenster einen Körper trennen ([`crate::state::ToolMarks`]), auch
+/// ausgeblendete: Im Browser lassen sie sich trotzdem wählen (die Ebenen im Ordner „Ursprung“ sind
+/// von Haus aus aus), und ohne Bild wäre die Wahl nicht zu sehen.
+fn cutting_planes(state: &AppState) -> Vec<planora_render::PlaneRect> {
+    if !state.tool_marks.planes {
+        return Vec::new();
+    }
+    let rect = |mark: &crate::state::IncludePick| {
+        let crate::state::IncludePick::Plane(id) = mark else {
+            return None;
+        };
+        match id {
+            planora_feature::PlaneId::Standard(p) => state.origin_plane_rect(*p),
+            planora_feature::PlaneId::Feature(id) => state.plane_rect(*id),
+            planora_feature::PlaneId::Ucs(id, p) => state.ucs_plane_rect(*id, *p),
+        }
+    };
+    state.dialog_marks.iter().filter_map(rect).collect()
+}
+
 /// Breite der genauen Querschnittkonturen in Punkten: Kantenstärke der Körper.
 const SECTION_CONTOUR_WIDTH: f32 = 1.0;
 
@@ -1357,13 +1387,22 @@ const SECTION_CONTOUR_WIDTH: f32 = 1.0;
 /// damit sie auch bei schrägem Blick nicht mit der Füllung flimmern.
 const SECTION_CONTOUR_DEPTH_BIAS: f32 = 2.0 * planora_render::STROKE_DEPTH_BIAS;
 
-/// Genaue Konturen des aktiven Querschnitts ([`crate::section_cache`]) als dunkle Linien mit
-/// Tiefenprüfung; solange der Auftrag läuft oder gezogen wird, fehlen sie.
+/// Genaue Konturen des aktiven Querschnitts und der Schnittflächen von Slice
+/// ([`crate::section_cache`]) als dunkle Linien mit Tiefenprüfung; solange der Auftrag läuft oder
+/// gezogen wird, fehlen sie. Schneiden beide, endet jede Kontur an der Ebene des anderen.
 pub fn section_contour_strokes(state: &AppState, view: &StrokeView, out: &mut Vec<StrokeVertex>) {
-    let paths = state.section_cache.contour_paths();
-    if paths.is_empty() || !view_usable(view) {
+    let (section, slice) = (
+        state.section_cache.contour_paths(),
+        state.slice_cache.contour_paths(),
+    );
+    if (section.is_empty() && slice.is_empty()) || !view_usable(view) {
         return;
     }
+    let cuts = state.active_cuts();
+    let paths = section
+        .iter()
+        .flat_map(|p| kept_parts(p, cuts.slice))
+        .chain(slice.iter().flat_map(|p| kept_parts(p, cuts.section)));
     let view = StrokeView {
         depth_bias: SECTION_CONTOUR_DEPTH_BIAS,
         // Parallel derselbe doppelte Versatz, linear.
@@ -1377,12 +1416,43 @@ pub fn section_contour_strokes(state: &AppState, view: &StrokeView, out: &mut Ve
         push_stroke(
             out,
             &view,
-            path,
+            &path,
             SECTION_CONTOUR_WIDTH * view.pixels_per_point,
             color,
             None,
         );
     }
+}
+
+/// Die Teile des Linienzugs `path`, die `plane` nicht wegschneidet; an der Ebene genau getrennt.
+fn kept_parts(path: &[DVec3], plane: Option<[f32; 4]>) -> Vec<Vec<DVec3>> {
+    let Some(plane) = plane else {
+        return vec![path.to_vec()];
+    };
+    let [a, b, c, d] = plane.map(f64::from);
+    let limit = f64::from(planora_render::SLICE_EPS);
+    let side = |p: DVec3| a * p.x + b * p.y + c * p.z + d - limit;
+    let mut parts = Vec::new();
+    let mut part = Vec::new();
+    let mut last: Option<(DVec3, f64)> = None;
+    for &p in path {
+        let s = side(p);
+        if let Some((q, r)) = last
+            && (r > 0.0) != (s > 0.0)
+        {
+            part.push(q + (p - q) * (r / (r - s)));
+            if s > 0.0 {
+                parts.push(std::mem::take(&mut part));
+            }
+        }
+        if s <= 0.0 {
+            part.push(p);
+        }
+        last = Some((p, s));
+    }
+    parts.push(part);
+    parts.retain(|p| p.len() > 1);
+    parts
 }
 
 /// Konstruktionsebenen (Skizzen 6) als halbdurchsichtige orange Rechtecke mit Rand für die GPU
@@ -1394,8 +1464,21 @@ pub fn plane_strokes(state: &AppState, view: &StrokeView, out: &mut Vec<StrokeVe
         return;
     }
     let col = colors(state.dark);
-    for (plane, lit) in shown_planes(state) {
-        let (fill, edge, width) = if lit {
+    let cuts = cutting_planes(state);
+    let cut = match state.tool_marks.split_faces {
+        Some(_) => (col.plane_fill_split, col.split_tool_line),
+        None => (col.plane_fill_cut, col.plane_edge_cut),
+    };
+    let mut planes = shown_planes(state);
+    for cut in &cuts {
+        if !planes.iter().any(|(p, _)| p == cut) {
+            planes.push((*cut, true));
+        }
+    }
+    for (plane, lit) in planes {
+        let (fill, edge, width) = if cuts.contains(&plane) {
+            (cut.0, cut.1, PLANE_EDGE_WIDTH_ACTIVE)
+        } else if lit {
             (
                 col.plane_fill_active,
                 col.plane_edge_active,
@@ -1986,7 +2069,8 @@ pub fn finished_sketch_strokes(state: &AppState, view: &StrokeView, out: &mut Ve
                 } else if pick.selected.contains(&i) {
                     col.profile_fill_selected
                 } else {
-                    col.profile_fill
+                    // Wählbare Profile hellen wie in Fusion erst unter dem Zeiger auf (E2-006).
+                    continue;
                 };
                 let triangles: Vec<[DVec3; 3]> = extracted
                     .fill(i)
@@ -2002,6 +2086,17 @@ pub fn finished_sketch_strokes(state: &AppState, view: &StrokeView, out: &mut Ve
         {
             let triangles: Vec<[DVec3; 3]> = pick
                 .profiles_of(id, sk)
+                .fill(h.index)
+                .iter()
+                .map(|t| t.map(|p| frame.point(p.x, p.y, 0.0)))
+                .collect();
+            push_fill(out, view, &triangles, stroke_rgba(col.profile_fill_hover));
+        }
+        // Ebenso das Profil, das ein Klick im Fragefenster „Drücken/Ziehen“ nähme.
+        if let Some(h) = state.press_pull_hover.filter(|h| h.sketch == id) {
+            let triangles: Vec<[DVec3; 3]> = state
+                .profile_cache
+                .get(sk)
                 .fill(h.index)
                 .iter()
                 .map(|t| t.map(|p| frame.point(p.x, p.y, 0.0)))
@@ -2044,17 +2139,22 @@ pub fn finished_sketch_strokes(state: &AppState, view: &StrokeView, out: &mut Ve
                 FINISHED_WIDTH
             };
             // Von einem offenen Dialog gewählt (Task H3): in der Auswahlfarbe.
-            let marked = state.dialog_marked(&crate::state::IncludePick::SketchCurve {
+            let mark = crate::state::IncludePick::SketchCurve {
                 sketch: id,
                 curve: c,
-            });
+            };
+            let marked = state.dialog_marked(&mark);
             // Angeklickt (Auswahl) oder unter dem Zeiger (Skizzen 12, Task 8).
             let this = Pick::SketchCurve {
                 sketch: id,
                 curve: c,
             };
             let chosen = state.selection.contains(&this);
-            let base = if marked || chosen {
+            let base = if marked && state.tool_marks.split_faces.is_some() {
+                col.split_tool_line
+            } else if marked && state.tool_marks.cut.contains(&mark) {
+                col.cut_tool
+            } else if marked || chosen {
                 col.selected
             } else if state.is_hovered(&this) {
                 col.preview
@@ -2852,14 +2952,13 @@ pub fn insert_grips_input(
     });
     if let Some(d) = g.drag {
         // Wie bei den Griffen von Verschieben/Kopieren: Rechtsklick oder Esc nimmt nur den Zug
-        // zurück, das Fenster bleibt offen (hat ein Feld die Tastatur, gilt Esc dort).
+        // zurück, das Fenster bleibt offen – auch wenn noch ein Zahlenfeld die Tastatur hält.
         let (secondary, esc) = ui.input(|i| {
             (
                 i.pointer.button_pressed(PointerButton::Secondary),
                 i.key_pressed(egui::Key::Escape),
             )
         });
-        let esc = esc && !viewport::typing(ui.ctx());
         if secondary || esc {
             (g.offset, g.angle, g.factor) = (d.start_offset, d.start_angle, d.start_factor);
             g.moved = true;
@@ -3374,17 +3473,19 @@ fn handle_input(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &mu
             }
         }
     }
-    // Ein offenes Einfügen-Fenster (DXF, SVG) nimmt Esc selbst; die Skizze sieht sie nicht.
-    let esc = cancel_request
-        || (!flyout
-            && !dialog_takes_esc
-            && !viewport::typing(ui.ctx())
-            && ui.input(|i| i.key_pressed(egui::Key::Escape)));
+    // Ein offenes Einfügen-Fenster (DXF, SVG) nimmt Esc selbst; die Skizze sieht sie nicht. Nur ein
+    // laufender Griffzug in der Skizze geht vor: Er endet mit Esc, das Fenster bleibt offen.
+    let esc_key =
+        !flyout && !viewport::typing(ui.ctx()) && ui.input(|i| i.key_pressed(egui::Key::Escape));
+    let esc = cancel_request || (esc_key && !dialog_takes_esc);
     // Griffzug: Die rechte Taste und Esc nehmen ihn ganz zurück. Das steht vor dem Ende des Zugs, denn
     // Esc beendet schon hier den Zug von egui, und das hieße Annehmen. Die Taste gilt damit als
     // verbraucht: Sie leert nicht auch noch die Auswahl.
+    // Sie gehört dem Zug auch, wenn noch ein Feld die Tastatur hält.
     let handle_aborted = se.handle_drag_running()
-        && (esc || ui.input(|i| i.pointer.button_pressed(PointerButton::Secondary)))
+        && (cancel_request
+            || ui.input(|i| i.key_pressed(egui::Key::Escape))
+            || ui.input(|i| i.pointer.button_pressed(PointerButton::Secondary)))
         && se.abort_handle_drag(&mut sf.sketch);
     let esc = esc && !handle_aborted;
     if handle_aborted {
@@ -3752,7 +3853,11 @@ fn handle_input(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &mu
                 crate::spun_profile_dialog::pick_filter(state),
             )
         } else {
-            state.pick_with(map.local(p), map.viewport(), PickFilter::GEOMETRY)
+            let filter = match (kind, settings.filter) {
+                (ToolKind::Project, ProjectFilter::Entities) => PickFilter::PROJECT,
+                _ => PickFilter::GEOMETRY,
+            };
+            state.pick_with(map.local(p), map.viewport(), filter)
         }
     };
     // „Neu verknüpfen“: siehe [`crate::state::relink_pick_filter`].
@@ -3859,6 +3964,13 @@ fn handle_input(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &mu
         };
         let target = match curve {
             Some((sketch, c)) => Some(ProjectTarget::SketchCurve(sketch, c)),
+            // Eine Ursprungsachse nur, wo nichts anderes liegt: Sie läuft oft durch Körper.
+            None if picked.is_none()
+                && kind == ToolKind::Project
+                && settings.filter == ProjectFilter::Entities =>
+            {
+                origin_axis_under(state, &map, p).map(|a| ProjectTarget::Axis(AxisPick::Origin(a)))
+            }
             None => picked.and_then(|pick| project_target(pick, settings.filter)),
         };
         match (kind, picked, target) {
@@ -3875,6 +3987,12 @@ fn handle_input(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &mu
                 let m = match kind {
                     ToolKind::Intersect => crate::msg!("sketch-pick-intersect"),
                     ToolKind::Silhouette => crate::msg!("sketch-pick-silhouette"),
+                    // Von vorn gesehen ist sie nur ein Punkt.
+                    _ if settings.filter == ProjectFilter::Entities
+                        && upright_axis_under(state, &map, p) =>
+                    {
+                        crate::msg!("sketch-project-axis-perpendicular")
+                    }
                     _ => crate::msg!("sketch-pick-project"),
                 };
                 if let Some(se) = state.sketch_session.as_mut() {
@@ -3885,45 +4003,22 @@ fn handle_input(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &mu
     }
 }
 
-/// Was ein Klick mit „3D-Geometrie einbeziehen“ (Skizzen 10, Spec 5) holt: zuerst Ecke oder Kante
-/// eines Körpers, ein Konstruktionspunkt oder Ursprung eines BKS (`picked`), dann eine Kurve einer fertigen Skizze
-/// davor, der Ursprung, die Achse eines BKS und die Achsen des Ursprungs (über den
-/// Bildschirmabstand), dann Fläche, Konstruktionsebene oder Ebene eines BKS, zuletzt eine eingeblendete Grundebene. Eine Konstruktionsachse trifft
-/// nur, wenn der Filter sie zulässt (Werkzeug „3D-Geometrie einbeziehen“, Feld „Achse“ des
-/// Drehprofils, Feld „Kurven“ von „Auf Fläche projizieren“).
-pub fn include_pick(
-    state: &AppState,
-    map: &Mapper,
-    p: Pos2,
-    picked: Option<Pick>,
-) -> Option<crate::state::IncludePick> {
-    use crate::state::IncludePick;
-    use planora_feature::{AxisId, PlaneId, UcsPart};
-    match picked {
-        Some(Pick::Vertex { body, edge, end }) => {
-            return Some(IncludePick::Vertex { body, edge, end });
-        }
-        Some(Pick::Edge(EdgeRef { body, edge })) => return Some(IncludePick::Edge(body, edge)),
-        // Nur das Werkzeug „3D-Geometrie einbeziehen“ und die Felder „Achse“ des Drehprofils und
-        // „Kurven“ von „Auf Fläche projizieren“ lassen Konstruktionsachsen treffen.
-        Some(Pick::Axis(id)) => return Some(IncludePick::ConstructionAxis(id)),
-        // Ein Konstruktionspunkt (TP 7 E2) geht wie eine Ecke vor Kurven früherer Skizzen.
-        Some(Pick::Point(id)) => return Some(IncludePick::ConstructionPoint(id)),
-        // Ebenso der Ursprung eines BKS (TP 7 E3).
-        Some(Pick::UcsPart(id, UcsPart::Origin)) => return Some(IncludePick::UcsOrigin(id)),
-        _ => {}
-    }
-    if let Some((sketch, curve)) = sketch_curve_under(state, map, p) {
-        return Some(IncludePick::SketchCurve { sketch, curve });
-    }
+/// Liegt unter dem Zeiger `p` eine Konstruktions- oder BKS-Achse, die senkrecht zur Skizze steht?
+fn upright_axis_under(state: &AppState, map: &Mapper, p: Pos2) -> bool {
     let world = |q: DVec3| map.to_screen3(map.frame.to_local(q));
-    if world(DVec3::ZERO).is_some_and(|s| s.distance(p) <= PICK_RADIUS_PX) {
-        return Some(IncludePick::Origin);
-    }
-    // Die Achse eines BKS verdeckt keine Skizzenkurve und geht den Achsen des Ursprungs vor.
-    if let Some(Pick::UcsPart(id, UcsPart::Axis(a))) = picked {
-        return Some(IncludePick::UcsAxis(id, a));
-    }
+    let axes = state.axis_segments().into_iter().map(|(_, a, b, _)| (a, b));
+    let parts = state.ucs_axis_segments().into_iter();
+    axes.chain(parts.map(|(_, _, a, b)| (a, b))).any(|(a, b)| {
+        crate::state::along(a, b, map.frame.z)
+            && matches!((world(a), world(b)), (Some(a), Some(b))
+                if dist_to_segment(p, a, b) <= PICK_RADIUS_PX)
+    })
+}
+
+/// Die Achse des Ursprungs unter dem Zeiger `p`, über den Bildschirmabstand.
+fn origin_axis_under(state: &AppState, map: &Mapper, p: Pos2) -> Option<planora_feature::AxisId> {
+    use planora_feature::AxisId;
+    let world = |q: DVec3| map.to_screen3(map.frame.to_local(q));
     // Die Achsen überall, wo die Ansicht sie zeichnet (Korrektur K2b), mindestens aber ±h (die
     // halbe Kante des gezeichneten Ebenenrechtecks), damit sie auch bei kleiner Zeichnung
     // wählbar bleiben. Eingezogen wird davon unabhängig die feste Strecke
@@ -3943,8 +4038,55 @@ pub fn include_pick(
             axis_end_on_screen(&world, dir, ahead, h),
         ) && dist_to_segment(p, a, b) <= PICK_RADIUS_PX / 2.0
         {
-            return Some(IncludePick::Axis(axis));
+            return Some(axis);
         }
+    }
+    None
+}
+
+/// Was ein Klick mit „3D-Geometrie einbeziehen“ (Skizzen 10, Spec 5) holt: zuerst Ecke oder Kante
+/// eines Körpers, ein Konstruktionspunkt oder Ursprung eines BKS (`picked`), dann eine Kurve einer fertigen Skizze
+/// davor, der Ursprung, die Achse eines BKS und die Achsen des Ursprungs (über den
+/// Bildschirmabstand), dann Fläche, Konstruktionsebene oder Ebene eines BKS, zuletzt eine eingeblendete Grundebene. Eine Konstruktionsachse trifft
+/// nur, wenn der Filter sie zulässt (Werkzeug „3D-Geometrie einbeziehen“, Feld „Achse“ des
+/// Drehprofils, Feld „Kurven“ von „Auf Fläche projizieren“).
+pub fn include_pick(
+    state: &AppState,
+    map: &Mapper,
+    p: Pos2,
+    picked: Option<Pick>,
+) -> Option<crate::state::IncludePick> {
+    use crate::state::IncludePick;
+    use planora_feature::{PlaneId, UcsPart};
+    match picked {
+        Some(Pick::Vertex { body, edge, end }) => {
+            return Some(IncludePick::Vertex { body, edge, end });
+        }
+        Some(Pick::Edge(EdgeRef { body, edge })) => return Some(IncludePick::Edge(body, edge)),
+        // Nur das Werkzeug „3D-Geometrie einbeziehen“ und die Felder „Achse“ des Drehprofils und
+        // „Kurven“ von „Auf Fläche projizieren“ lassen Konstruktionsachsen treffen.
+        Some(Pick::Axis(id)) => return Some(IncludePick::ConstructionAxis(id)),
+        // Ein Konstruktionspunkt (TP 7 E2) geht wie eine Ecke vor Kurven früherer Skizzen.
+        Some(Pick::Point(id)) => return Some(IncludePick::ConstructionPoint(id)),
+        // Ebenso der Ursprung eines BKS (TP 7 E3).
+        Some(Pick::UcsPart(id, part @ UcsPart::Origin)) => {
+            return Some(crate::ucs_part::include_pick(id, part));
+        }
+        _ => {}
+    }
+    if let Some((sketch, curve)) = sketch_curve_under(state, map, p) {
+        return Some(IncludePick::SketchCurve { sketch, curve });
+    }
+    let world = |q: DVec3| map.to_screen3(map.frame.to_local(q));
+    if world(DVec3::ZERO).is_some_and(|s| s.distance(p) <= PICK_RADIUS_PX) {
+        return Some(IncludePick::Origin);
+    }
+    // Die Achse eines BKS verdeckt keine Skizzenkurve und geht den Achsen des Ursprungs vor.
+    if let Some(Pick::UcsPart(id, part @ UcsPart::Axis(_))) = picked {
+        return Some(crate::ucs_part::include_pick(id, part));
+    }
+    if let Some(axis) = origin_axis_under(state, map, p) {
+        return Some(IncludePick::Axis(axis));
     }
     match picked {
         Some(Pick::Face(FaceRef { body, face })) => return Some(IncludePick::Face(body, face)),
@@ -4145,12 +4287,14 @@ pub fn finished_sketch_hit(
 }
 
 /// Die Kurve einer fertigen, eingeblendeten Skizze vor der offenen (Spec 10) unter dem Zeiger
-/// `p`, über den Bildschirmabstand zur Kurve in Raumlage; die nächste gewinnt.
+/// `p`, über den Bildschirmabstand zur Kurve in Raumlage; die nächste gewinnt. Was an der Stelle
+/// ein Körper verdeckt, zählt nicht (Restpunkte M-B12); eine Linie genau auf der Fläche bleibt
+/// wählbar ([`covered_by_body`]).
 pub fn sketch_curve_under(state: &AppState, map: &Mapper, p: Pos2) -> Option<(FeatureId, CurveId)> {
     /// Stützstellen je Kurve für den Abstand.
     const SAMPLES: usize = 48;
     let open = state.open_sketch_id()?;
-    let mut best: Option<(f32, FeatureId, CurveId)> = None;
+    let mut found: Vec<(f32, FeatureId, CurveId, DVec3)> = Vec::new();
     for f in state.document.features() {
         if !planora_feature::sketch_source_allowed(&state.document, open, f.id)
             || state.feature_hidden_in_view(f.id)
@@ -4168,22 +4312,36 @@ pub fn sketch_curve_under(state: &AppState, map: &Mapper, p: Pos2) -> Option<(Fe
             let Some((curve, t0, t1)) = sk.curve_world(c) else {
                 continue;
             };
-            let screen: Vec<Pos2> = (0..=SAMPLES)
+            let param = |i: f64| t0 + (t1 - t0) * i / SAMPLES as f64;
+            let screen: Vec<(f64, Pos2)> = (0..=SAMPLES)
                 .filter_map(|i| {
-                    let t = t0 + (t1 - t0) * i as f64 / SAMPLES as f64;
-                    map.to_screen3(map.frame.to_local(curve.point(t)))
+                    let i = i as f64;
+                    let at = map.to_screen3(map.frame.to_local(curve.point(param(i))))?;
+                    Some((i, at))
                 })
                 .collect();
-            let d = screen
+            // Abstand und Stelle auf der Kurve selbst: Die Sehne läge bei einer Kurve auf einer
+            // runden Fläche im Körper.
+            let near = screen
                 .windows(2)
-                .map(|w| dist_to_segment(p, w[0], w[1]))
-                .fold(f32::INFINITY, f32::min);
-            if d <= PICK_RADIUS_PX && best.is_none_or(|(e, ..)| d < e) {
-                best = Some((d, f.id, c));
+                .map(|w| {
+                    let (d, t) = segment_distance_t(p, w[0].1, w[1].1);
+                    (d, w[0].0 + (w[1].0 - w[0].0) * f64::from(t))
+                })
+                .min_by(|a, b| a.0.total_cmp(&b.0));
+            if let Some((d, i)) = near
+                && d <= PICK_RADIUS_PX
+            {
+                found.push((d, f.id, c, curve.point(param(i))));
             }
         }
     }
-    best.map(|(_, s, c)| (s, c))
+    found.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let cuts = state.active_cuts();
+    found
+        .into_iter()
+        .find(|(.., at)| !covered_by_body(state, map, *at, cuts))
+        .map(|(_, s, c, _)| (s, c))
 }
 
 /// Bildschirmabstand des Punkts `p` von der Strecke `a`–`b`.
@@ -4199,8 +4357,8 @@ fn dist_to_segment(p: Pos2, a: Pos2, b: Pos2) -> f32 {
 }
 
 /// Was ein Klick mit „Projizieren“ auf `pick` projiziert: mit „Angegebene Elemente“ die Kante
-/// oder Fläche, mit „Körper“ deren ganzen Körper. Ebenen und Eckpunkte (Skizzen 6) projiziert
-/// es nicht: `None`.
+/// oder Fläche, mit „Körper“ deren ganzen Körper. Eine Konstruktions- oder BKS-Achse, eine Körperecke und
+/// ein Konstruktionspunkt werden selbst projiziert. Ebenen projiziert es nicht: `None`.
 pub fn project_target(pick: Pick, filter: ProjectFilter) -> Option<ProjectTarget> {
     Some(match (filter, pick) {
         (ProjectFilter::Entities, Pick::Edge(EdgeRef { body, edge })) => {
@@ -4211,6 +4369,18 @@ pub fn project_target(pick: Pick, filter: ProjectFilter) -> Option<ProjectTarget
         }
         (ProjectFilter::Bodies, Pick::Edge(EdgeRef { body, .. }))
         | (ProjectFilter::Bodies, Pick::Face(FaceRef { body, .. })) => ProjectTarget::Body(body),
+        (ProjectFilter::Entities, Pick::Axis(id)) => {
+            ProjectTarget::Axis(AxisPick::Construction(id))
+        }
+        (ProjectFilter::Entities, Pick::UcsPart(id, part)) => {
+            return crate::ucs_part::project_target(id, part);
+        }
+        (ProjectFilter::Entities, Pick::Vertex { body, edge, end }) => {
+            ProjectTarget::Point(PointPick::Vertex { body, edge, end })
+        }
+        (ProjectFilter::Entities, Pick::Point(id)) => {
+            ProjectTarget::Point(PointPick::Construction(id))
+        }
         (
             _,
             Pick::Plane(_)

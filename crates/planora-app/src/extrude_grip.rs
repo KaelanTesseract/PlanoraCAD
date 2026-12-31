@@ -6,15 +6,22 @@
 //! Fenster in sein Feld übernimmt. Zugmathematik, Fangen und Zeichnen sind die des
 //! Ebenen-Griffs ([`crate::plane_grip`]).
 
-use crate::plane_grip::{
-    ARROW_PX, GripDrag, GripShape, Map, PlaneGrip, dragged, grab, nearest, paint_one,
-};
+use crate::grip_set::{GripSet, paint_value};
+use crate::plane_grip::{ARROW_PX, GripDrag, GripShape, Map, dragged, grab, paint_one};
 use crate::state::AppState;
-use egui::{PointerButton, Pos2, Rect};
+use egui::{Pos2, Rect};
+use planora_i18n::tr;
 use planora_math::DVec3;
 
-/// Raster gezogener Längen (mm).
+pub use crate::grip_set::Pointer;
+
+/// Kleinste Länge, auf die ein Griff ein Maß zieht, das nicht 0 sein darf (mm). Gerastert wird auf
+/// den Schritt des Zooms ([`crate::plane_grip::drag_step_mm`]).
 pub const LENGTH_STEP: f64 = 0.1;
+/// So nah (in Pixeln) springt ein gezogener Abstand auf eine Körperhöhe.
+const LEVEL_CATCH_PX: f32 = 8.0;
+/// So genau trifft ein Abstand eine Körperhöhe (mm).
+const LEVEL_TOL: f64 = 1e-6;
 /// Raster gezogener Winkel (Grad).
 pub const ANGLE_STEP: f64 = 0.5;
 /// Abstand des Drehgriffs vom Ende der Extrusion zur Seite in Pixeln.
@@ -40,9 +47,12 @@ pub struct ExtrudeGripSpec {
     pub taper_handle: bool,
     /// Konuswinkel der Seite 1 in Grad (Wert des Drehgriffs).
     pub taper: f64,
+    /// Der Abstand rastet auf Höhen von Körperecken („Objektfang“). Ein Radius oder Fasenabstand
+    /// ist keine Lage im Raum: Dort gelten nur die runden Schritte.
+    pub catch: bool,
 }
 
-/// Ein gezogener Wert, schon auf 0,1 mm bzw. 0,5° gerastert.
+/// Ein gezogener Wert, schon auf den Schritt des Zooms bzw. 0,5° gerastert.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum GripMove {
     Side1(f64),
@@ -56,82 +66,14 @@ pub fn snap(v: f64, step: f64) -> f64 {
     if r == 0.0 { 0.0 } else { r }
 }
 
-/// Zeiger und Tasten eines Bildes.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Pointer {
-    pub down: bool,
-    pub pressed: bool,
-    pub pos: Option<Pos2>,
-    /// Rechte Maustaste in diesem Bild gedrückt.
-    pub secondary: bool,
-    /// Esc in diesem Bild (nicht beim Tippen in ein Feld).
-    pub esc: bool,
-}
-
-/// Die Griffe (Seite 1, Seite 2, Konuswinkel) und ihr Zustand zwischen den Bildern.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ExtrudeGrips {
-    pub spec: ExtrudeGripSpec,
-    grips: [Option<PlaneGrip>; 3],
-    /// Neuester gezogener Wert, den das Fenster noch nicht abgeholt hat.
-    pending: Option<GripMove>,
-    /// Ein Zug wurde mit Esc oder Rechtsklick abgebrochen (das Fenster stellt das Feld zurück).
-    cancelled: bool,
-}
+/// Die Griffe (0: Seite 1, 1: Seite 2, 2: Konuswinkel) und ihr Zustand zwischen den Bildern.
+pub type ExtrudeGrips = GripSet<ExtrudeGripSpec, GripMove, 3>;
 
 impl ExtrudeGrips {
     /// Griffe zur Lage `spec`; Zug und Zeigerzustand der Griffe bleiben, die schon da waren.
     pub fn follow(old: Option<ExtrudeGrips>, spec: ExtrudeGripSpec) -> ExtrudeGrips {
-        let prev = old.map(|o| o.grips).unwrap_or([None; 3]);
-        let mut grips = [None; 3];
-        for (i, slot) in grips.iter_mut().enumerate() {
-            if let Some(shape) = placeholder(&spec, i) {
-                *slot = Some(PlaneGrip::follow(prev[i], shape));
-            }
-        }
-        ExtrudeGrips {
-            spec,
-            grips,
-            pending: old.and_then(|o| o.pending),
-            cancelled: old.is_some_and(|o| o.cancelled),
-        }
-    }
-
-    /// Nimmt ein Griff den Zeiger (unter dem Zeiger oder im Zug)?
-    pub fn busy(&self) -> bool {
-        self.grips.iter().flatten().any(PlaneGrip::busy)
-    }
-
-    /// Zieht gerade ein Griff?
-    pub fn dragging(&self) -> bool {
-        self.grips.iter().flatten().any(|g| g.drag.is_some())
-    }
-
-    /// Der Griff, der gerade gezogen wird (0: Seite 1, 1: Seite 2, 2: Konuswinkel).
-    pub fn drag_index(&self) -> Option<usize> {
-        self.grips
-            .iter()
-            .position(|g| g.is_some_and(|g| g.drag.is_some()))
-    }
-
-    /// Hat Esc in diesem Bild nur einen Zug abgebrochen (das Fenster schließt darauf nicht)?
-    pub fn esc_taken(&self) -> bool {
-        self.grips.iter().flatten().any(|g| g.esc_taken)
-    }
-
-    /// Holt den neuesten gezogenen Wert ab.
-    pub fn take_move(&mut self) -> Option<GripMove> {
-        self.pending.take()
-    }
-
-    /// Holt ab, ob ein Zug abgebrochen wurde.
-    pub fn take_cancel(&mut self) -> bool {
-        std::mem::take(&mut self.cancelled)
-    }
-
-    /// Der Griff `i` (0: Seite 1, 1: Seite 2, 2: Konuswinkel), soweit es ihn gibt.
-    pub fn grip(&self, i: usize) -> Option<PlaneGrip> {
-        self.grips.get(i).copied().flatten()
+        let shapes = std::array::from_fn(|i| placeholder(&spec, i));
+        GripSet::with_shapes(old.as_ref(), spec, shapes)
     }
 }
 
@@ -235,14 +177,48 @@ fn shape_of(map: &Map, spec: &ExtrudeGripSpec, i: usize) -> Option<GripShape> {
 }
 
 /// Der gezogene Wert `v` des Griffs `i`, gerastert.
-fn move_of(i: usize, v: f64) -> GripMove {
+fn move_of(map: &Map, i: usize, shape: GripShape, v: f64) -> GripMove {
     match i {
-        0 => GripMove::Side1(snap(v, LENGTH_STEP)),
-        1 => GripMove::Side2(snap(v, LENGTH_STEP)),
+        0 => GripMove::Side1(map.stepped(shape, v)),
+        1 => GripMove::Side2(map.stepped(shape, v)),
         _ => GripMove::Taper(
             snap(v, ANGLE_STEP).clamp(-(TAPER_LIMIT - ANGLE_STEP), TAPER_LIMIT - ANGLE_STEP),
         ),
     }
+}
+
+/// Höhen der Ecken aller sichtbaren Körper über der Profilebene in Richtung der Seite `i`; die
+/// Profilebene selbst zählt nicht.
+fn levels<'a>(
+    state: &'a AppState,
+    spec: &'a ExtrudeGripSpec,
+    i: usize,
+) -> impl Iterator<Item = f64> + 'a {
+    let dir = if i == 0 { spec.dir } else { -spec.dir };
+    let bodies = state.bodies.iter().enumerate();
+    bodies
+        .filter(move |(j, _)| i < 2 && !state.is_body_hidden(*j))
+        .flat_map(|(_, b)| b.solid.vertices.iter())
+        .map(move |(_, p)| (p.point - spec.origin).dot(dir))
+        .filter(|h| h.abs() > LEVEL_TOL)
+}
+
+/// Objektfang des gezogenen Abstands `v` (E2-043): die nächste Körperhöhe, wenn sie auf dem
+/// Bildschirm höchstens [`LEVEL_CATCH_PX`] entfernt ist.
+fn caught_level(map: &Map, spec: &ExtrudeGripSpec, i: usize, v: f64) -> Option<f64> {
+    if i > 1 || !spec.catch {
+        return None;
+    }
+    let dir = if i == 0 { spec.dir } else { -spec.dir };
+    let reach = map.world_len(spec.origin + dir * v, dir, LEVEL_CATCH_PX)?;
+    let near = levels(map.state, spec, i).min_by(|a, b| (a - v).abs().total_cmp(&(b - v).abs()))?;
+    ((near - v).abs() <= reach).then(|| snap(near, LEVEL_TOL))
+}
+
+/// Steht der Abstand der Seite `i` genau auf einer Körperhöhe?
+fn on_level(state: &AppState, spec: &ExtrudeGripSpec, i: usize) -> bool {
+    let v = if i == 0 { Some(spec.side1) } else { spec.side2 };
+    v.is_some_and(|v| levels(state, spec, i).any(|h| (h - v).abs() <= LEVEL_TOL))
 }
 
 /// Winkel (Grad) des Bildschirmpunkts `q` um den Drehpunkt des Konusgriffs, gemessen gegen den
@@ -329,84 +305,24 @@ pub fn grip_input(
             state: &*state,
             rect,
         };
-        step(&map, &mut eg, hover, p)
+        eg.reshape(|spec, i| shape_of(&map, spec, i));
+        eg.step(
+            &map,
+            hover,
+            p,
+            |_, i, shape, q| grip_start(&map, i, shape, q),
+            |_, i, d, q| drag_value(&map, i, d, q),
+            |spec, i, d, v| {
+                let v = v * flip_sign(spec, i, d.shape);
+                match caught_level(&map, spec, i, v) {
+                    Some(h) if i == 0 => GripMove::Side1(h),
+                    Some(h) => GripMove::Side2(h),
+                    None => move_of(&map, i, d.shape, v),
+                }
+            },
+        )
     };
     state.extrude_grip = Some(eg);
-    found
-}
-
-fn step(map: &Map, eg: &mut ExtrudeGrips, hover: Option<Pos2>, p: Pointer) -> Option<GripMove> {
-    let spec = eg.spec;
-    for (i, g) in eg.grips.iter_mut().enumerate() {
-        if let Some(g) = g
-            && let Some(shape) = shape_of(map, &spec, i)
-        {
-            g.shape = shape;
-        }
-    }
-    let mut found = None;
-    let dragging = eg
-        .grips
-        .iter()
-        .position(|g| g.is_some_and(|g| g.drag.is_some()));
-    if let Some(i) = dragging {
-        let mut cancelled = false;
-        if let Some(g) = eg.grips[i].as_mut()
-            && let Some(d) = g.drag
-        {
-            if p.secondary || p.esc {
-                // Wie beim Ebenen-Griff: Esc oder Rechtsklick nimmt nur den Zug zurück.
-                g.drag = None;
-                g.moved = None;
-                g.esc_taken = p.esc;
-                cancelled = true;
-            } else if p.down {
-                if let Some(v) = p.pos.and_then(|q| drag_value(map, i, d, q))
-                    && v.is_finite()
-                    // Ein bloßer Klick ändert nichts: erst eine Bewegung setzt den Wert.
-                    && (v - d.start_value).abs() > 1e-9
-                {
-                    found = Some(move_of(i, v * flip_sign(&spec, i, d.shape)));
-                }
-            } else {
-                g.drag = None;
-            }
-        }
-        if cancelled {
-            eg.cancelled = true;
-            eg.pending = None;
-        }
-        // Die anderen Griffe warten, solange einer zieht.
-        for (j, g) in eg.grips.iter_mut().enumerate() {
-            if let Some(g) = g
-                && j != i
-            {
-                g.hot = false;
-            }
-        }
-    } else {
-        let near = hover.and_then(|q| nearest(map, &eg.grips, q));
-        for (j, g) in eg.grips.iter_mut().enumerate() {
-            if let Some(g) = g {
-                g.hot = near == Some(j);
-            }
-        }
-        if p.pressed
-            && let Some(j) = near
-            && let Some(q) = hover
-            && let Some(g) = eg.grips[j].as_mut()
-            && let Some(start) = grip_start(map, j, g.shape, q)
-        {
-            g.drag = Some(GripDrag {
-                start_value: g.shape.value(),
-                start,
-                shape: g.shape,
-            });
-        }
-    }
-    if found.is_some() {
-        eg.pending = found;
-    }
     found
 }
 
@@ -417,16 +333,8 @@ pub fn input(ui: &egui::Ui, rect: Rect, state: &mut AppState, hover: Option<Pos2
     if state.extrude_grip.is_none() {
         return false;
     }
-    let typing = crate::viewport::typing(ui.ctx());
-    let p = ui.input(|i| Pointer {
-        down: i.pointer.primary_down(),
-        pressed: i.pointer.primary_pressed(),
-        pos: i.pointer.latest_pos(),
-        secondary: i.pointer.button_pressed(PointerButton::Secondary),
-        esc: i.key_pressed(egui::Key::Escape) && !typing,
-    });
-    grip_input(state, rect, hover, p);
-    state.extrude_grip.as_ref().is_some_and(ExtrudeGrips::busy)
+    grip_input(state, rect, hover, Pointer::read(ui));
+    state.extrude_grip.as_ref().is_some_and(|g| g.busy())
 }
 
 /// Zeichnet die Griffe (über der Szene).
@@ -443,18 +351,15 @@ pub fn paint(painter: &egui::Painter, rect: Rect, state: &AppState) {
             paint_one(painter, rect, state, g);
         }
     }
-    // Beim Ziehen die Zahl am Zeiger.
     if let Some(i) = eg.drag_index()
         && let Some(text) = value_label(&eg.spec, i)
-        && let Some(p) = painter.ctx().input(|i| i.pointer.latest_pos())
     {
-        // Farben wie beim Maßtext (Theme), damit die Zahl in hell und dunkel lesbar bleibt.
-        let col = crate::theme::sketch_colors(state.dark);
-        let galley = painter.layout_no_wrap(text, egui::FontId::proportional(14.0), col.text);
-        let at = p + egui::vec2(16.0, -26.0);
-        let bg = Rect::from_min_size(at, galley.size()).expand(4.0);
-        painter.rect_filled(bg, 4.0, col.label_bg);
-        painter.galley(at, galley, col.text);
+        // Wie in Fusion „Objektfang: 20“ (E2-043).
+        let text = match i < 2 && eg.spec.catch && on_level(state, &eg.spec, i) {
+            true => tr!("grip-object-snap", value = text),
+            false => text,
+        };
+        paint_value(painter, state, text);
     }
 }
 

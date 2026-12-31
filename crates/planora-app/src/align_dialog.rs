@@ -20,7 +20,7 @@ use planora_feature::{
     SnapRef, align_frame, angle_allowed, check_align_sides,
 };
 use planora_i18n::tr;
-use planora_kernel::{Edge, Id, Solid, Vertex};
+use planora_kernel::{Curve, Edge, Id, Solid, Surface, Vertex};
 use planora_math::DMat4;
 use planora_render::Pick;
 
@@ -36,7 +36,7 @@ use crate::snap_pick::{
     SnapHit, SnapPick, face_snap_at, on_ucs_center, only_too_late, snap_candidates,
 };
 use crate::state::{AppState, PickFilter};
-use crate::step_edit::{StepEdit, any_later, body_lost};
+use crate::step_edit::{StepEdit, StepWindow as _, any_later, body_lost};
 use crate::ucs_dialog::describe_snap;
 
 /// Fangweite für Ecken, Kanten und Fangpunkte in Bildpunkten (F9).
@@ -68,6 +68,8 @@ struct Spot {
     snap: Option<SnapHit>,
     /// Fangpunkte, die die Ansicht dazu zeigt.
     shown: Arc<[SnapHit]>,
+    /// `snap` gilt für das ganze `pick`, nicht nur neben dem Punkt.
+    whole: bool,
 }
 
 /// Eine Auswahl und der Körper, an dem sie liegt (`None`: Ursprung, Skizzen- und
@@ -156,15 +158,67 @@ fn spot_at(state: &AppState, cursor: Vec2, viewport: Vec2, slot: AlignSlot) -> O
     };
     if let Some(pick) = point {
         let shown = snap_candidates(state, &pick).into();
-        let snap = None;
-        return Some(Spot { pick, snap, shown });
+        return Some(Spot {
+            pick,
+            snap: None,
+            shown,
+            whole: false,
+        });
     }
     let pick = find(PickFilter::GEOMETRY)?;
-    let (shown, snap) = match &pick {
-        Pick::Face(f) => face_snap_at(state, *f, cursor, viewport, ALIGN_CATCH_PX),
-        _ => Default::default(),
+    let mut spot = Spot {
+        pick,
+        snap: None,
+        shown: Default::default(),
+        whole: false,
     };
-    Some(Spot { pick, snap, shown })
+    match &pick {
+        Pick::Face(f) if !is_free_form(state, *f) => {
+            (spot.shown, spot.snap) = face_snap_at(state, *f, cursor, viewport, ALIGN_CATCH_PX);
+        }
+        Pick::Edge(e) if is_ellipse(state, e.body, e.edge) => {
+            spot.shown = snap_candidates(state, &pick).into();
+        }
+        _ => {}
+    }
+    if spot.snap.is_none() {
+        spot.snap = only_snap(state, &pick);
+        spot.whole = spot.snap.is_some();
+    }
+    Some(spot)
+}
+
+/// Kugel, Ring und ovale Kante haben wie in Fusion einen einzigen Fangpunkt, ihre Mitte: Er gilt,
+/// wo immer man sie anklickt (T-B21). Ein Ellipsenbogen hat keine Mitte.
+fn only_snap(state: &AppState, pick: &Pick) -> Option<SnapHit> {
+    let round = match pick {
+        Pick::Face(f) => matches!(
+            surface_of(state, *f),
+            Some(Surface::Sphere { .. } | Surface::Torus { .. })
+        ),
+        Pick::Edge(e) => is_ellipse(state, e.body, e.edge),
+        _ => false,
+    };
+    if !round {
+        return None;
+    }
+    let hits = snap_candidates(state, pick);
+    <[SnapHit; 1]>::try_from(hits).ok().map(|[hit]| hit)
+}
+
+fn surface_of(state: &AppState, f: planora_render::FaceRef) -> Option<&Surface> {
+    let body = state.bodies.get(f.body)?;
+    Some(&body.solid.faces.get(f.face)?.surface)
+}
+
+/// Eine Freiformfläche hat wie in Fusion keinen Fangpunkt (T-B21).
+fn is_free_form(state: &AppState, f: planora_render::FaceRef) -> bool {
+    matches!(surface_of(state, f), Some(Surface::Nurbs(_)))
+}
+
+fn is_ellipse(state: &AppState, body: usize, edge: Id<Edge>) -> bool {
+    let edge = state.bodies.get(body).and_then(|b| b.solid.edges.get(edge));
+    edge.is_some_and(|e| matches!(e.curve, Curve::Ellipse { .. }))
 }
 
 /// Die Nähte eines Körpers: Punkte, an denen eine geschlossene Kante (Kreis, Ellipse) beginnt und
@@ -196,6 +250,8 @@ fn choice_of(state: &AppState, pick: Pick, snap: Option<&SnapHit>) -> Result<Cho
     }
     let on = body.and_then(|j| state.bodies.get(j));
     let source = on.map(|b| b.source);
+    let only = snap.is_none().then(|| only_snap(state, &pick)).flatten();
+    let snap = snap.or(only.as_ref());
     let at = match (pick, on) {
         (Pick::Face(f), Some(b)) => match snap {
             Some(hit) => snap_choice(&hit.snap),
@@ -204,10 +260,13 @@ fn choice_of(state: &AppState, pick: Pick, snap: Option<&SnapHit>) -> Result<Cho
                 AlignRef::Face(face.map_err(raw)?)
             }
         },
-        (Pick::Edge(e), Some(b)) => {
-            let edge = planora_feature::EdgeRef::from_edge(&b.solid, e.edge, tol);
-            AlignRef::Edge(edge.map_err(raw)?)
-        }
+        (Pick::Edge(e), Some(b)) => match snap {
+            Some(hit) => snap_choice(&hit.snap),
+            None => {
+                let edge = planora_feature::EdgeRef::from_edge(&b.solid, e.edge, tol);
+                AlignRef::Edge(edge.map_err(raw)?)
+            }
+        },
         _ => {
             // Ecke, Skizzenpunkt, Konstruktionspunkt, Ursprung eines BKS: der eine Fangpunkt.
             let hit = snap_candidates(state, &pick).into_iter().next();
@@ -645,8 +704,16 @@ impl AlignDialog {
 
     /// Zeigt das Fenster; `true`, solange es offen bleiben soll.
     pub fn show(&mut self, ctx: &egui::Context, state: &mut AppState) -> bool {
+        if self.poll(state) {
+            AlignDialog::finish(state);
+            return false;
+        }
+        // Rechnet der Schritt noch, ist das Fenster gesperrt ([`crate::background`]).
+        let busy = crate::background::running(state);
         let before = state.move_preview.clone();
-        let _ = self.sync(state);
+        if !busy {
+            let _ = self.sync(state);
+        }
         crate::move_dialog::request_preview_frame(ctx, state, before.as_ref());
         let mut open = true;
         let (mut ok, mut cancel) = (false, false);
@@ -656,6 +723,9 @@ impl AlignDialog {
             .id(egui::Id::unique("align_dialog"))
             .open(&mut open)
             .show(ctx, |ui| {
+                if busy {
+                    ui.disable();
+                }
                 // Abgedockt kann die Closure mehrmals je Bild laufen: Ergebnisse neu sammeln.
                 ok = false;
                 cancel = false;
@@ -663,7 +733,7 @@ impl AlignDialog {
                 self.rows(ui, state);
                 let ready = self.ready(state);
                 ui.add_space(6.0);
-                ui.horizontal(|ui| {
+                crate::dialog::button_row(ui, |ui| {
                     let button = egui::Button::new(tr!("common-ok"));
                     let button = ui.add_enabled(ready, button);
                     ok = button.clicked();
@@ -677,8 +747,14 @@ impl AlignDialog {
                 ok |= enter;
                 cancel |= esc;
             });
+        if busy && open {
+            if cancel {
+                crate::background::cancel(state);
+            }
+            return true;
+        }
         let keep = if ok {
-            self.ok(state).is_err()
+            !self.run(state)
         } else {
             let editing = self.editing();
             open && !cancel && editing.is_none_or(|id| state.document.feature(id).is_some())
@@ -758,6 +834,10 @@ fn frame_error(state: &AppState, r: &AlignRef) -> Option<Msg> {
 /// Eingaben der Ansicht, solange das Fenster offen ist: hervorheben, was der Klick nähme, und ihn
 /// nehmen.
 pub(crate) fn view_input(response: &egui::Response, rect: egui::Rect, state: &mut AppState) {
+    // Rechnet „OK“ gerade ([`crate::background`]), nimmt das Fenster nichts an.
+    if crate::background::running(state) {
+        return;
+    }
     let Some(mut dialog) = state.align_dialog.take() else {
         return;
     };
@@ -804,9 +884,19 @@ fn show_spot(state: &mut AppState, spot: Option<&(Spot, Result<Choice, Msg>)>, p
     if let Some((spot, _)) = spot.filter(|_| points) {
         marks.hits = Arc::clone(&spot.shown);
     }
+    // Eine Freiformfläche leuchtet wie in Fusion auf, obwohl sie nichts zum Ausrichten hat.
+    if let Some((Spot { pick, .. }, Err(_))) = spot
+        && let Pick::Face(f) = pick
+        && is_free_form(state, *f)
+    {
+        hover = Some(*pick);
+    }
     if let Some((spot, Ok(_))) = spot {
         match (&spot.snap, &spot.pick) {
-            (Some(hit), _) => marks.hover = Some(hit.clone()),
+            (Some(hit), pick) => {
+                marks.hover = Some(hit.clone());
+                hover = spot.whole.then_some(*pick);
+            }
             (None, pick) => {
                 hover = Some(*pick);
                 // Ein Punkt ist sein eigener Fangpunkt.
@@ -857,5 +947,19 @@ impl AppState {
             self.set_body_selection(vec![body]);
         }
         self.align_request = true;
+    }
+}
+
+impl crate::step_edit::StepWindow for AlignDialog {
+    fn confirm(&mut self, state: &mut AppState) -> Result<Vec<BodyRef>, String> {
+        self.ok(state)
+    }
+
+    fn error_slot(&mut self) -> &mut Option<Msg> {
+        &mut self.error
+    }
+
+    fn step_edit(&mut self) -> Option<&mut StepEdit> {
+        self.editing.as_mut()
     }
 }

@@ -739,20 +739,22 @@ fn adding_a_top_view_sits_below_front_in_first_angle() {
     // Isometrisch: ins leere Viertel rechts unten neben „Vorne“ (Erstwinkel), ab (218,5, 65).
     // Der freie Bereich (14,14…289,93 × 46,67…197,98) lässt dort nur 71,4 × 18,3 mm; die
     // Isometrie (113,1 × 98,0 bei 1:1, 56,6 × 49,0 bei 1:2) passt weder in 1:1 noch eine Stufe
-    // kleiner. Nach bestem Wissen: 1:1, bündig in der Ecke rechts unten des freien Bereichs.
+    // kleiner. Sie weicht in 1:2 an die nächste freie Stelle aus.
     let iso = drawing_view::add_view(&mut st, ViewKind::Isometric).unwrap();
     let v = st.document.drawing(d).unwrap().view(iso).unwrap().clone();
     assert_eq!(v.parent, None);
-    assert_eq!(v.scale, s(1, 1));
+    assert_eq!(v.scale, s(1, 2));
     let Placement::Free { x, y } = v.placement else {
         panic!("frei");
     };
     let (iw, ih) = estimate_view_size(&st.bodies, ViewKind::Isometric);
-    assert!(
-        (x - (289.928_571_428_571 - iw / 2.0)).abs() < 1e-9
-            && (y - (46.671_428_571_429 + ih / 2.0)).abs() < 1e-9,
-        "({x}, {y})"
-    );
+    let (iw, ih) = (iw / 2.0, ih / 2.0);
+    // Über „Links“ (bis y = 125) fehlt die Höhe für die Isometrie und 10 mm Lücke; die nächste
+    // Stelle ist links von „Vorne“ (ab x = 98,5).
+    let free = drawing_view::placement_layout(&st, st.document.drawing(d).unwrap()).free;
+    assert!(free.1.y - 125.0 < ih + 10.0, "{free:?}");
+    assert!((x - (88.5 - iw / 2.0)).abs() < 1e-6, "({x}, {y})");
+    assert!((y - (free.0.y + ih)).abs() < 1e-6, "({x}, {y})");
 
     // Gewählte Normansicht ist die Ausgangsansicht; gleiche Art zweimal erlaubt.
     st.drawing_ui.selected_view = Some(top);
@@ -765,11 +767,12 @@ fn adding_a_top_view_sits_below_front_in_first_angle() {
         .unwrap()
         .clone();
     assert_eq!(v.parent, Some(top));
-    // Von „Oben“ aus liegt „Vorne“ im Erstwinkel darüber: 60/2 + 20 + 40/2.
-    assert_eq!(v.placement, Placement::Aligned { distance: 70.0 });
+    // Von „Oben“ aus liegt „Vorne“ im Erstwinkel darüber: 60/2 + 20 + 40/2 = 70. Dort steht schon
+    // „Vorne“, die zweite rückt dahinter: + 40/2 + 10 + 40/2 (mit 20 mm Lücke ragte sie hinaus).
+    assert_eq!(v.placement, Placement::Aligned { distance: 120.0 });
     block(&mut st);
     let f2 = line_center(&st, d, "Vorne 2");
-    assert!((f2 - DVec2::new(148.5, 105.0)).length() < 1e-6, "{f2:?}");
+    assert!((f2 - DVec2::new(148.5, 155.0)).length() < 1e-6, "{f2:?}");
 
     // Gewählte isometrische Ansicht: Ausgangsansicht ist die Grundansicht.
     st.drawing_ui.selected_view = Some(iso);
@@ -1247,6 +1250,234 @@ fn pending_progress_bar_shows_the_fraction() {
         (bar.1.width() - 0.25 * bar.0.width()).abs() < 0.5,
         "{bar:?}"
     );
+}
+
+fn silent_until_cancel(_: &[DrawBody], _: ViewKind, p: &Progress) -> Result<ViewLines, DrawError> {
+    p.set_total(1);
+    while !p.is_cancelled() {
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    Err(DrawError::Cancelled)
+}
+
+/// Handtest dev.10, Teil 3: Bei einem Körper gibt es keinen Zwischenstand; „0 %“ bis zum Schluss
+/// wäre falsch.
+#[test]
+fn a_view_without_known_progress_shows_no_number() {
+    let mut st = box_state();
+    st.drawing_ui.set_compute(silent_until_cancel);
+    with_front(&mut st);
+    let mut h = Harness::new();
+    h.idle(&mut st);
+    let shot = h.idle(&mut st);
+    assert!(shot.text.contains("wird berechnet …"), "{}", shot.text);
+    assert!(!shot.text.contains("0 %"), "{}", shot.text);
+}
+
+/// Handtest dev.10: Eine lange rechnende Ansicht lässt sich auf dem Blatt abbrechen und danach neu
+/// berechnen.
+#[test]
+fn a_computing_view_can_be_cancelled_and_restarted_on_the_sheet() {
+    let mut st = box_state();
+    st.drawing_ui.set_compute(wait_for_cancel);
+    let (id, front) = with_front(&mut st);
+    let mut h = Harness::new();
+    h.idle(&mut st);
+    let kind = st.document.drawing(id).unwrap().view(front).unwrap().kind;
+    let progress = st.drawing_ui.progress_of(kind).expect("rechnet");
+    h.idle(&mut st);
+    let button = |shot: &Shot, text: &str| {
+        let t = shot.texts.iter().find(|t| t.text == text);
+        t.unwrap_or_else(|| panic!("„{text}“ fehlt: {}", shot.text))
+            .rect
+    };
+    let cancel = button(&h.idle(&mut st), "Abbrechen");
+    h.click(&mut st, cancel.center());
+    assert!(progress.is_cancelled(), "Rechnung beendet");
+    let shot = h.idle(&mut st);
+    assert!(shot.text.contains("Abgebrochen."), "{}", shot.text);
+    assert_eq!(st.drawing_ui.spawned(), 1, "nicht von selbst neu");
+    assert!(st.drawing_ui.progress_of(kind).is_none());
+
+    let again = button(&shot, "Neu berechnen");
+    h.click(&mut st, again.center());
+    h.idle(&mut st);
+    assert_eq!(st.drawing_ui.spawned(), 2);
+    assert!(st.drawing_ui.progress_of(kind).is_some());
+}
+
+/// Handtest dev.10, Teil 4: Bei einer kleinen Ansicht war „wird berechnet …“ umbrochen und
+/// abgeschnitten.
+#[test]
+fn a_small_computing_view_keeps_text_and_button_readable() {
+    for compute in [
+        silent_until_cancel as fn(&[DrawBody], ViewKind, &Progress) -> _,
+        wait_for_cancel,
+    ] {
+        let mut st = box_state();
+        st.drawing_ui.set_compute(compute);
+        let d = st
+            .document
+            .add_drawing("Blatt 1", A4_QUER, Projection::First)
+            .unwrap();
+        // Oben am Blattrand, in der Mitte und unten in der Ecke.
+        let places = [(20.0, 200.0), (148.5, 105.0), (290.0, 5.0)];
+        for (x, y) in places {
+            let at = Placement::Free { x, y };
+            let doc = &mut st.document;
+            doc.add_view(d, ViewKind::Front, s(1, 50), at, None)
+                .unwrap();
+        }
+        st.drawing_ui.open(d);
+        let mut h = Harness::new();
+        h.idle(&mut st);
+        std::thread::sleep(Duration::from_millis(50));
+        h.idle(&mut st);
+        let shot = h.idle(&mut st);
+        let l = h.layout();
+        assert_eq!(l.views.len(), 3);
+        for v in &l.views {
+            assert!(v.rect.width() < 100.0, "klein: {:?}", v.rect);
+            let near = |t: &&Seen| (t.rect.center() - v.rect.center()).length() < 90.0;
+            let find = |text: &str| -> Rect {
+                let mut all = shot.texts.iter().filter(|t| t.text.starts_with(text));
+                all.find(near).unwrap_or_else(|| panic!("{text}")).rect
+            };
+            let text = find("wird berechnet …");
+            assert!(text.height() < 25.0, "eine Zeile: {text:?}");
+            let button = find("Abbrechen");
+            assert!(!text.intersects(button), "{text:?} {button:?}");
+            for r in [text, button] {
+                assert!(l.canvas.contains_rect(r), "{r:?} in {:?}", l.canvas);
+            }
+            let clips = shot.clips.iter();
+            let mut clips = clips.filter(|(t, _)| t.starts_with("wird berechnet …"));
+            assert!(clips.all(|(_, c)| c.contains_rect(text) || !c.intersects(text)));
+        }
+    }
+}
+
+/// Nachprüfung dev.10: Bei 1:50 kreuzten sich die Rahmen von sieben rechnenden Ansichten, und der
+/// gemeinsame Hinweis nannte nicht, für welche er gilt.
+#[test]
+fn frames_of_small_computing_views_stay_apart_and_keep_their_names() {
+    let mut st = box_state();
+    st.drawing_ui.set_compute(silent_until_cancel);
+    let d = st
+        .document
+        .add_drawing("Blatt 1", A4_QUER, Projection::First)
+        .unwrap();
+    let places = [
+        (ViewKind::Front, 100.0, 100.0),
+        (ViewKind::Left, 122.0, 100.0),
+        (ViewKind::Right, 78.0, 100.0),
+        (ViewKind::Back, 144.0, 100.0),
+        (ViewKind::Top, 100.0, 78.0),
+        (ViewKind::Bottom, 100.0, 122.0),
+        (ViewKind::Isometric, 122.0, 78.0),
+    ];
+    for (kind, x, y) in places {
+        let at = Placement::Free { x, y };
+        st.document.add_view(d, kind, s(1, 50), at, None).unwrap();
+    }
+    st.drawing_ui.open(d);
+    let mut h = Harness::new();
+    h.idle(&mut st);
+    let shot = h.idle(&mut st);
+    let layout = h.layout();
+    for (i, a) in layout.views.iter().enumerate() {
+        for b in &layout.views[i + 1..] {
+            assert!(!a.rect.intersects(b.rect), "{:?} auf {:?}", a.rect, b.rect);
+        }
+    }
+    for name in ["Vorne", "Links", "Rechts", "Hinten", "Oben", "Unten"] {
+        let shown = shot.texts.iter().filter(|t| t.text.contains(name)).count();
+        assert_eq!(shown, 1, "{name}");
+    }
+}
+
+/// Handtest dev.10, Teil 6: Auf einem stark verkleinerten Blatt lagen „wird berechnet …“ und
+/// „Abbrechen“ benachbarter Ansichten übereinander.
+#[test]
+fn neighbouring_small_computing_views_share_one_note() {
+    for compute in [
+        silent_until_cancel as fn(&[DrawBody], ViewKind, &Progress) -> _,
+        wait_for_cancel,
+    ] {
+        let mut st = box_state();
+        st.drawing_ui.set_compute(compute);
+        let d = st
+            .document
+            .add_drawing("Blatt 1", A4_QUER, Projection::First)
+            .unwrap();
+        // Vier Ansichten dicht beieinander, eine allein in der Ecke.
+        let places = [
+            (ViewKind::Front, 100.0, 100.0),
+            (ViewKind::Left, 122.0, 100.0),
+            (ViewKind::Right, 78.0, 100.0),
+            (ViewKind::Top, 100.0, 78.0),
+            (ViewKind::Isometric, 280.0, 195.0),
+        ];
+        for (kind, x, y) in places {
+            let at = Placement::Free { x, y };
+            let doc = &mut st.document;
+            doc.add_view(d, kind, s(1, 50), at, None).unwrap();
+        }
+        st.drawing_ui.open(d);
+        let mut h = Harness::new();
+        h.idle(&mut st);
+        std::thread::sleep(Duration::from_millis(50));
+        let shot = h.idle(&mut st);
+        let found = |shot: &Shot, starts: &[&str]| -> Vec<(String, Rect)> {
+            let hit = |t: &&Seen| starts.iter().any(|s| t.text.contains(s));
+            let all = shot.texts.iter().filter(hit);
+            all.map(|t| (t.text.clone(), t.rect)).collect()
+        };
+        let apart = |all: &[(String, Rect)]| {
+            for (i, a) in all.iter().enumerate() {
+                for b in &all[i + 1..] {
+                    assert!(!a.1.intersects(b.1), "{a:?} auf {b:?}");
+                }
+            }
+        };
+        let seen = found(&shot, &["wird berechnet …", "Abbrechen"]);
+        apart(&seen);
+        let cancels = found(&shot, &["Abbrechen"]);
+        assert_eq!(cancels.len(), 2, "Gruppe und Einzelne: {seen:?}");
+        assert_eq!(seen.len(), 4, "{seen:?}");
+        for (_, r) in &seen {
+            assert!(h.layout().canvas.contains_rect(*r), "{r:?}");
+        }
+        // „Abbrechen“ der Gruppe beendet alle vier, die einzelne rechnet weiter.
+        let left = |a: &&(String, Rect), b: &&(String, Rect)| a.1.left().total_cmp(&b.1.left());
+        let group = cancels.iter().min_by(left).unwrap().1;
+        h.click(&mut st, group.center());
+        let shot = h.idle(&mut st);
+        for (kind, ..) in places {
+            let runs = st.drawing_ui.progress_of(kind).is_some();
+            assert_eq!(runs, kind == ViewKind::Isometric, "{kind:?}");
+        }
+        apart(&found(
+            &shot,
+            &["Neu berechnen", "Abbrechen", "wird berechnet …"],
+        ));
+        // Ohne den Text brauchen die Knöpfe weniger Platz und gelten für weniger Ansichten.
+        let mut shot = shot;
+        let mut clicks = 0;
+        while let Some((_, again)) = found(&shot, &["Neu berechnen"]).first() {
+            h.click(&mut st, again.center());
+            shot = h.idle(&mut st);
+            apart(&found(
+                &shot,
+                &["Neu berechnen", "Abbrechen", "wird berechnet …"],
+            ));
+            clicks += 1;
+            assert!(clicks < 5);
+        }
+        for (kind, ..) in places {
+            assert!(st.drawing_ui.progress_of(kind).is_some(), "{kind:?}");
+        }
+    }
 }
 
 /// Einheitswürfel als Netz.

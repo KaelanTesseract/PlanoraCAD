@@ -20,7 +20,21 @@ Manche Virenprogramme prüfen eine neue Programmdatei erst eine Weile oder halte
 2. Zeigt das Programm nur den Knopf „Download-Seite öffnen“? Dann wurde es nicht mit dem Installer installiert, zum Beispiel direkt aus dem Bauordner gestartet. Lade `planoracad-setup-x64.exe` von der [Seite der Veröffentlichungen](https://github.com/KaelanTesseract/PlanoraCAD/releases) und installiere es.
 3. Klappt es trotzdem nicht? Das Programm schreibt den Verlauf in die Datei `planoracad-update.log` im Temp-Ordner. Drück die Windows-Taste und R, tipp `%TEMP%` ein und such die Datei. Lade danach den neuen Installer von der Release-Seite und führ ihn selbst aus. Er ersetzt die alte Version; deine Projekte und Einstellungen bleiben erhalten.
 
-Unter Linux (selbst gebaut) gibt es keine Updates über das Programm. Dort lädst du neue Versionen von Hand herunter.
+Unter Ubuntu (selbst gebaut) gibt es keine Updates über das Programm. Dort holst du den neuen Quellcode von Hand und baust das Programm neu, siehe [README](../README.md#unter-ubuntu).
+
+## Eine Datei lässt sich nicht öffnen: „mit einer neueren Programmversion erstellt“
+
+Die Datei enthält etwas, das deine Version noch nicht kennt. Projekte mit neuen Funktionen aus 0.0.2-dev.10, zum Beispiel einer Bohrung oder einer Schale, lassen sich in 0.0.2-dev.9 nicht öffnen. Nimm die neuere Version. Sichere wichtige Projekte vor einem Update.
+
+## Nach dem Update sieht ein altes Projekt anders aus
+
+Einige Schritte rechnen jetzt genauer. Eine Rundung, die bisher einen Fehler zeigte, kann jetzt gelingen. Ein Körper mit einem versteckten Fehler kann jetzt abgelehnt werden. Was sich genau ändern kann, steht in den [Änderungen](../CHANGELOG.md) unter „Hinweise zu alten Dateien“.
+
+Schau in der Zeitleiste nach dem Schritt mit der Meldung und öffne ihn mit einem Doppelklick. Über „Projekte“ kannst du auch zu einer früheren Version zurückgehen.
+
+## Eine Rechnung dauert sehr lange
+
+Unten steht „Wird berechnet …“. Mit „Abbrechen“ oder Esc hörst du auf, und das Dokument bleibt, wie es war. Lange dauern vor allem modellierte Gewinde mit vielen Gängen, auch in der Zeichnung. Brauchst du die echten Gänge nicht, nimm bei „Bohrung“ oder „Gewinde“ den Haken „Modelliert“ heraus.
 
 ## Etwas anderes?
 

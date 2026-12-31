@@ -549,7 +549,7 @@ fn origin_axes_are_offered() {
 fn dragging_the_count_stops_at_the_limit() {
     let (mut rig, _) = open(Action::PatternRect);
     pattern(&mut rig).set_text(FieldKey::Anzahl1, "9");
-    pattern(&mut rig).set_text(FieldKey::Anzahl2, "100");
+    pattern(&mut rig).set_text(FieldKey::Anzahl2, "1000");
     look(&mut rig);
     rig.settle();
     let mut form = pattern(&mut rig).clone();
@@ -565,7 +565,7 @@ fn dragging_the_count_stops_at_the_limit() {
     form.publish(s);
     let g = s.pattern_grip.as_ref().expect("der Zug hält");
     assert!(g.dragging());
-    assert_eq!(g.spec.counts[0].unwrap().count, 9, "900 / 100");
+    assert_eq!(g.spec.counts[0].unwrap().count, 10, "10 000 / 1000");
 }
 
 #[test]

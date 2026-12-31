@@ -620,8 +620,8 @@ fn the_exact_quadric_flag_stays_true() {
     }
 }
 
-/// F6: Verrunden lehnt elliptische Flächen benannt ab, aber nur an der Kante und an ihren Ecken.
-/// Eine elliptische Fläche anderswo am Körper stört nicht.
+/// Eine elliptische Fläche anderswo am Körper stört eine Rundung nicht. Ihre eigenen Kanten lassen
+/// sich seit den Restpunkten vor dev.10 (Aufgabe 5.1) auch runden, siehe `blend_oval`.
 #[test]
 fn an_elliptic_face_elsewhere_does_not_block_a_fillet() {
     let block = make_box(v(30.0, 20.0, 10.0), &TOL).unwrap();
@@ -669,8 +669,27 @@ fn an_elliptic_face_elsewhere_does_not_block_a_fillet() {
     // Der Zylinder beginnt 9 mm neben der Kante: Reicht die Rundung hinein, entsteht kein Körper.
     let top = |e: &Edge| line(e, DVec3::Y) && e.curve.point(e.t0).z > 9.0;
     assert!(blend(9.5, &top).is_err());
-    match blend(2.0, &|e| e.curve.kind() == CurveKind::Ellipse) {
-        Err(BlendError::Unsupported(m)) => assert!(m.contains("Elliptischer Zylinder"), "{m}"),
+    let oval = |z: f64| {
+        move |e: &Edge| {
+            e.curve.kind() == CurveKind::Ellipse && (e.curve.point(e.t0).z - z).abs() < 1e-9
+        }
+    };
+    let foot = blend(2.0, &oval(10.0)).unwrap().solid;
+    K.validate(&foot).unwrap();
+    // Zwickelfläche mal Weg ihres Schwerpunkts um das Oval 12 × 6.
+    let n = 720;
+    let around: f64 = (0..n)
+        .map(|i| {
+            let (s, c) = (2.0 * PI * i as f64 / n as f64).sin_cos();
+            (6.0 * s).hypot(3.0 * c) * 2.0 * PI / n as f64
+        })
+        .sum();
+    let centroid = 2.0 * (10.0 - 3.0 * PI) / (3.0 * (4.0 - PI));
+    let want = volume(&body) + (4.0 - PI) * (around + 2.0 * PI * centroid);
+    assert!((volume(&foot) - want).abs() < 1e-6 * want);
+    // Oben ist die Spitze des Ovals enger (3²/6 = 1,5) als der Radius.
+    match blend(2.0, &oval(16.0)) {
+        Err(BlendError::RadiusAboveOval { limit, .. }) => assert!((limit - 1.5).abs() < 1e-6),
         other => panic!("{other:?}"),
     }
 }

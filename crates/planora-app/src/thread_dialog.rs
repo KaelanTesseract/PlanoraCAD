@@ -98,6 +98,7 @@ impl ThreadForm {
         state.reload_threads();
         let mut f = ThreadForm::blank(state, false);
         f.choice.propose(DEFAULT_DIAMETER);
+        f.choice.modeled = state.thread_memory.modeled();
         if let Some(kept) = state.thread_memory.size() {
             f.remember = true;
             if size_of(&state.thread_library, kept.standard, &kept.designation).is_some() {
@@ -524,6 +525,9 @@ impl FaceWindow for ThreadForm {
     }
 
     fn done(&self, state: &AppState) {
+        if self.editing.is_none() {
+            state.thread_memory.set_modeled(self.choice.modeled);
+        }
         // Beim Bearbeiten bleibt eine gemerkte Größe, wenn der Haken nicht gesetzt ist.
         if self.editing.is_none() || self.remember {
             let kept = || KeptThread {

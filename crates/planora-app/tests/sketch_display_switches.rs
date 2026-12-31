@@ -501,10 +501,10 @@ fn switch_does_not_end_sketch() {
     assert_eq!(w.active_tab().history().undo_len(), len);
 }
 
-/// Schlussprüfung: Bei offener Skizze nimmt Strg+Z nur die Zeichenschritte zurück; ein Haken steht
-/// im Dokumentverlauf und kommt erst nach dem Beenden der Skizze zurück.
+/// Handtest dev.10, Teil 3: Jede Handlung ist ein eigener Schritt in der Reihenfolge, in der sie
+/// geschah. Ein Haken der Anzeigeoptionen kommt darum auch bei offener Skizze mit Strg+Z zurück.
 #[test]
-fn undo_with_open_sketch_leaves_the_switch_until_the_sketch_ends() {
+fn undo_with_open_sketch_takes_the_switch_back() {
     let mut w = Workspace::new(None, Config::default());
     let id = {
         let s = &mut w.active_tab_mut().state;
@@ -518,19 +518,16 @@ fn undo_with_open_sketch_leaves_the_switch_until_the_sketch_ends() {
     commands::run_action(&mut w, Action::SketchShowPoints);
     w.observe_history(false);
     assert!(!w.active_tab().state.document.sketch_display(id).points);
-    let _ = w.active_tab_mut().undo();
-    w.observe_history(false);
-    assert!(
-        !w.active_tab().state.document.sketch_display(id).points,
-        "Strg+Z bei offener Skizze lässt den Haken stehen"
-    );
-    w.active_tab_mut().state.close_sketch();
-    w.observe_history(false);
     w.active_tab_mut().undo().unwrap();
+    w.observe_history(false);
     assert!(
         w.active_tab().state.document.sketch_display(id).points,
-        "nach dem Beenden nimmt Rückgängig den Haken zurück"
+        "Strg+Z nimmt den Haken zurück"
     );
+    assert!(w.active_tab().state.sketch_session.is_some());
+    w.active_tab_mut().redo().unwrap();
+    w.observe_history(false);
+    assert!(!w.active_tab().state.document.sketch_display(id).points);
 }
 
 /// Fix-Runde 1: Mit „Punkte anzeigen“ aus fängt ein 2D-Zeichenwerkzeug in einer 3D-Skizze weiter

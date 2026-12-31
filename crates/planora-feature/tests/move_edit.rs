@@ -253,6 +253,7 @@ fn a_spun_profile_follows_its_body() {
         axis: SpunAxis::Ref(AxisRef::Standard(StdAxis::Z)),
         tolerance: 0.01,
         flip: false,
+        project: false,
     };
     let frame = StandardPlane::XZ.frame();
     let mut sketch = Sketch::new(frame, "S", Tolerance::default());

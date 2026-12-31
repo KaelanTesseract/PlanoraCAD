@@ -9,6 +9,7 @@
 //! Gewinde und kegelige Gewinde aus einer Datei, die die Bibliothek nicht kennt, stehen mit ihrem
 //! gespeicherten Text im Fenster und behalten ihre Maße, solange niemand sie ändert.
 
+use crate::background;
 use crate::dialog::{Dialog, DialogSize};
 use crate::extrude_dialog::{ExtrudeForm, Num, label_of, number_row, unit_of};
 use crate::extrude_preview::PreviewSpec;
@@ -20,7 +21,6 @@ pub use crate::hole_choice::{
     DEFAULT_DIAMETER, DEFAULT_THREAD_LENGTH, DEFAULT_TIP_ANGLE, HoleExtentKind, HoleMemory,
     HoleShapeKind, HoleTapKind, HoleValues, start_size,
 };
-use crate::hole_grip::HoleGrips;
 use crate::hole_pick::AxesFor;
 use crate::hole_state::{HoleBodies, HoleSpec, affected_later_steps_hole, hole_run};
 use crate::icons::{ExtrudeIcon, HoleIcon, IconSource};
@@ -40,6 +40,7 @@ use planora_feature::{
 };
 use planora_i18n::{DisplayUnit, current_unit, fmt_len, tr};
 use planora_sketch::model::PointId;
+use std::sync::{Arc, OnceLock};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HolePlacementKind {
@@ -59,6 +60,54 @@ pub enum HoleField {
 }
 
 /// Bezeichnung eines Zahlenfelds; die Abstände zählen nach der Stelle der Bezugskante.
+/// Die Eingaben beim Bestätigen des Fensters.
+#[derive(Clone)]
+enum HoleCommand {
+    /// Von der Vorschau geprüft, mit den Körpern, die sie trifft.
+    Ready(HoleSpec),
+    /// Noch nicht gerechnet; `known`: die getroffenen Körper, wenn sie zu `spec` schon bekannt sind,
+    /// `touched`: die zuletzt bekannten.
+    Unchecked {
+        spec: HoleSpec,
+        bodies: Box<HoleBodies>,
+        known: Option<Vec<BodyRef>>,
+        touched: Vec<BodyRef>,
+        /// Was das Vorausrechnen ergab; der Befehl am richtigen Tab übernimmt es.
+        outcome: Arc<OnceLock<Result<HoleSpec, String>>>,
+    },
+}
+
+impl HoleCommand {
+    /// Die vollständigen Eingaben; ungeprüfte rechnet es zuerst auf einer Kopie. Teuer, läuft darum
+    /// einmal im Hintergrund ([`crate::background`]): Der zweite Lauf am richtigen Tab, dessen
+    /// Modell noch dasselbe ist, nimmt dessen Ergebnis, auch eine Ablehnung.
+    fn checked(self, state: &mut AppState, editing: Option<FeatureId>) -> Result<HoleSpec, String> {
+        let (spec, bodies, known, touched, outcome) = match self {
+            HoleCommand::Ready(spec) => return Ok(spec),
+            HoleCommand::Unchecked {
+                spec,
+                bodies,
+                known,
+                touched,
+                outcome,
+            } => (spec, bodies, known, touched, outcome),
+        };
+        let compute = || {
+            let mut spec = spec;
+            let run = hole_run(&state.document, &spec, &bodies, editing, known, &|| false);
+            run.result?;
+            let touched = run.touched.unwrap_or(touched);
+            spec.feature.participants = bodies.participants(&state.document, &touched);
+            Ok(spec)
+        };
+        let checked = outcome.get_or_init(compute).clone();
+        if let Err(e) = &checked {
+            state.message = Some(e.clone());
+        }
+        checked
+    }
+}
+
 fn field_text(key: FieldKey) -> String {
     match key {
         FieldKey::Abstand1 => tr!("blend-field-distance-1"),
@@ -93,6 +142,9 @@ struct Editing {
 pub struct HoleForm {
     editing: Option<Editing>,
     pub(crate) placement: HolePlacementKind,
+    /// Noch nichts gewählt und nichts von Hand umgestellt: Das Fenster steht wie in Fusion auf
+    /// „Aus Skizze“, nimmt aber auch Flächen, Ebenen und Körperpunkte; sie stellen auf „An Punkt“.
+    pub(crate) fresh: bool,
     /// Platzierung „An Punkt“.
     pub(crate) plane: Option<PlaneBase>,
     pub(crate) point: Option<HolePoint>,
@@ -110,6 +162,8 @@ pub struct HoleForm {
     touched: Vec<BodyRef>,
     /// Die Bohrachsen zur gewählten Lage ([`crate::hole_pick`]).
     pub(crate) axes: Option<AxesFor>,
+    /// Fußpunkte der ersten Bohrung auf den Bezugskanten, zu `axes`.
+    pub(crate) edge_feet: Vec<Option<planora_math::DVec3>>,
     /// Das Feld, wie es vor dem laufenden Zug am Griff war.
     pub(crate) grip_backup: Option<Num>,
     /// Die Meldung des letzten Anlegens, Übernehmens oder Klicks; sie gilt für `inputs`.
@@ -125,7 +179,8 @@ impl HoleForm {
         let size = start_size(f64::from(state.camera().visible_extent()));
         HoleForm {
             editing: None,
-            placement: HolePlacementKind::AtPoint,
+            placement: HolePlacementKind::FromSketch,
+            fresh: true,
             plane: None,
             point: None,
             edges: Vec::new(),
@@ -137,6 +192,7 @@ impl HoleForm {
             active: HoleField::Points,
             touched: Vec::new(),
             axes: None,
+            edge_feet: Vec::new(),
             grip_backup: None,
             error: None,
             inputs: None,
@@ -167,6 +223,12 @@ impl HoleForm {
         let num = |key: FieldKey, v: f64| Num::new(key, v, formulas.get(&key).cloned(), &scope);
         let mut f = HoleForm::blank(state);
         f.set_placement_with(h.placement.clone(), &num);
+        // Ein gelöschter Skizzenpunkt fällt beim Bearbeiten weg (Fusion-Messung A2).
+        let there = |(s, p): &(FeatureId, PointId)| {
+            let sketch = state.document.sketch_of(*s);
+            sketch.is_some_and(|s| s.point_xyz(*p).is_ok())
+        };
+        f.points.retain(there);
         let v = &mut f.values;
         v.diameter = num(FieldKey::Durchmesser, h.diameter);
         v.clear_diameter = v.diameter.clone();
@@ -296,6 +358,7 @@ impl HoleForm {
     /// Wechselt die Platzierung; die Auswahl der anderen Art bleibt gemerkt.
     pub fn set_placement_kind(&mut self, k: HolePlacementKind) {
         self.placement = k;
+        self.fresh = false;
         self.active = HoleField::Points;
     }
 
@@ -306,6 +369,7 @@ impl HoleForm {
     }
 
     fn set_placement_with(&mut self, p: HolePlacement, num: &dyn Fn(FieldKey, f64) -> Num) {
+        self.fresh = false;
         match p {
             HolePlacement::AtPoint {
                 plane,
@@ -682,6 +746,7 @@ impl HoleForm {
                 extent,
                 flip: self.flip,
                 participants: Participants::Auto,
+                kept: Vec::new(),
             },
             formulas,
         };
@@ -762,25 +827,35 @@ impl HoleForm {
         p.touched(state, base, self.editing()).map(<[_]>::to_vec)
     }
 
-    /// Lässt sich die Bohrung rechnen? Aus der Vorschau, wenn sie zu diesen Eingaben fertig ist;
-    /// sonst (Enter kam schneller) hier gerechnet, samt den getroffenen Körpern. So kommt nie eine
-    /// fehlerhafte Bohrung ins Dokument, auch nicht beim Übernehmen.
-    fn check(&mut self, state: &AppState) -> Result<(), Msg> {
+    /// Was „Erzeugen“ bzw. „Übernehmen“ ausführt. Ist die Vorschau zu diesen Eingaben fertig, sagt
+    /// sie, ob sich die Bohrung rechnen lässt und welche Körper sie trifft; sonst (Enter kam
+    /// schneller) klärt das der Befehl selbst ([`HoleCommand::checked`]), im Hintergrund. So kommt
+    /// nie eine fehlerhafte Bohrung ins Dokument, auch nicht beim Übernehmen.
+    fn command(&self, state: &AppState) -> Result<HoleCommand, Msg> {
         let wanted = self.preview_spec(state)?;
         let editing = self.editing();
         let known = state.extrude_preview.as_ref();
         if let Some(v) = known.and_then(|p| p.verdict(state, &wanted, editing)) {
-            return v.map_err(Msg::Raw);
+            v.map_err(Msg::Raw)?;
+            return self.spec(state).map(HoleCommand::Ready);
         }
-        let PreviewSpec::Hole { spec, bodies } = &wanted else {
-            return Ok(());
+        let spec = self.base_spec(state)?;
+        Ok(HoleCommand::Unchecked {
+            known: self.known_touched(state, &spec),
+            spec,
+            bodies: Box::new(self.bodies(state)),
+            touched: self.touched.clone(),
+            outcome: Arc::default(),
+        })
+    }
+
+    /// Rechnet die Vorschau noch aus, welche Körper die Bohrung trifft?
+    fn bodies_pending(&self, state: &AppState) -> bool {
+        let Ok(wanted) = self.preview_spec(state) else {
+            return false;
         };
-        let known = self.known_touched(state, spec);
-        let run = hole_run(&state.document, spec, bodies, editing, known, &|| false);
-        if let Some(list) = run.touched {
-            self.touched = list;
-        }
-        run.result.map(|_| ()).map_err(Msg::Raw)
+        let preview = state.extrude_preview.as_ref();
+        preview.is_none_or(|p| p.awaits(state, &wanted, self.editing()))
     }
 
     /// Räumt auf, was das Fenster in der Ansicht hinterlässt (geschlossen).
@@ -793,9 +868,8 @@ impl HoleForm {
     pub fn run(&mut self, state: &mut AppState) -> bool {
         self.refresh(state);
         state.message = None;
-        // Erst prüfen: Danach passen die getroffenen Körper zu den Eingaben.
-        let spec = match self.check(state).and_then(|()| self.spec(state)) {
-            Ok(s) => s,
+        let command = match self.command(state) {
+            Ok(c) => c,
             Err(e) => {
                 state.message = Some(e.text());
                 self.error = Some(e);
@@ -806,17 +880,30 @@ impl HoleForm {
         let repicked = self.choice.repicked();
         let done = profile_pick_ui::finish_run(
             state,
-            spec,
+            command,
             &mut self.error,
             editing,
             repicked,
-            |st, spec| st.create_hole(spec).map(|_| ()),
-            |st, spec, id, picked| st.apply_hole_edit(id, spec, picked).map(|_| ()),
+            |st, c| {
+                let spec = c.checked(st, None)?;
+                st.create_hole(spec).map(|_| ())
+            },
+            |st, c, id, picked| {
+                let spec = c.checked(st, Some(id))?;
+                st.apply_hole_edit(id, spec, picked).map(|_| ())
+            },
         );
-        if done && editing.is_none() {
-            state.hole_last.set(self.values.clone());
+        if done {
+            self.done(state);
         }
         done
+    }
+
+    /// Nach dem Übernehmen: Die nächste neue Bohrung beginnt mit diesen Werten.
+    fn done(&self, state: &AppState) {
+        if self.editing.is_none() {
+            state.hole_last.set(self.values.clone());
+        }
     }
 
     // ---- Fenster ----------------------------------------------------------------------------
@@ -829,10 +916,19 @@ impl HoleForm {
             HoleForm::finish(state);
             return false;
         }
+        if background::window_done(state, &mut self.error) {
+            self.done(state);
+            HoleForm::finish(state);
+            return false;
+        }
+        // Rechnet der Befehl noch, ist das Fenster gesperrt ([`background`]).
+        let busy = background::running(state);
         // Hat Esc in diesem Bild nur einen Zug am Griff abgebrochen, bleibt das Fenster offen.
-        let esc_taken = state.hole_grip.as_ref().is_some_and(HoleGrips::esc_taken);
-        self.take_clicks(state);
-        self.take_grip(state);
+        let esc_taken = state.hole_grip.as_ref().is_some_and(|g| g.esc_taken());
+        if !busy {
+            self.take_clicks(state);
+            self.take_grip(state);
+        }
         self.refresh(state);
         let later = self.later_steps(state);
         let bodies: Vec<(BodyRef, String, bool)> = self
@@ -856,9 +952,13 @@ impl HoleForm {
             .id(self.window_id())
             .open(&mut open)
             .show(ctx, |ui| {
+                if busy {
+                    ui.disable();
+                }
                 // Abgedockt läuft der Inhalt mehrmals je Bild: neu sammeln.
                 rows = Rows::default();
                 let editing = self.editing();
+                let pending = self.bodies_pending(st);
                 let grid = egui::Grid::new(("hole-grid", editing))
                     .num_columns(2)
                     .spacing([8.0, 6.0])
@@ -877,6 +977,7 @@ impl HoleForm {
                         editing.is_some(),
                         &mut self.choice,
                         &bodies,
+                        pending,
                     );
                 });
                 used = used.max(list.response.rect.width());
@@ -897,8 +998,12 @@ impl HoleForm {
                         preview: st.extrude_preview.as_ref().and_then(|p| p.error()),
                     },
                 );
+                if let Some(text) = st.extrude_preview.as_ref().and_then(|p| p.warning()) {
+                    let color = crate::mesh_body::warning_color(ui.visuals().dark_mode);
+                    ui.colored_label(color, text);
+                }
                 ui.add_space(6.0);
-                ui.horizontal(|ui| {
+                crate::dialog::button_row(ui, |ui| {
                     let label = if editing.is_some() {
                         tr!("tree-apply")
                     } else {
@@ -910,6 +1015,7 @@ impl HoleForm {
                     if ui.button(tr!("common-cancel")).clicked() {
                         cancel = true;
                     }
+                    operation_ui::computing_note(ui, st);
                 });
                 // Wie in Fusion: Eingabe übernimmt (wenn bereit), Esc bricht ab, solange kein
                 // Feld tippt.
@@ -929,6 +1035,12 @@ impl HoleForm {
         let was_busy = crate::extrude_preview::busy(state);
         self.sync_preview(state);
         crate::extrude_preview::request_frames(ctx, state, was_busy);
+        if busy && open {
+            if cancel {
+                background::cancel(state);
+            }
+            return true;
+        }
         if run {
             if self.run(state) {
                 HoleForm::finish(state);
@@ -949,13 +1061,34 @@ impl HoleForm {
 
     /// Auswahlfeld: ein Klick darauf macht es zum Feld, das Klicks bekommt.
     fn slot_row(&mut self, ui: &mut egui::Ui, label: String, text: Option<String>, f: HoleField) {
+        self.slot_row_with(ui, label, text, f, None);
+    }
+
+    /// Wie [`HoleForm::slot_row`]; mit `clear` steht neben der Wahl ein Löschkreuz mit diesem Namen.
+    /// `true`: Es wurde angeklickt.
+    fn slot_row_with(
+        &mut self,
+        ui: &mut egui::Ui,
+        label: String,
+        text: Option<String>,
+        f: HoleField,
+        clear: Option<String>,
+    ) -> bool {
         ui.label(label);
+        let clear = clear.filter(|_| text.is_some());
         let text = text.unwrap_or_else(|| tr!("extrude-slot-empty"));
-        let slot = ui.selectable_label(self.active == f, text);
-        if slot.on_hover_text(tr!("extrude-slot-hint")).clicked() {
-            self.active = f;
-        }
+        let mut cleared = false;
+        ui.horizontal(|ui| {
+            let slot = ui.selectable_label(self.active == f, text);
+            if slot.on_hover_text(tr!("extrude-slot-hint")).clicked() {
+                self.active = f;
+            }
+            if let Some(name) = clear {
+                cleared = crate::profile_pick_ui::clear_cross(ui, name);
+            }
+        });
         ui.end_row();
+        cleared
     }
 
     fn placement_rows(
@@ -990,8 +1123,19 @@ impl HoleForm {
         ui.end_row();
         if self.placement == HolePlacementKind::FromSketch {
             let n = self.points.len();
-            let text = (n > 0).then(|| tr!("hole-points-picked", n = n));
-            self.slot_row(ui, tr!("hole-sketch-points"), text, HoleField::Points);
+            let text = (n > 0).then(|| tr!("slot-picked", n = n));
+            // Solange nichts gewählt ist, nimmt das Feld auch eine Fläche.
+            let label = if n > 0 {
+                tr!("hole-sketch-points")
+            } else {
+                tr!("hole-faces-or-points")
+            };
+            let clear = Some(tr!("slot-clear"));
+            if self.slot_row_with(ui, label, text, HoleField::Points, clear) {
+                self.points.clear();
+                self.active = HoleField::Points;
+                self.error = None;
+            }
             return;
         }
         let plane = self.plane.clone().map(SlotValue::Base);
@@ -999,31 +1143,32 @@ impl HoleForm {
         self.slot_row(ui, tr!("hole-face"), text, HoleField::Points);
         let text = self.point.as_ref().map(|p| point_text(state, p));
         self.slot_row(ui, tr!("hole-point"), text, HoleField::Points);
-        let text = (!self.edges.is_empty()).then(|| tr!("hole-edges-picked", n = self.edges.len()));
-        self.slot_row(ui, tr!("hole-edges"), text, HoleField::Edges);
         let mut removed = None;
-        for (i, e) in self.edges.iter_mut().enumerate() {
+        for i in 0..self.edges.len() {
+            let edge = SlotValue::Edge(AxisEdgeRef::Body(self.edges[i].edge.clone()));
+            let label = tr!("hole-edge", n = i + 1);
+            let text = Some(tr!("slot-picked", n = 1));
+            let clear = Some(tr!("hole-edge-clear", edge = describe(state, &edge)));
+            if self.slot_row_with(ui, label, text, HoleField::Edges, clear) {
+                removed = Some(i);
+            }
+            let e = &mut self.edges[i];
             let key = e.distance.key;
             let label = field_text(key);
             ui.label(&label);
-            ui.horizontal(|ui| {
-                let out =
-                    FormulaField::new(("hole-field", key), &mut e.distance.text, unit_of(key))
-                        .error_below(false)
-                        .label(&label)
-                        .show(ui, scope);
-                rows.enter |= crate::dialog::left_with_enter(ui, &out.response);
-                if let Some(error) = out.error {
-                    rows.errors
-                        .push(tr!("field-error", label = &label, error = error));
-                }
-                let edge = SlotValue::Edge(AxisEdgeRef::Body(e.edge.clone()));
-                let remove = ui.button(tr!("hole-edge-remove"));
-                if remove.on_hover_text(describe(state, &edge)).clicked() {
-                    removed = Some(i);
-                }
-            });
+            let out = FormulaField::new(("hole-field", key), &mut e.distance.text, unit_of(key))
+                .error_below(false)
+                .label(&label)
+                .show(ui, scope);
+            rows.enter |= crate::dialog::left_with_enter(ui, &out.response);
+            if let Some(error) = out.error {
+                rows.errors
+                    .push(tr!("field-error", label = &label, error = error));
+            }
             ui.end_row();
+        }
+        if self.edges.len() < EDGE_KEYS.len() {
+            self.slot_row(ui, tr!("hole-edges"), None, HoleField::Edges);
         }
         if let Some(i) = removed {
             self.remove_edge(i);
@@ -1232,11 +1377,13 @@ impl HoleForm {
         }
         ui.end_row();
         ui.label(tr!("hole-fit"));
-        let fits = [
+        let mut fits = vec![
             (Fit::Close, tr!("hole-fit-close")),
             (Fit::Normal, tr!("hole-fit-normal")),
             (Fit::Loose, tr!("hole-fit-loose")),
         ];
+        let known = crate::hole_choice::fits(&c);
+        fits.retain(|(f, _)| known.contains(f));
         combo(ui, ("hole-fit", id), &mut c.fit, &fits);
         ui.end_row();
         if c != self.values.clearance {
@@ -1373,9 +1520,12 @@ pub(crate) fn property_rows(state: &AppState, h: &HoleFeature) -> Vec<(String, S
     match &h.tap {
         HoleTap::None => {}
         HoleTap::Clearance { size, .. } => rows.push((tr!("hole-tap-clearance"), size.clone())),
-        HoleTap::Tapped { thread, .. } => {
+        HoleTap::Tapped {
+            thread, modeled, ..
+        } => {
             let text = format!("{} {}", thread.designation, thread.class);
             rows.push((tr!("hole-tap-tapped"), text.trim_end().to_string()));
+            rows.push(crate::face_edit_info::modeled_line(*modeled));
             rows.push((tr!("hole-minor-diameter"), fmt_len(thread.dims.minor)));
         }
         HoleTap::Tapered {

@@ -4,7 +4,6 @@
 
 use planora_feature::planes::{PlaneBase, PointRef};
 use planora_feature::*;
-use planora_i18n::tr;
 use planora_kernel::blend::topo::face_name;
 use planora_kernel::{Solid, base_role, validate};
 use planora_math::{DVec3, Tolerance};
@@ -309,9 +308,10 @@ fn the_target_body_is_read_by_the_replace_step() {
     );
 }
 
-/// Ungleichmäßig gestreckte Rolle: Der Schritt nennt den ovalen Zylinder.
+/// Ungleichmäßig gestreckte Rolle: Deckel und Mantel lassen sich versetzen, der Deckel auch
+/// ersetzen, wie in Fusion.
 #[test]
-fn an_oval_body_names_its_face() {
+fn faces_of_an_oval_body_are_offset() {
     let mut d = Document::new();
     let kind = FeatureKind::Cylinder {
         radius: 5.0,
@@ -323,26 +323,40 @@ fn an_oval_body_names_its_face() {
         scaled(&mut d, roll, ScaleFactors::Axes(v(2.0, 1.0, 1.0))),
         0,
     );
-    let surface = tr!("kernel-surface-elliptic-cylinder");
-    let detail = tr!("kernel-elliptic-unsupported", surface = surface);
-    let want = tr!("feature-err-kernel", detail = detail);
-    let steps = [
-        FeatureKind::OffsetFaces(OffsetFacesSpec {
-            picks: picks(&d, &[s]),
-            distance: 1.0,
-        }),
-        FeatureKind::ReplaceFaces(ReplaceFacesSpec {
-            picks: picks(&d, &[s]),
-            tangent_chain: true,
-            target: ReplaceWith::Plane(PlaneBase::Standard(StandardPlane::XY)),
-        }),
-    ];
-    for kind in steps {
-        let id = d.add_feature("Fläche 1", kind).unwrap();
-        assert_eq!(
-            d.feature(id).unwrap().status,
-            FeatureStatus::Error(want.clone())
-        );
-        d.delete(id).unwrap();
-    }
+    let side = {
+        let solid = d.body(s).unwrap();
+        let mut faces = solid.faces.iter();
+        let (id, _) = faces.find(|(_, f)| f.surface.is_elliptic()).unwrap();
+        FaceRef::from_face(solid, id, &Tolerance::default()).unwrap()
+    };
+    let spec = OffsetFacesSpec {
+        picks: vec![FacePick {
+            body: s,
+            faces: vec![side],
+        }],
+        distance: 1.0,
+    };
+    let kind = FeatureKind::OffsetFaces(spec);
+    let id = d.add_feature("Fläche 1", kind).unwrap();
+    ok(&d, id);
+    let got = volume(d.body(body(id, 0)).unwrap());
+    // 48,442… ist der Umfang des Ovals 10 × 5.
+    let want = 10.0 * (51.0 * std::f64::consts::PI + 48.442_241_1);
+    assert!((got - want).abs() < 2e-3, "{got} {want}");
+    d.delete(id).unwrap();
+
+    let area = 50.0 * std::f64::consts::PI;
+    let r = offset(&mut d, &[s], 1.0);
+    ok(&d, r);
+    let got = volume(d.body(body(r, 0)).unwrap());
+    assert!((got - 11.0 * area).abs() < 1e-3, "{got}");
+    d.delete(r).unwrap();
+    let b = block(&mut d, "B", 100.0);
+    let target = ReplaceWith::Plane(PlaneBase::Face(top(&d, b)));
+    let height = d.body(b).unwrap().vertices.iter();
+    let height = height.map(|(_, v)| v.point.z).fold(f64::MIN, f64::max);
+    let r = replace(&mut d, &[s], target);
+    ok(&d, r);
+    let got = volume(d.body(body(r, 0)).unwrap());
+    assert!((got - height * area).abs() < 1e-3, "{got}");
 }

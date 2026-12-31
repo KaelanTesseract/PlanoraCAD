@@ -50,6 +50,7 @@ pub fn select_balloon(state: &mut AppState, drawing: DrawingId, b: BalloonId) {
         state.drawing_ui.selected_balloon = Some(b);
         state.drawing_ui.selected_view = None;
         state.drawing_ui.selected_dim = None;
+        state.drawing_ui.picked = None;
     }
 }
 

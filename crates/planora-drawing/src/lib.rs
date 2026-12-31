@@ -5,12 +5,14 @@
 pub mod annotate;
 pub mod balloon;
 pub mod basis;
+pub mod center_mark;
 pub mod centerline;
 pub mod dimension;
 pub mod dxf;
 pub mod error;
 pub mod file;
 pub mod hatch;
+mod helicoid;
 pub mod isect;
 pub mod layout;
 pub mod limits;
@@ -27,6 +29,7 @@ pub mod sheet;
 pub mod sheet_frame;
 pub mod sheet_info;
 pub mod sheet_marks;
+pub mod sheet_text;
 pub mod silhouette;
 pub mod stroke;
 pub mod suggest;
@@ -58,6 +61,7 @@ pub use sheet_frame::{
 pub use suggest::{Candidate, CandidateOrigin, dimension_key, suggest};
 pub use svg::{svg_string, write_svg};
 
+use error::Blame;
 use limits::{MAX_PIECES, MAX_STROKES, geom_tol};
 use planora_exchange::Progress;
 use planora_i18n::tr;
@@ -137,6 +141,8 @@ pub fn compute_view(
     progress: &Progress,
 ) -> Result<ViewLines, DrawError> {
     let mut v = compute_view_unmerged(bodies, kind, progress)?;
+    let of = v.pieces.iter().map(|p| origin_body(&v.strokes[p.stroke]));
+    let blame = Blame::count(bodies.len(), of);
     v.pieces = visibility::merge_pieces(
         &v.strokes,
         std::mem::take(&mut v.pieces),
@@ -144,7 +150,7 @@ pub fn compute_view(
         v.extent,
         progress,
     )
-    .map_err(|e| e.for_view(bodies))?;
+    .map_err(|e| e.for_view(bodies, &blame))?;
     v.bbox = pieces_bbox(&v.strokes, &v.pieces, &v.basis);
     Ok(v)
 }
@@ -156,14 +162,47 @@ pub fn compute_view_unmerged(
     kind: ViewKind,
     progress: &Progress,
 ) -> Result<ViewLines, DrawError> {
-    view_pieces(bodies, kind, progress).map_err(|e| e.for_view(bodies))
+    let mut blame = Blame::Anyone;
+    view_pieces(bodies, kind, progress, &mut blame).map_err(|e| e.for_view(bodies, &blame))
+}
+
+/// Die Körper, die beim Teilstück `[a, b]` des Strichs `s` mitreden: sein eigener und alle, deren
+/// Hülle im Bild über ihm liegt.
+fn bodies_at(
+    strokes: &[Stroke],
+    basis: &Basis,
+    extent: f64,
+    (i, a, b): (usize, f64, f64),
+) -> Vec<usize> {
+    let part = Stroke {
+        t0: a,
+        t1: b,
+        ..strokes[i].clone()
+    };
+    let (lo, hi) = part.bbox2(basis, stroke::bbox_pad(extent));
+    let mut boxes = std::collections::BTreeMap::new();
+    for s in strokes {
+        let (l, h) = s.bbox2(basis, 0.0);
+        let own = boxes.entry(origin_body(s)).or_insert((l, h));
+        *own = (own.0.min(l), own.1.max(h));
+    }
+    let own = origin_body(&strokes[i]);
+    let meets =
+        |(l, h): (planora_math::DVec2, planora_math::DVec2)| l.cmple(hi).all() && h.cmpge(lo).all();
+    boxes
+        .into_iter()
+        .filter(|(body, hull)| *body == own || meets(*hull))
+        .map(|(body, _)| body)
+        .collect()
 }
 
 fn view_pieces(
     bodies: &[DrawBody],
     kind: ViewKind,
     progress: &Progress,
+    blame: &mut Blame,
 ) -> Result<ViewLines, DrawError> {
+    let by_strokes = |s: &[Stroke]| Blame::count(bodies.len(), s.iter().map(origin_body));
     if bodies.is_empty() {
         return Err(DrawError::NoBodies);
     }
@@ -175,11 +214,21 @@ fn view_pieces(
     }
     // Erst sammeln (Speichergrenze MAX_RAW_STROKES), dann die zum Punkt entarteten verwerfen;
     // MAX_STROKES gilt für die verbleibenden.
+    *blame = Blame::Work(bodies.iter().map(|b| b.solid.edges.len() as u64).collect());
     let mut strokes = stroke::edge_strokes(bodies, &basis, extent)?;
     progress.check()?;
-    strokes.extend(silhouette::silhouette_strokes(
-        bodies, &basis, extent, progress,
-    )?);
+    let mut outlines = Vec::new();
+    for body in 0..bodies.len() {
+        *blame = Blame::OneOf(vec![body]);
+        let made =
+            silhouette::body_silhouettes(bodies, body, &basis, extent, progress, &mut outlines);
+        if outlines.len() as u64 > limits::MAX_RAW_STROKES {
+            *blame = by_strokes(&outlines);
+        }
+        made?;
+    }
+    strokes.extend(outlines);
+    *blame = by_strokes(&strokes);
     if strokes.len() as u64 > limits::MAX_RAW_STROKES {
         return Err(DrawError::TooComplex(strokes.len() as u64));
     }
@@ -192,6 +241,8 @@ fn view_pieces(
         }
     }
     let strokes = kept;
+    // Bis zur Sichtprüfung hängt der Aufwand an der Zahl der Striche.
+    *blame = by_strokes(&strokes);
     if strokes.len() as u64 > MAX_STROKES {
         return Err(DrawError::TooComplex(strokes.len() as u64));
     }
@@ -254,6 +305,8 @@ fn view_pieces(
     let edge_faces: Vec<EdgeFaces> = bodies.iter().map(|b| EdgeFaces::new(b.solid)).collect();
     let counter = Cell::new(0);
     progress.set_total(ranges.len() as u64);
+    let of = ranges.iter().map(|(i, _, _)| origin_body(&strokes[*i]));
+    *blame = Blame::count(bodies.len(), of);
     let mut raw: Vec<(usize, f64, f64, Option<Visibility>)> = Vec::with_capacity(ranges.len());
     for (i, a, b) in ranges {
         progress.check()?;
@@ -310,19 +363,36 @@ fn view_pieces(
             {
                 raw.push((i, a, b, None));
             }
-            Err(e) => return Err(e),
+            Err(e) => {
+                if e.is_ambiguous() {
+                    *blame = Blame::OneOf(bodies_at(&strokes, &basis, extent, (i, a, b)));
+                } else if let Some(work) = scene.exhausted_by() {
+                    *blame = Blame::Work(work);
+                }
+                return Err(e);
+            }
         }
         if raw.len() as u64 > MAX_PIECES {
             return Err(DrawError::TooComplex(raw.len() as u64));
         }
         progress.advance(1);
     }
+    let unclear = Cell::new(None);
     let pieces = inherit_short(
         raw,
-        |i| stroke_name(bodies, &strokes[i]),
+        |i| {
+            unclear.set(Some(i));
+            stroke_name(bodies, &strokes[i])
+        },
         |i, a, b| arc_len(&strokes[i], a, b),
         limits::own_eps(extent),
-    )?;
+    )
+    .inspect_err(|_| {
+        if let Some(i) = unclear.get() {
+            let whole = (i, strokes[i].t0, strokes[i].t1);
+            *blame = Blame::OneOf(bodies_at(&strokes, &basis, extent, whole));
+        }
+    })?;
 
     let bbox = pieces_bbox(&strokes, &pieces, &basis);
     let centerlines = centerline::centerlines(bodies, &basis, extent, progress)?;

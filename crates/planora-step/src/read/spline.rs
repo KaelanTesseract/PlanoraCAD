@@ -21,7 +21,7 @@ use crate::read::geom::{Skip, SurfaceGeom};
 use planora_i18n::tr;
 use planora_kernel::{Curve, KernelError, Surface};
 use planora_math::nurbs::{MAX_DEGREE, MIN_KNOT_GAP_RATIO, MIN_WEIGHT, NurbsCurve, NurbsSurface};
-use planora_math::{DVec3, Frame, TAU};
+use planora_math::{DVec3, Frame, TAU, Tolerance};
 use std::ops::{Add, Mul};
 
 /// Höchstzahl Knoten je Richtung (Summe der Vielfachheiten).
@@ -453,6 +453,100 @@ pub fn finish_nurbs_surface(ns: NurbsSurface, weld_tol: f64) -> Result<(Surface,
     }
 }
 
+/// Elliptischer Zylinder oder Kegel, wenn `ns` genau das ist: in u ein voller Umlauf aus vier
+/// rationalen Vierteln (so schreibt PlanoraCAD den elliptischen Kegel), in v gerade. Dazu, ob seine
+/// natürliche Normale gegen die der Freiformfläche zeigt. Runde Flächen bleiben Freiform.
+pub fn oval_from_nurbs(ns: &NurbsSurface) -> Option<(Surface, bool)> {
+    /// Abweichung der Kontrollpunkte, bezogen auf die Größe der Fläche.
+    const FIT: f64 = 1e-10;
+    let knots = ns.knots_u().knots();
+    let quarters = ns.degree_u() == 2
+        && ns.degree_v() == 1
+        && ns.counts() == (9, 2)
+        && [3, 5, 7].iter().all(|&i| knots[i] == knots[i + 1]);
+    if !quarters {
+        return None;
+    }
+    let weights_fit = (0..9).all(|i| {
+        let want = [1.0, std::f64::consts::FRAC_1_SQRT_2][i % 2];
+        (0..2).all(|j| (ns.weight_at(i, j) - want).abs() <= SAME_WEIGHT)
+    });
+    if !weights_fit {
+        return None;
+    }
+    // Je Rand: Mitte und zwei konjugierte Halbmesser.
+    let rims = [0, 1].map(|j| {
+        let at = |i: usize| ns.control_at(i, j);
+        let mid = (at(0) + at(4)) * 0.5;
+        (mid, at(0) - mid, at(2) - mid)
+    });
+    let size = rims
+        .iter()
+        .map(|(m, a, b)| m.length() + a.length() + b.length())
+        .fold(1.0, f64::max);
+    for (j, (mid, a, b)) in rims.iter().enumerate() {
+        const TURN: [(f64, f64); 8] = [
+            (1.0, 0.0),
+            (1.0, 1.0),
+            (0.0, 1.0),
+            (-1.0, 1.0),
+            (-1.0, 0.0),
+            (-1.0, -1.0),
+            (0.0, -1.0),
+            (1.0, -1.0),
+        ];
+        let fits = (0..9).all(|i| {
+            let (x, y) = TURN[i % 8];
+            ns.control_at(i, j).distance(*mid + *a * x + *b * y) <= FIT * size
+        });
+        if !fits {
+            return None;
+        }
+    }
+    // Der größere Rand trägt den Rahmen, der andere ist sein Vielfaches (0 in der Spitze).
+    let big = usize::from(rims[1].1.length() > rims[0].1.length());
+    let ((mid, a, b), (end, c, d)) = (rims[big], rims[1 - big]);
+    let k = c.dot(a) / a.length_squared();
+    if !(k.is_finite() && k >= 0.0)
+        || c.distance(a * k) > FIT * size
+        || d.distance(b * k) > FIT * size
+    {
+        return None;
+    }
+    // Hauptachsen aus den konjugierten Halbmessern.
+    let turn = 0.5 * (2.0 * a.dot(b)).atan2(a.length_squared() - b.length_squared());
+    let (sin, cos) = turn.sin_cos();
+    let (p, q) = (a * cos + b * sin, b * cos - a * sin);
+    let (x, y) = (p.normalize(), q.normalize());
+    let z = x.cross(y);
+    let height = (end - mid).dot(z);
+    if !(z.is_finite() && height.abs() > FIT * size)
+        || (end - mid).distance(z * height) > FIT * size
+    {
+        return None;
+    }
+    let frame = Frame {
+        origin: mid,
+        x,
+        y,
+        z,
+    };
+    let tol = Tolerance::default();
+    let (major, minor) = (p.length(), q.length());
+    let slope = (k - 1.0) * major / height;
+    let surface = if (k - 1.0).abs() * major <= FIT * size {
+        Surface::elliptic_cylinder(frame, major, minor, &tol)
+    } else {
+        Surface::elliptic_cone(frame, major, slope, minor / major, &tol)
+    }
+    .ok()
+    .filter(Surface::is_elliptic)?;
+    let ((u0, u1), (v0, v1)) = ns.domain();
+    let (u, v) = (u0 + 0.3 * (u1 - u0), 0.5 * (v0 + v1));
+    let flipped = measured_flip(&surface, ns.point(u, v), ns.normal(u, v)).ok()?;
+    Some((surface, flipped))
+}
+
 /// Misst, ob die natürliche Normale der Fläche im Punkt `p` gegen `step_normal` zeigt.
 // Die negierten Vergleiche lehnen absichtlich auch NaN ab.
 #[allow(clippy::neg_cmp_op_on_partial_ord)]
@@ -866,8 +960,8 @@ pub(crate) fn nurbs_between(c: &NurbsCurve, a: f64, b: f64) -> Result<NurbsCurve
 }
 
 /// Strangfläche (`SURFACE_OF_LINEAR_EXTRUSION`, P8) der Kurve `curve` entlang der
-/// Einheitsrichtung `dir`: Gerade → Ebene, Kreis entlang seiner Normale → Zylinder (beide mit
-/// gemessenem `flipped`); sonst [`SurfaceGeom::Extrusion`], deren Bereich die Schleifen
+/// Einheitsrichtung `dir`: Gerade → Ebene, Kreis bzw. Ellipse entlang der Normale → runder bzw.
+/// elliptischer Zylinder (alle mit gemessenem `flipped`); sonst [`SurfaceGeom::Extrusion`], deren Bereich die Schleifen
 /// bestimmen ([`finish_extrusion`]).
 pub fn extrusion(curve: &Curve, dir: DVec3) -> Result<SurfaceGeom, Skip> {
     let none = || skip(tr!("step-r-extrusion-no-extent"));
@@ -886,6 +980,14 @@ pub fn extrusion(curve: &Curve, dir: DVec3) -> Result<SurfaceGeom, Skip> {
                 frame: *cf,
                 radius: *radius,
             }
+        }
+        Curve::Ellipse {
+            frame: cf,
+            major,
+            minor,
+        } if cf.z.cross(dir).length() <= ANGLE_EPS => {
+            Surface::elliptic_cylinder(*cf, *major, *minor, &Tolerance::default())
+                .map_err(kernel_reason)?
         }
         _ => {
             return Ok(SurfaceGeom::Extrusion {

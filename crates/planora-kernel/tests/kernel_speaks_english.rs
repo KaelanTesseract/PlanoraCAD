@@ -71,6 +71,10 @@ fn blend_errors() -> Vec<BlendError> {
         BlendError::TooLarge {
             face: "Deckel".into(),
         },
+        BlendError::RadiusAboveOval {
+            face: "Fläche 3".into(),
+            limit: 6.25,
+        },
         BlendError::CurvatureTooSmall {
             face: "Fläche 3".into(),
         },
@@ -120,6 +124,8 @@ fn validation_errors() -> Vec<ValidationError> {
         ValidationError::ShellMembership(6),
         ValidationError::EdgeOffSurface(7, 8),
         ValidationError::HoleAcrossSeam(9),
+        ValidationError::EdgeEnd(9),
+        ValidationError::LoopLayout(9),
     ]
 }
 

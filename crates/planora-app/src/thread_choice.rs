@@ -532,6 +532,7 @@ pub struct KeptThread {
 #[derive(Debug, Default)]
 struct Shared {
     size: Option<KeptThread>,
+    modeled: bool,
     file: Option<PathBuf>,
 }
 
@@ -553,6 +554,15 @@ impl ThreadMemory {
 
     pub(crate) fn set_size(&self, size: Option<KeptThread>) {
         self.lock().size = size;
+    }
+
+    /// War „Modelliert“ beim letzten neuen Gewinde an? (Messung A4: gilt bis zum Programmende.)
+    pub fn modeled(&self) -> bool {
+        self.lock().modeled
+    }
+
+    pub(crate) fn set_modeled(&self, on: bool) {
+        self.lock().modeled = on;
     }
 
     pub fn file(&self) -> Option<PathBuf> {

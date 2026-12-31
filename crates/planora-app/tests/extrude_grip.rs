@@ -1,5 +1,5 @@
 //! Griffe und Vorschau des Fensters „Extrudieren“ (TP 5a, Task 9, Spec §6 und §7): Pfeil je Seite
-//! und Drehgriff für den Konuswinkel setzen ihre Werte (gerastert auf 0,1 mm bzw. 0,5°) ins Feld,
+//! und Drehgriff für den Konuswinkel setzen ihre Werte (gerastert auf den Schritt des Zooms bzw. 0,5°) ins Feld,
 //! eine Formel weicht dem Wert, der Vorschlag der Operation folgt dem Zug, die Vorschau läuft im
 //! Hintergrund, bricht bei neuer Eingabe ab und meldet ein Scheitern wie das Übernehmen. Die
 //! Zugmathematik headless gegen eine feste Kamera (keine GUI).
@@ -153,15 +153,38 @@ fn dragging_arrow_changes_distance_field() {
     let (mut s, mut f, _) = on_face();
     assert_eq!(f.text(FieldKey::Hoehe), Some("10"));
     let m = drag(&mut s, 0, 12.34);
-    assert_eq!(m, Some(GripMove::Side1(12.3)), "gerastert auf 0,1 mm");
+    assert_eq!(m, Some(GripMove::Side1(12.0)), "Schritt 1 mm hier");
     assert!(f.take_grip(&mut s));
-    assert_eq!(f.text(FieldKey::Hoehe), Some("12,3"));
-    assert_eq!(f.spec(&s).unwrap().height, 12.3);
+    assert_eq!(f.text(FieldKey::Hoehe), Some("12"));
+    assert_eq!(f.spec(&s).unwrap().height, 12.0);
     // Der Pfeil sitzt jetzt am neuen Ende.
     f.publish_grip(&mut s);
     let g = f.grip().unwrap();
-    assert_eq!(g.side1, 12.3);
+    assert_eq!(g.side1, 12.0);
     assert!(!f.take_grip(&mut s), "nichts mehr abzuholen");
+}
+
+/// E2-043, in Fusion gemessen: In der Nähe einer Körperhöhe springt der Pfeil genau dorthin und
+/// meldet „Objektfang: 20“; ausgeblendete Körper zählen nicht.
+#[test]
+fn the_arrow_catches_the_height_of_a_body() {
+    let (mut s, mut f, _) = on_face();
+    let kind = FeatureKind::Box {
+        size: DVec3::new(10.0, 10.0, 30.04),
+        origin: DVec3::new(20.0, 0.0, 0.0),
+    };
+    let tall = s.document.add_feature("Hoch", kind).unwrap();
+    s.refresh();
+    look_at(&mut s, glam::Vec3::new(5.0, 5.0, 10.0));
+    f.publish_grip(&mut s);
+    let Some(GripMove::Side1(v)) = drag(&mut s, 0, 20.2) else {
+        panic!("Pfeil")
+    };
+    assert!((v - 20.04).abs() < 1e-9, "{v}");
+    assert_eq!(drag(&mut s, 0, 14.32), Some(GripMove::Side1(14.0)));
+    let j = s.bodies.iter().position(|b| b.source.feature == tall);
+    s.set_body_hidden(j.unwrap(), true);
+    assert_eq!(drag(&mut s, 0, 20.2), Some(GripMove::Side1(20.0)));
 }
 
 #[test]
@@ -342,6 +365,7 @@ fn grips_follow_keeps_drag_between_frames() {
         side2: None,
         taper_handle: true,
         taper: 0.0,
+        catch: true,
     };
     let a = ExtrudeGrips::follow(None, spec);
     assert!(a.grip(0).is_some() && a.grip(2).is_some() && a.grip(1).is_none());
@@ -676,6 +700,7 @@ fn value_label_shows_number_and_unit() {
         side2: Some(4.0),
         taper_handle: true,
         taper: 7.5,
+        catch: true,
     };
     assert_eq!(value_label(&spec, 0).as_deref(), Some("12,3 mm"));
     assert_eq!(value_label(&spec, 1).as_deref(), Some("4 mm"));

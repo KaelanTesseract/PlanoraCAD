@@ -995,6 +995,42 @@ fn dragging_the_text_changes_only_the_text_shift() {
     );
 }
 
+/// Wie in Fusion: Am Text eines Durchmessermaßes gezogen, geht die Hinweislinie mit.
+#[test]
+fn dragging_a_diameter_text_takes_the_leader_along() {
+    let mut st = AppState::new();
+    st.create_cylinder(5.0, 12.0).unwrap();
+    let d = new_drawing(&mut st);
+    let top = add_view(&mut st, d, ViewKind::Top, 100.0, 160.0);
+    st.drawing_ui.open(d);
+    compute(&mut st);
+    suggest_for(&mut st, d, Some(top));
+    let id = st.document.drawing(d).unwrap().dimensions[0].id;
+    let mut h = Harness::new();
+    h.idle(&mut st);
+    let shot = h.idle(&mut st);
+    let k = h.k();
+    let text = shot.text("Ø10,0").rect.center();
+    // Knick von c + u·15 nach c + (12, 16), wie beim Ziehen an der Linie.
+    let knee = DVec2::new(1.0, 1.0).normalize() * 15.0;
+    let dm = DVec2::new(12.0, 16.0) - knee;
+    let by = vec2((dm.x * k) as f32, (-dm.y * k) as f32);
+    h.drag(&mut st, text, by);
+    let after = dim(&st, d, id);
+    assert_eq!(after.text_shift, (0.0, 0.0), "Text bleibt an der Linie");
+    assert!(
+        (after.angle - 16f64.atan2(12.0).to_degrees()).abs() < 1e-3,
+        "{}",
+        after.angle
+    );
+    assert!((after.offset - 15.0).abs() < 1e-3, "{}", after.offset);
+    let moved = h.idle(&mut st).text("Ø10,0").rect.center();
+    assert!(
+        close(moved, text + by, 0.1),
+        "{moved:?} vs {text:?} + {by:?}"
+    );
+}
+
 #[test]
 fn leader_drag_changes_angle_and_offset() {
     // Zylinder r 5, h 12; Draufsicht 1:1 in (100, 160): Kreis um (100, 160). Vorschlag: Ø10

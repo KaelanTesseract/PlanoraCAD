@@ -1062,10 +1062,8 @@ fn no_field_of_the_old_mode_in_the_first_frame() {
     frame(&c, &mut app, size, vec![button(p, false)]);
     assert_eq!(state(&mut app).open_sketch_id(), Some(sketch));
     let names = field_names(&c);
-    assert!(
-        !names.contains(&"links"),
-        "alte Spalte im ersten Bild: {names:?}"
-    );
+    assert!(names.contains(&"links"), "der Browser bleibt: {names:?}");
+    assert!(!names.contains(&"rechts"), "{names:?}");
     assert!(!names.contains(&"Werkzeugfeld"), "{names:?}");
     let r = rects(&mut app, size);
     assert_eq!(field(&c, "Leiste"), r.strip.unwrap());

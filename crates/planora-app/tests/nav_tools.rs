@@ -878,22 +878,17 @@ fn look_at_without_selection_waits_for_a_click() {
 #[test]
 fn look_at_click_on_an_origin_plane_looks_at_it() {
     let mut s = model();
+    // Der Körper weicht nach hinten, davor liegt die Grundebene XZ frei.
+    s.move_body(0, DVec3::new(0.0, 200.0, 0.0)).unwrap();
     s.set_origin_plane_shown(planora_feature::StandardPlane::XZ, true);
     let mut r = settled(&mut s);
-    // Ein Punkt der Grundebene XZ (y = 0) neben dem Körper, der nur sie trifft.
-    let mut hit = None;
-    for (x, z) in [(-20.0, -20.0), (-15.0, 40.0), (40.0, -15.0), (-20.0, 120.0)] {
-        let at = screen_of(&s, DVec3::new(x, 0.0, z));
-        if s.look_target_at(v(at), viewport_size())
-            == Some(planora_app::nav_tool::LookTarget::OriginPlane(
-                planora_feature::StandardPlane::XZ,
-            ))
-        {
-            hit = Some(at);
-            break;
-        }
-    }
-    let at = hit.expect("ein Punkt, der die Grundebene trifft");
+    let at = screen_of(&s, DVec3::new(11.0, 0.0, 11.0));
+    assert_eq!(
+        s.look_target_at(v(at), viewport_size()),
+        Some(planora_app::nav_tool::LookTarget::OriginPlane(
+            planora_feature::StandardPlane::XZ,
+        ))
+    );
     s.start_nav_tool(NavTool::LookAt);
     r.click(&mut s, at);
     assert_eq!(s.nav_tool, None);
@@ -1142,4 +1137,175 @@ fn view_commands_keep_the_orbit() {
         Some(NavTool::Pan),
         "Schwenken ersetzt den Orbit"
     );
+}
+
+// ---- Orbitmittelpunkt festlegen/zurücksetzen (O-A8) ----------------------------------------
+
+/// Festlegen: Ein Klick ins Leere wartet weiter und lässt den alten Punkt stehen, der Klick auf
+/// den Körper setzt denselben Punkt wie das Orbit-Werkzeug und beendet den Befehl. Der nächste
+/// Klick wählt wieder.
+#[test]
+fn set_orbit_center_takes_the_next_click_on_the_model() {
+    let mut s = model();
+    let mut r = settled(&mut s);
+    let at = FREE.center();
+    s.start_nav_tool(NavTool::Orbit);
+    r.click(&mut s, at);
+    let expected = s.panes().active().pivot.expect("Orbit-Werkzeug setzt");
+    s.end_nav_tool();
+
+    let old = DVec3::new(1.0, 2.0, 3.0);
+    s.panes_mut().active_mut().pivot = Some(old);
+    let camera = *s.camera();
+    s.start_nav_tool(NavTool::OrbitCenter);
+    r.click(&mut s, EMPTY);
+    assert_eq!(s.nav_tool, Some(NavTool::OrbitCenter), "wartet weiter");
+    assert_eq!(s.panes().active().pivot, Some(old), "Leere ändert nichts");
+    r.click(&mut s, at);
+    assert_eq!(s.panes().active().pivot, Some(expected));
+    assert_eq!(s.nav_tool, None, "ein Klick, dann fertig");
+    assert_eq!(*s.camera(), camera, "die Ansicht bleibt stehen");
+    assert!(s.selection.items().is_empty(), "der Klick wählt nichts");
+    r.click(&mut s, at);
+    assert!(!s.selection.items().is_empty(), "danach wird gewählt");
+    assert_eq!(s.panes().active().pivot, Some(expected));
+}
+
+/// Ziehen mit links dreht und setzt beim Festlegen nichts; Umschalt+Mitte dreht weiter.
+#[test]
+fn set_orbit_center_ignores_left_drags() {
+    let mut s = model();
+    let mut r = settled(&mut s);
+    s.start_nav_tool(NavTool::OrbitCenter);
+    let camera = *s.camera();
+    let from = FREE.center();
+    r.drag(
+        &mut s,
+        PointerButton::Primary,
+        NONE,
+        from,
+        from + vec2(60.0, 20.0),
+    );
+    assert_eq!(*s.camera(), camera);
+    assert_eq!(s.panes().active().pivot, None);
+    assert_eq!(s.nav_tool, Some(NavTool::OrbitCenter));
+    r.drag(
+        &mut s,
+        PointerButton::Middle,
+        SHIFT,
+        from,
+        from + vec2(60.0, 20.0),
+    );
+    assert_ne!(*s.camera(), camera, "Umschalt+Mitte dreht");
+    assert_eq!(s.nav_tool, Some(NavTool::OrbitCenter));
+}
+
+/// Fertige Skizze und Ebene tragen den Punkt ebenso.
+#[test]
+fn set_orbit_center_takes_sketch_curve_and_plane() {
+    let mut s = AppState::new();
+    rect_sketch(&mut s);
+    s.camera_mut().home();
+    s.camera_mut().target = glam::Vec3::new(20.0, 10.0, 0.0);
+    s.camera_mut().distance = 100.0;
+    let mut r = settled(&mut s);
+    let on = DVec3::new(20.0, 10.0, 0.0);
+    s.start_nav_tool(NavTool::OrbitCenter);
+    let at = screen_of(&s, on);
+    r.click(&mut s, at);
+    let pivot = s.panes().active().pivot.expect("Skizzenkurve");
+    assert!((pivot - on).length() < 0.1, "{pivot:?} statt {on:?}");
+    assert_eq!(s.nav_tool, None);
+
+    let mut s = AppState::new();
+    s.set_origin_plane_shown(planora_feature::StandardPlane::XZ, true);
+    s.camera_mut().home();
+    let mut r = settled(&mut s);
+    let on = DVec3::new(11.0, 0.0, 11.0);
+    s.start_nav_tool(NavTool::OrbitCenter);
+    let at = screen_of(&s, on);
+    r.click(&mut s, at);
+    let pivot = s.panes().active().pivot.expect("Grundebene");
+    assert!((pivot - on).length() < 0.1, "{pivot:?} statt {on:?}");
+    assert_eq!(s.nav_tool, None);
+}
+
+/// In der offenen Skizze zeigt die Liste die Einträge auch: Der Klick auf einen Körper setzt den
+/// Punkt, die Skizze bleibt, wie sie ist.
+#[test]
+fn set_orbit_center_works_in_an_open_sketch() {
+    let mut s = model();
+    let sk = rect_sketch(&mut s);
+    s.open_sketch(sk).unwrap();
+    s.observe_sketch(false);
+    let mut r = settled(&mut s);
+    let edits = s.document.edit_count();
+    s.start_nav_tool(NavTool::OrbitCenter);
+    r.click(&mut s, FREE.center());
+    assert!(s.panes().active().pivot.is_some());
+    assert_eq!(s.nav_tool, None);
+    assert!(s.session_sketch().is_some(), "Skizze bleibt offen");
+    assert_eq!(s.document.edit_count(), edits);
+}
+
+/// Als Befehl: startet das Werkzeug, Esc bricht ab und behält den alten Punkt; Zurücksetzen
+/// entfernt ihn und lässt ein laufendes Navigationswerkzeug stehen. Nichts davon ist ein
+/// Rückgängig-Schritt oder markiert das Dokument als geändert.
+#[test]
+fn orbit_center_commands_keep_the_document_clean() {
+    let (set, reset) = (Action::ViewSetOrbitCenter, Action::ViewResetOrbitCenter);
+    assert_eq!(set.id(), "ansicht.orbitmittelpunkt_festlegen");
+    assert_eq!(reset.id(), "ansicht.orbitmittelpunkt_zuruecksetzen");
+    let mut w = ws();
+    {
+        let st = &mut w.active_tab_mut().state;
+        st.create_box(DVec3::splat(100.0)).unwrap();
+        st.camera_mut().home();
+    }
+    w.observe_history(false);
+    w.active_tab_mut().history_mut().mark_saved();
+    let mut rig = AppRig::new(w);
+    let undo = rig.app.ws_mut().active_tab().history().undo_len();
+    let click = |rig: &mut AppRig, at: Pos2| {
+        rig.frame(vec![Event::PointerMoved(at)]);
+        for pressed in [true, false] {
+            rig.frame(vec![Event::PointerButton {
+                pos: at,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: NONE,
+            }]);
+        }
+        rig.frame(vec![]);
+    };
+
+    commands::run_action(rig.app.ws_mut(), set);
+    rig.frame(vec![]);
+    let st = &rig.app.ws_mut().active_tab().state;
+    assert_eq!(st.nav_tool, Some(NavTool::OrbitCenter));
+    let at = app_screen(st, DVec3::new(50.0, 50.0, 100.0));
+    click(&mut rig, at);
+    let st = &rig.app.ws_mut().active_tab().state;
+    let pivot = st.panes().active().pivot.expect("Klick setzt den Punkt");
+    assert_eq!(st.nav_tool, None);
+
+    commands::run_action(rig.app.ws_mut(), set);
+    rig.frame(vec![]);
+    rig.frame(vec![esc()]);
+    let st = &rig.app.ws_mut().active_tab().state;
+    assert_eq!(st.nav_tool, None, "Esc bricht ab");
+    assert_eq!(st.panes().active().pivot, Some(pivot), "alter Punkt bleibt");
+
+    commands::run_action(rig.app.ws_mut(), Action::ViewOrbitConstrained);
+    commands::run_action(rig.app.ws_mut(), reset);
+    rig.frame(vec![]);
+    let tab = rig.app.ws_mut().active_tab();
+    assert_eq!(tab.state.panes().active().pivot, None);
+    assert_eq!(
+        tab.state.nav_tool,
+        Some(NavTool::Orbit),
+        "Orbit läuft weiter"
+    );
+    assert!(!tab.is_dirty(), "nicht geändert");
+    assert_eq!(tab.history().undo_len(), undo);
 }

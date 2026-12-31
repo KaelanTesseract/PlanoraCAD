@@ -1,5 +1,7 @@
 //! Boolesche Operationen (Vereinigen, Abziehen, Schneiden) für Körper mit analytischen Flächen.
 
+mod apex_section;
+pub(crate) mod around;
 mod breaks;
 pub(crate) mod budget;
 mod classify;
@@ -7,6 +9,7 @@ mod compare;
 mod contact;
 mod elliptic_pair;
 mod error;
+mod flat;
 mod general;
 mod imprint;
 mod index;
@@ -15,6 +18,7 @@ mod propagate;
 mod quadric_pair;
 mod remerge;
 mod roots;
+mod seam_turn;
 mod section;
 mod seg;
 mod select;
@@ -26,7 +30,7 @@ pub(crate) mod uv;
 pub(crate) use breaks::bbox as face_box;
 pub use budget::{
     CancelAtCheckGuard, MAX_FREEFORM_EVALUATIONS, cancel_at_check_for_tests, cancelled,
-    checks_for_tests, evaluation_limit, too_expensive,
+    checks_for_tests, evaluation_limit, stop_requested, too_expensive, with_cancel,
 };
 pub use classify::{
     Class, Location, classify_region, edge_probe_point, face_probe_point, solid_contains,
@@ -53,6 +57,7 @@ pub use nurbs_ssi::{SsiSabotage, set_ssi_sabotage_for_tests, ssi_restarts_for_te
 #[doc(hidden)]
 pub use quadric_pair::{MAX_EXACT_POINTS, hidden_root_pairs as hidden_root_pairs_for_tests};
 pub use roots::{CurveSurface, Root, curve_surface_roots, seg_intersections};
+pub use section::plane_cone_conic;
 pub use section::{
     SectionError, SectionPartial, SectionPiece, section_by_plane, section_by_plane_partial,
     silhouette,
@@ -210,6 +215,22 @@ pub fn boolean_limited(
     run(a, b, op, tol, max_evaluations, None)
 }
 
+/// So viel mehr als üblich darf ein Zuschnitt modellierter Gänge kosten ([`boolean_patient`]).
+const PATIENCE: u64 = 8;
+
+/// Wie [`boolean_cancellable`], mit [`PATIENCE`]-facher Arbeitsgrenze: für Schritte, die im Hintergrund
+/// rechnen und bei denen viele kleine Flächen an vielen Gängen liegen.
+pub(crate) fn boolean_patient(
+    a: &Solid,
+    b: &Solid,
+    op: BoolOp,
+    tol: &Tolerance,
+    cancel: &AtomicBool,
+) -> Result<Solid, BooleanError> {
+    let limit = limit_for(a, b).saturating_mul(PATIENCE);
+    run(a, b, op, tol, limit, Some(cancel))
+}
+
 /// Wie [`boolean`], aber abbrechbar: Ist `cancel` `true` (vor dem Start oder währenddessen, etwa
 /// von einem anderen Thread gesetzt), endet die Operation an der nächsten Prüfstelle mit
 /// `Cancelled`. Die Arbeitsgrenze [`evaluation_limit`] gilt wie bei [`boolean`].
@@ -234,8 +255,39 @@ fn limit_for(a: &Solid, b: &Solid) -> u64 {
     evaluation_limit(freeform(a) + freeform(b))
 }
 
-/// Gemeinsamer Ablauf von `boolean_limited` und `boolean_cancellable`.
+/// Gemeinsamer Ablauf von `boolean_limited` und `boolean_cancellable`; was an sehr flachen Körpern
+/// scheitert, geht noch einmal durch den gestreckten Raum ([`flat`]).
 fn run(
+    a: &Solid,
+    b: &Solid,
+    op: BoolOp,
+    tol: &Tolerance,
+    max_evaluations: u64,
+    cancel: Option<&AtomicBool>,
+) -> Result<Solid, BooleanError> {
+    let mut found = run_once(a, b, op, tol, max_evaluations, cancel);
+    if matches!(found, Err(BooleanError::ResultInvalid(_))) {
+        // Liegt eine Naht genau auf der Berührlinie zweier runder Wände, stört nur sie.
+        let seams = seam_turn::turned(b, a, tol)
+            .map(|b| run_once(a, &b, op, tol, max_evaluations, cancel))
+            .or_else(|| {
+                let a = seam_turn::turned(a, b, tol)?;
+                Some(run_once(&a, b, op, tol, max_evaluations, cancel))
+            });
+        if let Some(Ok(solid)) = seams {
+            found = Ok(solid);
+        }
+    }
+    match &found {
+        Err(e) if flat::may_help(e) => {
+            let again = |a: &Solid, b: &Solid| run_once(a, b, op, tol, max_evaluations, cancel);
+            flat::rounder(a, b, tol, &again).unwrap_or(found)
+        }
+        _ => found,
+    }
+}
+
+fn run_once(
     a: &Solid,
     b: &Solid,
     op: BoolOp,
@@ -572,7 +624,7 @@ const ANALYTIC_EDGE_FACTOR: f64 = 1.0;
 /// und Verschweißen arbeiten mit der weiteren Knotentoleranz; ein Gebilde dünner als diese (etwa
 /// ein Deckel 1e-5 unter einer Mantelkante) würde sonst still zu einer Fläche verschmolzen, deren
 /// Kanten neben ihr liegen. Rein analytische Operationen laufen nicht hierüber (unverändert).
-fn check_freeform_result(s: &Solid, tol: &Tolerance) -> Result<(), BooleanError> {
+pub(crate) fn check_freeform_result(s: &Solid, tol: &Tolerance) -> Result<(), BooleanError> {
     let limit = ANALYTIC_EDGE_FACTOR * tol.linear;
     let fail = || BooleanError::FreeformLimit(thin_feature());
     for (_, e) in s.edges.iter() {

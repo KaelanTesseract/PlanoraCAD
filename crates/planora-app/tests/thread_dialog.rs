@@ -1187,6 +1187,28 @@ fn stored_dimensions_belong_to_their_side() {
     assert_eq!((t.designation.as_str(), t.class.as_str()), ("M4x0.7", "6H"));
 }
 
+/// A4, in Fusion gemessen: Der Haken „Modelliert“ steht beim nächsten Gewinde wie zuletzt mit OK
+/// bestätigt; Abbrechen merkt nichts.
+#[test]
+fn modeled_stays_as_last_confirmed() {
+    let again = |rig: &mut Rig| {
+        open(rig);
+        let on = rig.st().thread_memory.modeled();
+        rig.press(Key::Escape);
+        on
+    };
+    let mut rig = low_bolt();
+    rig.click_text(TITLE, "Modelliert");
+    rig.press(Key::Escape);
+    assert!(!again(&mut rig), "abgebrochen");
+    open(&mut rig);
+    let side = round(rig.st(), 0, 10.0);
+    rig.pick(0, side);
+    rig.click_text(TITLE, "Modelliert");
+    rig.ok();
+    assert!(again(&mut rig));
+}
+
 #[test]
 fn a_remembered_thread_that_is_gone_gives_way() {
     let mut rig = bolt(10.0);

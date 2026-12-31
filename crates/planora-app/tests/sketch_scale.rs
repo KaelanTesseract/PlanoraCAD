@@ -1136,8 +1136,8 @@ fn a_formula_on_an_offset_distance_scales_and_the_copy_follows_the_parameter() {
     let sk = s.document.sketch_of(i).unwrap();
     assert_eq!(value_of(sk, roller), 25.0, "der Rollkreis folgt");
     assert_eq!(sk.clone().solve().status, SolveStatus::Solved);
-    // Der Weg über Formeln hält die Vorlage nicht fest (Entscheidung 4 des Plans), also ändert sie
-    // ihre Größe; die Kopie bleibt aber überall 25 weiter außen: Seiten um 50 länger.
+    // Auch über die Formel bleibt die Vorlage stehen (40 · 2,5 = 100), die Kopie liegt überall 25
+    // weiter außen: Seiten um 50 länger.
     let mut lengths: Vec<i64> = sk
         .curves()
         .filter(|(_, c)| !c.construction)
@@ -1151,6 +1151,10 @@ fn a_formula_on_an_offset_distance_scales_and_the_copy_follows_the_parameter() {
         .collect();
     lengths.sort_unstable();
     assert_eq!(lengths.len(), 8);
+    assert!(
+        lengths[..4].iter().all(|l| (l - 100_000).abs() <= 1),
+        "{lengths:?}"
+    );
     for (inner, outer) in lengths[..4].iter().zip(&lengths[4..]) {
         assert!((outer - inner - 50_000).abs() <= 2, "{lengths:?}");
     }

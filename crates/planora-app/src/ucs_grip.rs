@@ -208,7 +208,15 @@ pub(crate) fn nearest_grip(l: &TriadLayout, p: Pos2) -> Option<TriadPart> {
 /// Führt den Zug bis zum Zeiger `p`; liefert den neuen Wert (mm bzw. Grad).
 fn drag_to(rect: Rect, state: &AppState, d: &mut UcsDrag, p: Pos2, free: bool) -> Option<f64> {
     let v = match d.grip.shape {
-        GripShape::Distance { .. } => dragged(&Map { state, rect }, d.grip, p)?,
+        GripShape::Distance { .. } => {
+            let map = Map { state, rect };
+            let v = dragged(&map, d.grip, p)?;
+            // Ein bloßer Klick springt nicht auf den nächsten Schritt.
+            if !d.moved && (v - d.grip.start_value).abs() <= 1e-9 {
+                return None;
+            }
+            map.stepped(d.grip.shape, v)
+        }
         GripShape::Angle { axis, .. } => {
             let now = grab_at(rect, state, d.grip.shape, p)?;
             let raw = signed_deg(d.grip.start, now, axis).to_radians();

@@ -362,6 +362,40 @@ fn active_sketch_curve_not_pickable() {
 
 // ---- Schnittkurve ---------------------------------------------------------------------------------
 
+/// Gemessen in Fusion (2026-12-30): Zwei sich kreuzende Kreise ergeben beide Schlaufen, oben und
+/// unten, in einem Schritt.
+#[test]
+fn crossing_circles_give_both_loops_in_one_undo_step() {
+    let mut s = AppState::new();
+    let mut circle = |plane: StandardPlane, r: f64| {
+        let id = open_new(&mut s, plane);
+        let (_, sk) = s.session_sketch_mut().unwrap();
+        let m = sk.add_point(400.0, 0.0).unwrap();
+        let curve = sk.add_circle(m, r).unwrap();
+        s.observe_sketch(false);
+        s.close_sketch();
+        (id, curve)
+    };
+    let (sketch, curve) = circle(StandardPlane::XY, 10.0);
+    let (front, target) = circle(StandardPlane::XZ, 15.0);
+    open_new(&mut s, StandardPlane::XY);
+    let n = undo_len(&s);
+    let spec = planora_feature::IntersectionSpec {
+        curves: vec![planora_feature::CurveSource::SketchCurve { sketch, curve }],
+        targets: vec![planora_feature::IntersectTarget::SketchCurve {
+            sketch: front,
+            curve: target,
+        }],
+    };
+    let made = s.surface_curves_into_sketch(CopySource::Intersection(spec));
+    assert_eq!(made, Ok(2));
+    s.observe_sketch(false);
+    assert_eq!(undo_len(&s), n + 1, "ein Schritt");
+    assert!(s.undo_sketch());
+    let (_, sk) = s.session_sketch_mut().unwrap();
+    assert_eq!(sk.curves().count(), 0, "beide Kurven sind weg");
+}
+
 #[test]
 fn intersection_dialog_two_sketches() {
     let mut s = AppState::new();

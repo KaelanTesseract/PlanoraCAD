@@ -276,3 +276,27 @@ fn a_thread_that_is_not_chosen_has_no_line_at_the_copy() {
         shows(&d, &[(20.0, 20.0, 10.0, 22.0, true)]);
     }
 }
+
+/// M-G1: Liegt ein Skizzenpunkt der Bohrung neben dem Körper und trifft erst seine Kopie, hat das
+/// Loch dort seine Linie wie jedes andere.
+#[test]
+fn a_hole_only_the_copy_drills_has_a_line_too() {
+    for (range, low) in [(None, 0.0), (Some((5.0, 1.0)), 5.0)] {
+        for mode in ALL {
+            let mut d = Document::new();
+            plate(&mut d);
+            // Der zweite Punkt liegt 10 links neben der Platte, seine Kopie bei x = 20.
+            let h = tapped_at(&mut d, &[(50.0, 20.0), (-10.0, 20.0)], false, range);
+            let p = add(&mut d, pattern(&[h], 2.0, 30.0, mode));
+            ok(&d, p);
+            let high = if range.is_some() { 9.0 } else { 10.0 };
+            let line = |x| (x, 20.0, low, high, true);
+            let mut want = vec![line(20.0), line(50.0), line(80.0)];
+            // „Optimiert“ kopiert Flächen: Wo das Original nicht bohrt, ist auch kein Loch.
+            if mode == Compute::Optimized {
+                want.remove(0);
+            }
+            shows(&d, &want);
+        }
+    }
+}

@@ -76,7 +76,8 @@ pub(super) fn insert_direct(
         span,
         reaches,
         range,
-        exits: [None; 2],
+        flush: [false; 2],
+        crest_ahead: false,
         anchor: low,
         tol,
         cancel,
@@ -117,7 +118,7 @@ impl Body<'_> {
         for id in solid.faces.iter().map(|(id, _)| id).collect::<Vec<_>>() {
             let face = &mut solid.faces[id];
             face.tag = match own_index(face) {
-                Some(i) => self.solid.faces[Id::from_index(i)].tag.clone(),
+                Some(i) => self.solid.faces[self.solid.faces.nth(i)].tag.clone(),
                 None => tag(END_ROLE),
             };
         }

@@ -4,7 +4,7 @@
 //! Jeder Punkt der Auswahl wird um die Achse in die Halbebene der Skizze gedreht: Die Lage
 //! entlang der Achse bleibt, der Abstand zur Achse bleibt. Für Körper ist das Ergebnis der
 //! äußere Umriss im Meridianschnitt; das geht in dieser Fassung nur für Drehkörper um die Achse
-//! (Spec-Entscheidung 6, ganz oder gar nicht).
+//! (Spec-Entscheidung 6, ganz oder gar nicht), auch für nicht ganz herumgedrehte.
 
 use crate::model::{BodyRef, FeatureId, FeatureKind};
 use crate::planes::AxisRef;
@@ -14,7 +14,7 @@ use crate::{EdgeRef, VertexRef};
 use planora_i18n::tr;
 use planora_kernel::{Curve, Solid, Surface, section_by_plane};
 use planora_math::nurbs::NurbsCurve;
-use planora_math::{DVec2, DVec3, Frame, Tolerance};
+use planora_math::{DMat4, DVec2, DVec3, Frame, PI, Tolerance};
 use planora_sketch::CurveId;
 use planora_sketch::helpers::{Included, include_curve};
 
@@ -33,14 +33,16 @@ pub enum SpunAxis {
     Ref(AxisRef),
 }
 
-/// „Drehprofil“: Auswahl, Achse, Toleranz (mm) für angenäherte Kurven und „Umkehren“ (Ergebnis
-/// auf der anderen Seite der Achse).
+/// „Drehprofil“: Auswahl, Achse, Toleranz (mm) für angenäherte Kurven, „Umkehren“ (Ergebnis
+/// auf der anderen Seite der Achse) und „Achse projizieren“ (gedreht wird um die Projektion der
+/// Achse in die Skizzenebene, wie in Fusion; nur neben der Skizzenebene ein Unterschied).
 #[derive(Clone, Debug, PartialEq)]
 pub struct SpunSpec {
     pub selection: SpunSelection,
     pub axis: SpunAxis,
     pub tolerance: f64,
     pub flip: bool,
+    pub project: bool,
 }
 
 fn edge_origins(e: &EdgeRef, out: &mut Vec<FeatureId>) {
@@ -109,6 +111,8 @@ pub enum SpunError {
     AxisNotInPlane,
     /// Ein gewählter Körper ist kein Drehkörper um die Achse (Abweichung, Spec 5).
     NotRevolved,
+    /// Wie `NotRevolved`, aber nur wegen „Achse projizieren“: Um die Achse selbst wäre er einer.
+    NotRevolvedProjected,
     /// Achse, Körper oder Element sind nicht mehr vorhanden.
     Lost,
     /// Die Auswahl ergibt keine Geometrie.
@@ -121,6 +125,7 @@ impl SpunError {
         match self {
             SpunError::AxisNotInPlane => tr!("sketch-spun-axis-off-plane"),
             SpunError::NotRevolved => tr!("sketch-spun-not-revolved"),
+            SpunError::NotRevolvedProjected => tr!("sketch-spun-not-revolved-projected"),
             SpunError::Lost => tr!("sketch-spun-lost"),
             SpunError::Nothing => tr!("sketch-spun-nothing"),
         }
@@ -140,6 +145,8 @@ const REL: f64 = 1e-9;
 /// Kleinste Winkelgrenze für „koaxial“, wie `COAXIAL_ANGLE` in `planora-kernel/src/blend/
 /// analytic.rs` (dort nicht öffentlich).
 const COAXIAL_ANGLE: f64 = 1e-9;
+/// Bis zu diesem Winkel gelten zwei Ebenen durch die Achse als dieselbe.
+const SAME_CUT: f64 = 1e-9;
 /// Abtastpunkte je Kurvenstück für die Nullstellen beim Beschneiden auf die Halbebene.
 const CLIP_SAMPLES: usize = 64;
 /// Anfangs- und Höchstzahl Abtastpunkte für eine angenäherte Bildkurve.
@@ -180,7 +187,8 @@ impl Spin {
 /// Das Drehprofil `spec` in der Skizze von `view` (Ergebnis in Skizzenkoordinaten, alle z = 0).
 /// `own_axis` ist bei [`SpunAxis::Own`] Punkt und Richtung der Achslinie aus der gespeicherten
 /// Skizze in Weltkoordinaten (`None` = verloren). Bestimmte Elemente gehen immer; Körper nur,
-/// wenn jede Fläche eine Ebene senkrecht zur Achse oder eine zur Achse koaxiale Drehfläche ist.
+/// wenn jede Fläche eine Ebene senkrecht zur Achse, eine Ebene durch die Achse (Endfläche einer
+/// Teildrehung) oder eine zur Achse koaxiale Drehfläche ist.
 pub fn spun_profile(
     view: &DocView<'_>,
     spec: &SpunSpec,
@@ -198,7 +206,7 @@ pub fn spun_profile(
     let a2 = a - frame.z * (a - frame.origin).dot(frame.z);
     let n = frame.z.cross(d).normalize();
     let spin = Spin {
-        a,
+        a: if spec.project { a2 } else { a },
         a2,
         d,
         n: if spec.flip { -n } else { n },
@@ -213,8 +221,13 @@ pub fn spun_profile(
                 }
                 chosen.push(doc.body(*b).ok_or(SpunError::Lost)?);
             }
-            if !chosen.iter().all(|s| revolved(s, a, d, tol)) {
-                return Err(SpunError::NotRevolved);
+            let about = |a| chosen.iter().all(|s| revolved(s, a, d, tol));
+            if !about(spin.a) {
+                return Err(if spec.project && about(a) {
+                    SpunError::NotRevolvedProjected
+                } else {
+                    SpunError::NotRevolved
+                });
             }
             body_outline(&spin, &chosen, tol)?
         }
@@ -291,8 +304,14 @@ fn resolve_spin_axis(
     Ok((a, d))
 }
 
-/// Ist jede Fläche eine Ebene senkrecht zur Achse oder eine zur Achse koaxiale Zylinder-, Kegel-,
-/// Kugel- oder Torusfläche (Rahmen-z parallel zur Achse, Ursprung auf der Achse)? Grenzen wie
+/// Enthält die Ebene `frame` die Achse (Punkt `a`, Richtung `d`), etwa als Endfläche einer Teildrehung?
+/// `angle` ist die Winkelgrenze.
+fn through_axis(frame: &Frame, a: DVec3, d: DVec3, angle: f64, lin: f64) -> bool {
+    frame.z.dot(d).abs() <= angle && (a - frame.origin).dot(frame.z).abs() <= lin
+}
+
+/// Ist jede Fläche eine Ebene senkrecht zur Achse, eine Ebene durch die Achse oder eine zur Achse
+/// koaxiale Zylinder-, Kegel-, Kugel- oder Torusfläche (Rahmen-z parallel zur Achse, Ursprung auf der Achse)? Grenzen wie
 /// `revolves_about` im Kernel: Abstand von der Achse höchstens `tol.linear`, Richtungsabweichung
 /// über die Körpergröße höchstens `tol.linear` (mindestens [`COAXIAL_ANGLE`]). So geht auch eine
 /// Achse aus einer Skizzenlinie mit dem Rest des Lösers (Korrektur I1).
@@ -316,7 +335,7 @@ fn revolved(solid: &Solid, a: DVec3, d: DVec3, tol: &Tolerance) -> bool {
         (v - d * v.dot(d)).length() <= lin
     };
     solid.faces.iter().all(|(_, f)| match &f.surface {
-        Surface::Plane { frame } => parallel(frame.z),
+        Surface::Plane { frame } => parallel(frame.z) || through_axis(frame, a, d, angle, lin),
         Surface::Cylinder { frame, .. }
         | Surface::Cone { frame, .. }
         | Surface::Torus { frame, .. } => parallel(frame.z) && on_axis(frame.origin),
@@ -367,15 +386,37 @@ fn body_outline(
         z: spin.d.cross(spin.n),
     };
     let lin = tol.linear.max(1e-9);
+    let gap = lin * 10.0;
     let mut arms: Vec<Arm> = Vec::new();
-    for solid in solids {
-        let pieces =
-            section_by_plane(solid, &plane, None, tol).map_err(|_| SpunError::NotRevolved)?;
-        for p in pieces {
-            clip_half(spin, p.curve, p.t0, p.t1, lin, &mut arms);
+    let sectors: Vec<Vec<DVec3>> = solids.iter().map(|s| sectors(s, spin)).collect();
+    // Bei ganzen Drehkörpern ist jeder Schnitt gleich: Es genügt der in der Skizzenebene.
+    let partial = sectors.iter().any(|s| !s.is_empty());
+    let mut chains = Vec::new();
+    for (solid, sectors) in solids.iter().zip(&sectors) {
+        if sectors.is_empty() {
+            let pieces =
+                section_by_plane(solid, &plane, None, tol).map_err(|_| SpunError::NotRevolved)?;
+            let from = arms.len();
+            for p in pieces {
+                clip_half(spin, p.curve, p.t0, p.t1, lin, &mut arms);
+            }
+            if partial {
+                chains.extend(chain_from(&arms, from, gap));
+            }
+        }
+        // Zwischen zwei Endflächen ist der Schnitt überall gleich: je Winkelbereich einer, zur
+        // Skizzenebene gedreht.
+        for m in sectors {
+            let from = arms.len();
+            for (curve, t0, t1) in sector_section(solid, spin, *m, tol)? {
+                clip_half(spin, curve, t0, t1, lin, &mut arms);
+            }
+            chains.extend(chain_from(&arms, from, gap));
         }
     }
-    let chains = chain(&arms, lin * 10.0);
+    if !partial {
+        chains = chain(&arms, gap);
+    }
     // Schleifen als Vielecke in (s, r); offene über die Gerade zwischen ihren Enden geschlossen.
     let polys: Vec<Vec<DVec2>> = chains
         .iter()
@@ -404,12 +445,17 @@ fn body_outline(
         ..spin.frame
     };
     let mut out = Vec::new();
+    let covers = |pi: usize, ci: usize| covers(&polys[pi], &polys[ci], gap);
     for (ci, c) in chains.iter().enumerate() {
-        let inside = polys
-            .iter()
-            .enumerate()
-            .any(|(pi, poly)| pi != ci && contains(poly, probe(c)));
-        if inside {
+        let inside = |pi: usize| {
+            if partial {
+                // Schnitte verschiedener Winkel teilen sich Ränder; von gleichen bleibt der erste.
+                covers(pi, ci) && (pi < ci || !covers(ci, pi))
+            } else {
+                contains(&polys[pi], probe(c))
+            }
+        };
+        if (0..chains.len()).any(|pi| pi != ci && inside(pi)) {
             continue;
         }
         for &(i, _) in c {
@@ -421,6 +467,96 @@ fn body_outline(
         }
     }
     Ok(merge(out, lin * 10.0))
+}
+
+/// Je Winkelbereich zwischen den Ebenen durch die Achse eine Richtung in seiner Mitte (senkrecht zur
+/// Achse, Länge 1); leer ohne solche Ebenen.
+fn sectors(solid: &Solid, spin: &Spin) -> Vec<DVec3> {
+    let side = spin.d.cross(spin.n);
+    let mut cuts: Vec<f64> = Vec::new();
+    for (_, f) in solid.faces.iter() {
+        let Surface::Plane { frame } = &f.surface else {
+            continue;
+        };
+        // Nach `revolved` steht jede Ebene senkrecht zur Achse oder geht durch sie.
+        if frame.z.dot(spin.d).abs() > 0.5 {
+            continue;
+        }
+        let u = frame.z.cross(spin.d);
+        let at = u.dot(side).atan2(u.dot(spin.n)).rem_euclid(PI);
+        cuts.extend([at, at + PI]);
+    }
+    cuts.sort_by(f64::total_cmp);
+    cuts.dedup_by(|b, a| *b - *a <= SAME_CUT);
+    let Some(first) = cuts.first().copied() else {
+        return Vec::new();
+    };
+    cuts.push(first + 2.0 * PI);
+    cuts.windows(2)
+        .filter(|w| w[1] - w[0] > SAME_CUT)
+        .map(|w| {
+            let (s, c) = (0.5 * (w[0] + w[1])).sin_cos();
+            spin.n * c + side * s
+        })
+        .collect()
+}
+
+/// Schnitt des Körpers mit der Ebene durch die Achse und die Richtung `m`, um die Achse in die Ebene
+/// der Skizze gedreht (`m` auf `spin.n`).
+fn sector_section(
+    solid: &Solid,
+    spin: &Spin,
+    m: DVec3,
+    tol: &Tolerance,
+) -> Result<Vec<(Curve, f64, f64)>, SpunError> {
+    let plane = Frame {
+        origin: spin.a,
+        x: spin.d,
+        y: m,
+        z: spin.d.cross(m),
+    };
+    let angle = m.cross(spin.n).dot(spin.d).atan2(m.dot(spin.n));
+    let turn = DMat4::from_translation(spin.a)
+        * DMat4::from_axis_angle(spin.d, angle)
+        * DMat4::from_translation(-spin.a);
+    let pieces = section_by_plane(solid, &plane, None, tol).map_err(|_| SpunError::NotRevolved)?;
+    pieces
+        .into_iter()
+        .map(|p| {
+            let curve = turned(p.curve, &turn).ok_or(SpunError::NotRevolved)?;
+            Ok((curve, p.t0, p.t1))
+        })
+        .collect()
+}
+
+/// Die Kurve nach der Drehung `m`, mit denselben Parametern (anders als `Curve::affine_image`).
+fn turned(curve: Curve, m: &DMat4) -> Option<Curve> {
+    let frame = |f: Frame| Frame {
+        origin: m.transform_point3(f.origin),
+        x: m.transform_vector3(f.x),
+        y: m.transform_vector3(f.y),
+        z: m.transform_vector3(f.z),
+    };
+    Some(match curve {
+        Curve::Line { origin, dir } => Curve::Line {
+            origin: m.transform_point3(origin),
+            dir: m.transform_vector3(dir),
+        },
+        Curve::Circle { frame: f, radius } => Curve::Circle {
+            frame: frame(f),
+            radius,
+        },
+        Curve::Ellipse {
+            frame: f,
+            major,
+            minor,
+        } => Curve::Ellipse {
+            frame: frame(f),
+            major,
+            minor,
+        },
+        Curve::Nurbs(_) => return curve.affine_image(m).ok(),
+    })
 }
 
 /// Beschneidet `curve(t0 … t1)` auf die Halbebene `side ≥ 0`; Stücke auf der Achse fallen weg.
@@ -512,6 +648,28 @@ fn chain(arms: &[Arm], gap: f64) -> Vec<Vec<(usize, bool)>> {
         out.push(c);
     }
     out
+}
+
+/// Wie [`chain`], nur für die Stücke ab `from`.
+fn chain_from(arms: &[Arm], from: usize, gap: f64) -> Vec<Vec<(usize, bool)>> {
+    let mut chains = chain(&arms[from..], gap);
+    for (i, _) in chains.iter_mut().flatten() {
+        *i += from;
+    }
+    chains
+}
+
+/// Liegt das Vieleck `inner` ganz in `outer`? Der Rand zählt dazu, bis auf `gap`.
+fn covers(outer: &[DVec2], inner: &[DVec2], gap: f64) -> bool {
+    let near_rim = |p: DVec2| {
+        (0..outer.len()).any(|i| {
+            let (a, b) = (outer[i], outer[(i + 1) % outer.len()]);
+            let ab = b - a;
+            let t = ((p - a).dot(ab) / ab.length_squared().max(f64::MIN_POSITIVE)).clamp(0.0, 1.0);
+            p.distance(a + ab * t) <= gap
+        })
+    };
+    inner.iter().all(|p| contains(outer, *p) || near_rim(*p))
 }
 
 /// Liegt `p` im Vieleck `poly` (gerade/ungerade-Regel)?

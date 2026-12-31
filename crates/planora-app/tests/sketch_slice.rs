@@ -1,16 +1,20 @@
-//! Skizzen 12, Task 6: Slice an der Skizzenebene. Nur bei geöffneter Skizze mit Haken, die
-//! Kameraseite fällt weg; Anklicken trifft erst hinter der Ebene; ein Umschalten ist ein Schritt.
+//! Skizzen 12, Task 6: Slice an der Skizzenebene. Nur bei geöffneter Skizze mit Haken, die Seite
+//! der positiven Skizzennormalen fällt weg (gemessen 2026-12-30); Anklicken trifft erst hinter der Ebene; ein Umschalten ist ein Schritt.
+
+use std::time::Instant;
 
 use glam::{Vec2, Vec3};
 use planora_app::commands;
 use planora_app::keymap::Action;
+use planora_app::section_analysis::slice_draw;
+use planora_app::section_cache::update_view;
 use planora_app::state::{AppState, PickFilter, StandardPlane};
 use planora_app::workspace::Workspace;
 use planora_feature::planes::{PlaneBase, PlaneDef};
 use planora_feature::{FeatureId, SketchPlane};
 use planora_math::DVec3;
 use planora_project::config::Config;
-use planora_render::{Pick, slice_cuts};
+use planora_render::{Pick, SLICE_FILL, SectionFill, slice_cuts};
 
 const VIEW: Vec2 = Vec2::new(1920.0, 1080.0);
 
@@ -46,59 +50,69 @@ fn slice_only_while_sketch_open() {
     let mut s = AppState::new();
     let id = box_with_mid_sketch(&mut s);
     set_slice(&mut s, id, true);
-    assert!(
-        s.active_slice(s.camera()).is_none(),
-        "ohne offene Skizze kein Slice"
-    );
+    assert!(s.active_slice().is_none(), "ohne offene Skizze kein Slice");
     s.open_sketch(id).unwrap();
     look_from_above(&mut s);
-    let plane = s.active_slice(s.camera()).expect("offene Skizze mit Haken");
-    // Ebene z = 2,5, Kamera oben: oben wird geschnitten, unten nicht.
+    let plane = s.active_slice().expect("offene Skizze mit Haken").plane;
+    // Ebene z = 2,5: oben wird geschnitten, unten nicht.
     assert!(slice_cuts(plane, DVec3::new(5.0, 10.0, 4.0)));
     assert!(!slice_cuts(plane, DVec3::new(5.0, 10.0, 1.0)));
     assert!(
         !slice_cuts(plane, DVec3::new(5.0, 10.0, 2.5)),
         "Ebene selbst bleibt"
     );
-    // Kamera unter die Ebene: die Seite wechselt.
+    // Kamera unter der Ebene: Die Seite bleibt, auch wenn Slice erst jetzt eingeschaltet wird.
     s.camera_mut().set_pitch(-1.3);
-    let plane = s.active_slice(s.camera()).unwrap();
-    assert!(slice_cuts(plane, DVec3::new(5.0, 10.0, 1.0)));
+    assert_eq!(s.active_slice().unwrap().plane, plane);
+    set_slice(&mut s, id, false);
+    set_slice(&mut s, id, true);
+    assert_eq!(s.active_slice().unwrap().plane, plane);
     s.close_sketch();
-    assert!(
-        s.active_slice(s.camera()).is_none(),
-        "nach dem Beenden kein Slice"
-    );
+    assert!(s.active_slice().is_none(), "nach dem Beenden kein Slice");
     assert!(
         s.document.sketch_display(id).slice,
         "Haken bleibt an der Skizze"
     );
     s.open_sketch(id).unwrap();
     assert!(
-        s.active_slice(s.camera()).is_some(),
+        s.active_slice().is_some(),
         "wirkt beim nächsten Öffnen wieder"
     );
     set_slice(&mut s, id, false);
-    assert!(s.active_slice(s.camera()).is_none(), "Haken aus");
+    assert!(s.active_slice().is_none(), "Haken aus");
 }
 
-/// TP 8 Etappe 2 Task 8: Parallel entscheidet die Blickrichtung über die Seite, nicht das
-/// virtuelle Auge. Hier liegt das Auge unter der Ebene, die Kamera blickt aber von oben auf sie:
-/// geschnitten wird oben.
+/// Die Schnittflächen: hellgelb mit Schraffur, dazu ein dunkler Umriss aus dem Kernel.
 #[test]
-fn ortho_slice_side_follows_view_direction() {
+fn slice_draws_filled_cuts_with_outline() {
     let mut s = AppState::new();
     let id = box_with_mid_sketch(&mut s);
-    set_slice(&mut s, id, true);
+    assert!(slice_draw(&s).is_none());
     s.open_sketch(id).unwrap();
-    look_from_above(&mut s);
-    let cam = s.camera_mut();
-    cam.projection = planora_render::Projection::Orthographic;
-    cam.target = Vec3::new(5.0, 10.0, 2.5) - cam.back() * (1.5 * cam.distance);
-    assert!(s.camera().eye().z < 2.5, "Auge unter der Ebene");
-    let plane = s.active_slice(s.camera()).unwrap();
-    assert!(slice_cuts(plane, DVec3::new(5.0, 10.0, 4.0)));
-    assert!(!slice_cuts(plane, DVec3::new(5.0, 10.0, 1.0)));
+    set_slice(&mut s, id, true);
+    let draw = slice_draw(&s).expect("Slice an");
+    assert_eq!(draw.plane, s.active_slice().unwrap().plane);
+    assert_eq!(draw.fill, SectionFill::Custom(SLICE_FILL));
+    assert!(draw.hatch);
+    update_view(&mut s, Instant::now());
+    s.slice_cache.settle();
+    let paths = s.slice_cache.contour_paths();
+    assert!(!paths.is_empty(), "Umriss der Schnittfläche");
+    assert!(paths.iter().flatten().all(|p| (p.z - 2.5).abs() < 1e-9));
+    let length: f64 = paths
+        .iter()
+        .flat_map(|p| p.windows(2))
+        .map(|w| w[0].distance(w[1]))
+        .sum();
+    assert!((length - 60.0).abs() < 1e-6, "Umfang 10 × 20: {length}");
+    assert!(
+        s.section_cache.contour_paths().is_empty(),
+        "kein Querschnitt"
+    );
+    // Haken aus: Umriss weg.
+    set_slice(&mut s, id, false);
+    update_view(&mut s, Instant::now());
+    assert!(s.slice_cache.contour_paths().is_empty());
 }
 
 #[test]
@@ -146,7 +160,7 @@ fn slice_toggle_is_one_undo_step() {
         "Befehl schaltet ein"
     );
     assert_eq!(tab.history().undo_len(), steps + 1, "genau ein Schritt");
-    assert!(tab.state.active_slice(tab.state.camera()).is_some());
+    assert!(tab.state.active_slice().is_some());
     // Wieder aus: zurück zur Vorgabe, wieder genau ein Schritt; dann wieder an.
     commands::run_action(&mut w, Action::SketchSlice);
     w.observe_history(false);

@@ -145,7 +145,7 @@ pub fn author() -> String {
 }
 
 impl Stamp {
-    /// Heutiges Datum (UTC) und der Name für Zeichnungen aus den Einstellungen ([`set_author`],
+    /// Heutiges Datum (Ortszeit des Rechners, siehe [`local_date`]) und der Name für Zeichnungen aus den Einstellungen ([`set_author`],
     /// leer, wenn keiner eingetragen ist).
     pub fn now() -> Stamp {
         let secs = std::time::SystemTime::now()
@@ -153,7 +153,7 @@ impl Stamp {
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0);
         Stamp {
-            date: utc_date(secs),
+            date: local_date(secs, jiff::tz::TimeZone::try_system().ok().as_ref()),
             user: author(),
         }
     }
@@ -164,6 +164,14 @@ impl Stamp {
 pub fn clean_user(raw: &str) -> String {
     let no_ctrl: String = raw.chars().filter(|c| !c.is_control()).collect();
     no_ctrl.trim().chars().take(MAX_FIELD_CHARS).collect()
+}
+
+/// Datum „JJJJ-MM-TT“ in der Zeitzone `zone` zu Sekunden seit 1970; ist sie unbekannt, in UTC.
+pub fn local_date(unix_secs: i64, zone: Option<&jiff::tz::TimeZone>) -> String {
+    let offset = zone
+        .zip(jiff::Timestamp::from_second(unix_secs).ok())
+        .map_or(0, |(tz, t)| i64::from(tz.to_offset(t).seconds()));
+    utc_date(unix_secs.saturating_add(offset))
 }
 
 /// Datum „JJJJ-MM-TT“ (UTC) zu Sekunden seit 1970.

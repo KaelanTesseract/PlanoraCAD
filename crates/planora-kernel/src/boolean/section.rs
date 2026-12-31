@@ -151,7 +151,8 @@ fn edge_piece_crosses(
 /// Fläche nur (Berührlinie am Zylinder, Berührpunkt an der Kugel), entsteht nichts
 /// (**Annahme**: Fusion liefert die Berührlinie nicht). Stücke, die als Punktfolge gleich sind
 /// (etwa eine Kante, die zwei Flächen liefern), kommen nur einmal vor; es bleibt das der ersten
-/// Fläche. Freiformflächen ergeben [`SectionError::Freeform`], analytische Lagen ohne Rechenweg
+/// Fläche. Freiformflächen rechnet der numerische Schnittrechner; nur woran er scheitert, ergibt
+/// [`SectionError::Freeform`], analytische Lagen ohne Rechenweg
 /// [`SectionError::Unsupported`]. Der schräge Kegel läuft über [`plane_cone_conic`]; Parabel und
 /// Hyperbel kommen dort als `Curve::Nurbs`, und Kegelschnitte laufen als ein Stück über die Naht.
 /// Übrige Lagen ohne exakten Weg (etwa der Torus allgemein) rechnet der numerische Schnittrechner
@@ -204,12 +205,10 @@ pub fn section_by_plane_partial(
             return None;
         }
         let geom = face_geom(solid, id);
-        // Freiformflächen nur melden, wenn die Ebene ihren Hüllquader trifft; sonst trägt die
-        // Fläche ohnehin nichts bei (etwa eine Rundung weit weg).
-        if matches!(geom.surface, Surface::Nurbs(_)) {
-            if box_meets_plane(bbox(&geom, tol), plane, tol) {
-                failed.push(SectionError::Freeform(id));
-            }
+        // Der Schnittrechner für Freiformflächen läuft nur, wenn die Ebene ihren Hüllquader trifft; sonst
+        // trägt die Fläche ohnehin nichts bei (etwa eine Rundung weit weg).
+        let freeform = matches!(geom.surface, Surface::Nurbs(_));
+        if freeform && !box_meets_plane(bbox(&geom, tol), plane, tol) {
             continue;
         }
         let elliptic = geom.surface.is_elliptic();
@@ -250,6 +249,10 @@ pub fn section_by_plane_partial(
                 (other, _) => other,
             }
         };
+        // Ein abgebrochener Freiformschnitt meldet sich sonst wie ein gescheiterter.
+        if freeform && let Err(BooleanError::Cancelled) = budget::check() {
+            return None;
+        }
         // Allgemeine Lage (C15, etwa der Torus schräg): der numerische Schnittrechner mit der
         // Fläche als exakter NURBS-Fläche; danach gilt die Freiform-Toleranz.
         if matches!(meeting, SurfaceIntersection::Unsupported)
@@ -598,7 +601,7 @@ fn near_vertex_ellipse(
 /// Ebene, `e1` als Richtung des Achsenschattens und `c = n·a`, `σ = a·e1`:
 /// `A·u² + v² − 2·B·u + F = 0` mit `A = c² − slope²·σ²`, `B = k·h·c·σ`, `F = h²·(1 − k·c²)`; dabei
 /// ist `B² − A·F = slope²·h²`.
-pub(crate) fn plane_cone_conic(
+pub fn plane_cone_conic(
     plane: &Frame,
     cone: &Frame,
     radius: f64,
@@ -759,7 +762,7 @@ pub(super) fn conic_is_ellipse(plane: &Frame, cone: &Frame, slope: f64) -> bool 
 
 /// Ungekürzte Umrisskurven der Trägerfläche `surface` in Blickrichtung `view` (Einheitsvektor)
 /// samt einer Ebene, die sie alle enthält (für die Treffer der Randkanten). `Ok(None)`: kein
-/// Umriss (Ebene; Zylinder und Kegel mit Achse in Blickrichtung). `Err(())`: Lage ohne Rechenweg.
+/// Umriss (Ebene; Zylinder und Kegel mit Achse in Blickrichtung; Blick im Kegelwinkel). `Err(())`: Lage ohne Rechenweg.
 fn silhouette_curves(
     surface: &Surface,
     view: DVec3,
@@ -767,15 +770,21 @@ fn silhouette_curves(
 ) -> Result<Option<(Vec<Curve>, Frame)>, ()> {
     let along_axis = |axis: DVec3| axis.cross(view).length() <= tol.angular;
     let across_axis = |axis: DVec3| axis.dot(view).abs() <= tol.angular;
+    let across = |axis: DVec3| {
+        if across_axis(axis) {
+            view
+        } else {
+            (view - axis * axis.dot(view)).normalize()
+        }
+    };
     match surface {
         Surface::Plane { .. } => Ok(None),
         Surface::Cylinder { frame, radius } => {
             if along_axis(frame.z) {
                 return Ok(None);
             }
-            if !across_axis(frame.z) {
-                return Err(());
-            }
+            // Schräg zählt nur der Anteil quer zur Achse: Die Normale steht überall quer zu ihr.
+            let view = across(frame.z);
             // Die beiden Mantellinien bei ±90° zur Blickrichtung liegen in der Ebene durch die
             // Achse mit der Normalen `view`.
             let d = frame.z.cross(view).normalize();
@@ -797,7 +806,7 @@ fn silhouette_curves(
                 return Ok(None);
             }
             if !across_axis(frame.z) {
-                return Err(());
+                return Ok(oblique_cone_lines(surface, *radius, *slope, view));
             }
             // Mantellinien `origin + s·(radius + slope·v) + z·v` in der Ebene durch die Achse mit
             // der Normalen `view`; sie laufen durch die Spitze (dort teilt `breakpoints`).
@@ -843,9 +852,7 @@ fn silhouette_curves(
             if along_axis(frame.z) {
                 return Ok(None);
             }
-            if !across_axis(frame.z) {
-                return Err(());
-            }
+            let view = across(frame.z);
             Ok(Some(elliptic_lines(surface, *major, 0.0, view)))
         }
         Surface::EllipticCone {
@@ -858,7 +865,7 @@ fn silhouette_curves(
                 return Ok(None);
             }
             if !across_axis(frame.z) {
-                return Err(());
+                return Ok(oblique_cone_lines(surface, *radius, *slope, view));
             }
             Ok(Some(elliptic_lines(surface, *radius, *slope, view)))
         }
@@ -888,14 +895,51 @@ fn elliptic_lines(surface: &Surface, radius: f64, slope: f64, view: DVec3) -> (V
     (lines, Frame::from_origin_normal(frame.origin, normal))
 }
 
+/// Die beiden Mantellinien eines runden oder ovalen Kegels (große Halbachse `radius + slope·v`), an
+/// denen die Normale quer zu einem schrägen Blick `view` steht, und die Ebene durch sie und die
+/// Spitze. `None`: Der Blick liegt innerhalb des Kegelwinkels, der Mantel schlägt nirgends um.
+///
+/// Die Normale am Winkel u ist `k·cos u·x + sin u·y − slope·k·z`. Quer zum Blick steht sie, wo
+/// `k·vx·cos u + vy·sin u = slope·k·vz` gilt.
+fn oblique_cone_lines(
+    surface: &Surface,
+    radius: f64,
+    slope: f64,
+    view: DVec3,
+) -> Option<(Vec<Curve>, Frame)> {
+    /// So nah am Kegelwinkel fallen beide Linien zusammen.
+    const TANGENT: f64 = 1e-12;
+    let frame = surface.frame();
+    let ratio = surface.axis_ratio();
+    let (a, b) = (ratio * view.dot(frame.x), view.dot(frame.y));
+    let cos = slope * ratio * view.dot(frame.z) / a.hypot(b);
+    if cos.is_nan() || cos.abs() >= 1.0 - TANGENT {
+        return None;
+    }
+    let (mid, half) = (b.atan2(a), cos.acos());
+    let ways = [mid - half, mid + half].map(|u| {
+        let (sin, cos) = u.sin_cos();
+        frame.x * cos + frame.y * (ratio * sin)
+    });
+    let dirs = ways.map(|d| (frame.z + d * slope).normalize());
+    let lines = [0, 1].map(|i| Curve::Line {
+        origin: frame.origin + ways[i] * radius,
+        dir: dirs[i],
+    });
+    let normal = (ways[1] - ways[0]).cross(dirs[0]).normalize();
+    let plane = Frame::from_origin_normal(frame.origin + ways[0] * radius, normal);
+    Some((lines.to_vec(), plane))
+}
+
 /// Umriss (Silhouette) der Fläche `face` in Blickrichtung `view` (Einheitsvektor, Normale der
 /// Skizzenebene): die Linien, an denen die Fläche von vorn nach hinten umschlägt, beschnitten auf
 /// das Innere der Fläche wie bei [`section_by_plane`].
 ///
-/// Analytisch: Zylinder und Kegel mit Achse quer zur Blickrichtung ergeben die beiden Mantellinien
-/// (beim Kegel bis zur Spitze), die Kugel den Großkreis senkrecht zur Blickrichtung, ein Torus mit
-/// Achse in Blickrichtung Außen- und Innenkreis in der Mittelebene. Ebenen und Zylinder/Kegel mit
-/// Achse in Blickrichtung haben keinen Umriss (leeres Ergebnis). Jede andere Lage ergibt
+/// Analytisch: Zylinder und Kegel (rund und oval) ergeben die beiden Mantellinien, an denen die
+/// Normale quer zur Blickrichtung steht (beim Kegel bis zur Spitze), die Kugel den Großkreis
+/// senkrecht zur Blickrichtung, ein Torus mit Achse in Blickrichtung Außen- und Innenkreis in der
+/// Mittelebene. Ebenen, Zylinder mit Achse in Blickrichtung und Kegel, in deren Kegelwinkel der
+/// Blick liegt, haben keinen Umriss (leeres Ergebnis). Ein schräger Torus ergibt
 /// [`SectionError::Unsupported`], Freiformflächen [`SectionError::Freeform`].
 ///
 /// Die Stücke folgen den Umrisskurven in fester Reihenfolge und je Kurve dem Parameter. Ein Stück,
@@ -1239,8 +1283,22 @@ mod tests {
         ));
     }
 
+    /// Lässt jeden Freiformschnitt in der Nähe von `center` scheitern, solange `work` läuft.
+    fn without_freeform<R>(center: DVec3, work: impl FnOnce() -> R) -> R {
+        use crate::boolean::{SsiSabotage, set_ssi_sabotage_for_tests};
+        set_ssi_sabotage_for_tests(Some(SsiSabotage {
+            center,
+            radius: 1.0,
+            cut: true,
+            on_retry: true,
+        }));
+        let done = work();
+        set_ssi_sabotage_for_tests(None);
+        done
+    }
+
     #[test]
-    fn nurbs_face_is_freeform_error() {
+    fn nurbs_face_is_cut_or_a_freeform_error() {
         let t = tol();
         let mut c = make_cylinder(5.0, 20.0, &t).unwrap();
         let line = NurbsCurve::new(
@@ -1259,7 +1317,12 @@ mod tests {
         let side = face_with(&c, |s| matches!(s, Surface::Cylinder { .. }));
         c.faces[side].surface = nurbs;
         let cut = plane(DVec3::new(2.0, 0.0, 0.0), DVec3::X);
-        let err = section_by_plane(&c, &cut, None, &t).unwrap_err();
+        // Zwei Mantellinien und zwei Sehnen.
+        let ps = section_by_plane(&c, &cut, None, &t).unwrap();
+        assert!((total_length(&ps) - (40.0 + 4.0 * 21f64.sqrt())).abs() < 1e-4);
+        let on_line = DVec3::new(2.0, 21f64.sqrt(), 10.0);
+        let err = without_freeform(on_line, || section_by_plane(&c, &cut, None, &t));
+        let err = err.unwrap_err();
         assert_eq!(err, SectionError::Freeform(side));
         assert!(!err.to_string().is_empty());
         // Nur ein ebener Deckel gewählt: kein Fehler, seine Sehne.
@@ -1310,8 +1373,8 @@ mod tests {
         assert!(ps.is_empty(), "{ps:?}");
     }
 
-    /// Fix-Runde 1: Eine Freiformfläche abseits der Ebene stört nicht; wird sie geschnitten, gibt
-    /// es den Freiform-Fehler.
+    /// Fix-Runde 1: Eine Freiformfläche abseits der Ebene stört nicht. Liegt sie in der Ebene, zählen
+    /// wie bei einer Ebene ihre Randkanten.
     #[test]
     fn nurbs_face_away_from_plane_is_skipped() {
         let t = tol();
@@ -1320,9 +1383,10 @@ mod tests {
             section_by_plane(&b, &plane(DVec3::new(0.0, 0.0, 15.0), DVec3::Z), None, &t).unwrap();
         assert_eq!(ps.len(), 4, "{ps:?}");
         assert!((total_length(&ps) - 60.0).abs() < 1e-9);
-        let err = section_by_plane(&b, &plane(DVec3::new(0.0, 0.0, 30.0), DVec3::Z), None, &t)
-            .unwrap_err();
-        assert_eq!(err, SectionError::Freeform(top));
+        let ps =
+            section_by_plane(&b, &plane(DVec3::new(0.0, 0.0, 30.0), DVec3::Z), None, &t).unwrap();
+        assert!((total_length(&ps) - 60.0).abs() < 1e-9, "{ps:?}");
+        assert!(ps.iter().any(|p| p.face == top));
     }
 
     // --- Torus in allgemeiner Lage, Teilergebnis, Abbruch (TP 10 Paket 2, Task 3) ---
@@ -1461,12 +1525,18 @@ mod tests {
         let (b, top) = box_with_nurbs_top(&t);
         // Senkrechte Ebene x = 5 geht durch den Deckel und durch vier weitere Flächen.
         let cut = plane(DVec3::new(5.0, 0.0, 0.0), DVec3::X);
-        let partial = section_by_plane_partial(&b, &cut, None, &t, None).unwrap();
+        let whole = section_by_plane(&b, &cut, None, &t).unwrap();
+        assert!((total_length(&whole) - 100.0).abs() < 1e-4, "{whole:?}");
+        let on_top = DVec3::new(5.0, 10.0, 30.0);
+        let partial = without_freeform(on_top, || {
+            section_by_plane_partial(&b, &cut, None, &t, None)
+        });
+        let partial = partial.unwrap();
         assert_eq!(partial.failed, vec![SectionError::Freeform(top)]);
         assert!(!partial.pieces.is_empty());
         assert!(partial.pieces.iter().all(|p| p.face != top), "{partial:?}");
         assert_eq!(
-            section_by_plane(&b, &cut, None, &t).unwrap_err(),
+            without_freeform(on_top, || section_by_plane(&b, &cut, None, &t)).unwrap_err(),
             SectionError::Freeform(top)
         );
     }
@@ -1636,20 +1706,21 @@ mod tests {
         }
     }
 
+    /// Schräger Blick: Es sind dieselben Mantellinien wie beim Blick quer zur Achse aus derselben
+    /// Richtung.
     #[test]
-    fn oblique_cylinder_is_unsupported() {
+    fn an_oblique_view_gives_the_same_lines_on_a_cylinder() {
         let t = tol();
         let c = make_cylinder(5.0, 20.0, &t).unwrap();
         let side = face_with(&c, |s| matches!(s, Surface::Cylinder { .. }));
         let a = 30f64.to_radians();
-        let err = silhouette(&c, side, DVec3::new(0.0, a.sin(), a.cos()), &t).unwrap_err();
-        assert_eq!(
-            err,
-            SectionError::Unsupported {
-                face: side,
-                surface: "Zylinder"
-            }
-        );
+        let ps = silhouette(&c, side, DVec3::new(0.0, a.sin(), a.cos()), &t).unwrap();
+        assert_eq!(ps.len(), 2);
+        for p in &ps {
+            let (a, b) = (seg(p).start(), seg(p).end());
+            assert!((a.distance(b) - 20.0).abs() < 1e-9, "{p:?}");
+            assert!((a.x.abs() - 5.0).abs() < 1e-9 && a.y.abs() < 1e-9, "{p:?}");
+        }
     }
 
     /// Kegel r = 5, h = 10 von der Seite: zwei Mantellinien vom Grundkreis bis zur Spitze.
@@ -1675,16 +1746,23 @@ mod tests {
             .collect();
         feet.sort_by(|a, b| a.total_cmp(b));
         assert!((feet[0] + 5.0).abs() < 1e-9 && (feet[1] - 5.0).abs() < 1e-9);
-        // Blick entlang der Achse: leer; schräg: kein Rechenweg
+        // Blick entlang der Achse: leer, ebenso schräg innerhalb des Kegelwinkels (26,6°).
         assert!(silhouette(&c, cone, DVec3::Z, &t).unwrap().is_empty());
-        let err = silhouette(&c, cone, DVec3::new(1.0, 0.0, 1.0).normalize(), &t).unwrap_err();
-        assert_eq!(
-            err,
-            SectionError::Unsupported {
-                face: cone,
-                surface: "Kegel"
-            }
-        );
+        let tilted = |deg: f64| {
+            let (sin, cos) = deg.to_radians().sin_cos();
+            silhouette(&c, cone, DVec3::new(sin, 0.0, cos), &t).unwrap()
+        };
+        assert!(tilted(26.0).is_empty());
+        // Bei 45° gilt cos u = slope·vz/vx = −1/2: Füße bei x = −2,5 und y = ±4,330.
+        let ps = tilted(45.0);
+        assert_eq!(ps.len(), 2);
+        for p in &ps {
+            let ends = [seg(p).start(), seg(p).end()];
+            let foot = ends.into_iter().min_by(|a, b| a.z.total_cmp(&b.z)).unwrap();
+            assert!((foot.x + 2.5).abs() < 1e-9, "{foot}");
+            assert!((foot.y.abs() - 18.75f64.sqrt()).abs() < 1e-9, "{foot}");
+            assert!(ends.iter().any(|e| e.distance(apex) < 1e-9));
+        }
     }
 
     #[test]

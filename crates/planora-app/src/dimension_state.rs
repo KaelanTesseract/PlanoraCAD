@@ -212,6 +212,22 @@ fn reuse(old: &ResolvedDims, d: &Drawing) -> Option<ResolvedDims> {
             .or_default()
             .push((m.clone(), r.clone()));
     }
+    let marks: HashMap<_, _> = old
+        .centers
+        .values()
+        .flatten()
+        .map(|(m, s)| (m.id, (m, s)))
+        .collect();
+    for m in &d.center_marks {
+        let (o, s) = marks.get(&m.id)?;
+        if o.view != m.view || o.geo != m.geo {
+            return None;
+        }
+        out.centers
+            .entry(m.view)
+            .or_default()
+            .push((m.clone(), **s));
+    }
     Some(out)
 }
 

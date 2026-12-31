@@ -80,6 +80,9 @@ const MARCH_SAGITTA_REL: f64 = 1e-6;
 const MIN_RADIUS: f64 = 1e-4;
 /// Toleranz der Orthonormalität eines Rahmens.
 const FRAME_EPS: f64 = 1e-9;
+/// So nah am Rand (Anteil des Parameterbereichs) endet die Fußpunktsuche, wenn der nächste Punkt auf
+/// dem Rand liegt. An Gewindeflanken gemessen: 1e-15 bis 4e-13.
+const EDGE_ROUNDING: f64 = 1e-10;
 
 fn msg_numeric() -> String {
     tr!("kernel-ssi-numeric")
@@ -364,6 +367,16 @@ impl<'a> Side<'a> {
             foot: Some((u, v)),
             edge: on_open_edge(d, u, v),
         })
+    }
+
+    /// Liegt der Fußpunkt bis auf [`EDGE_ROUNDING`] auf dem Rand einer offenen Richtung?
+    fn close_to_open_edge(&self, foot: Option<Uv>) -> bool {
+        let (Some(d), Some((u, v))) = (self.nurbs, foot) else {
+            return false;
+        };
+        let ((u0, u1), (v0, v1)) = d.surface().domain();
+        let near = |x: f64, lo: f64, hi: f64| (x - lo).min(hi - x) <= EDGE_ROUNDING * (hi - lo);
+        (!d.is_periodic_u() && near(u, u0, u1)) || (!d.is_periodic_v() && near(v, v0, v1))
     }
 
     /// Fußpunkt (Punkt auf der Fläche) einer Auswertung an `q`.

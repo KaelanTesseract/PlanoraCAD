@@ -8,7 +8,6 @@
 mod common;
 
 use planora_app::history_bar;
-use planora_app::section_analysis::ActiveSection;
 use planora_app::section_cache::{BodyContour, SECTION_DEBOUNCE, SectionCache, section_workers};
 use planora_app::state::{AppState, StandardPlane};
 use planora_feature::planes::PlaneBase;
@@ -38,8 +37,8 @@ fn add(s: &mut AppState, def: SectionDef) -> u32 {
     s.document.add_section(def)
 }
 
-fn want(s: &AppState) -> ActiveSection {
-    s.active_section().expect("Querschnitt aktiv")
+fn want(s: &AppState) -> Frame {
+    s.active_section().expect("Querschnitt aktiv").frame
 }
 
 fn ms(n: u64) -> Duration {
@@ -202,15 +201,16 @@ fn replace(s: &mut AppState, j: usize, solid: Solid, bounds: (DVec3, DVec3)) {
 }
 
 /// Körper aus `partial_contour_keeps_open_edges` (planora-measure): 20 × 20 in xy, die rechte
-/// Seite eine NURBS-Kurve von (20, 0) nach (20, 20), 10 hoch extrudiert.
+/// Seite eine NURBS-Kurve von (20, 0) nach (20, 20), 10 hoch extrudiert. In y = 10 hat die Kurve einen
+/// Wendepunkt mit waagrechter Tangente: Dort berührt die Ebene die Fläche, und der Schnitt scheitert.
 fn open_side_body(s: &AppState) -> Solid {
     let curve = NurbsCurve::new(
         3,
         vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
         vec![
             DVec3::new(20.0, 0.0, 0.0),
-            DVec3::new(25.0, 5.0, 0.0),
-            DVec3::new(25.0, 15.0, 0.0),
+            DVec3::new(24.0, 20.0, 0.0),
+            DVec3::new(28.0, 0.0, 0.0),
             DVec3::new(20.0, 20.0, 0.0),
         ],
         vec![1.0; 4],
@@ -250,7 +250,7 @@ fn partial_body_keeps_other_faces_and_names_missing() {
         },
     );
     let tol = s.kernel.tolerance;
-    let plane = want(&s).frame;
+    let plane = want(&s);
     assert!((plane.origin.y - 10.0).abs() < 1e-9, "{plane:?}");
 
     // Körper mit Freiformseite neben dem Quader.
@@ -300,7 +300,7 @@ fn partial_body_keeps_other_faces_and_names_missing() {
             ..xy(5.0)
         },
     );
-    let plane = want(&s).frame;
+    let plane = want(&s);
     let chain = ProfileLoop {
         start: DVec2::new(0.0, -2.0),
         segments: vec![
@@ -506,7 +506,7 @@ fn rapid_key_changes_never_show_stale_contours_or_exceed_pool() {
     assert_eq!(cache.started, 120);
     cache.settle();
     let r = cache.result().expect("Ergebnis");
-    assert_eq!(r.frame, want(&s).frame, "Kontur des letzten Wunschs");
+    assert_eq!(r.frame, want(&s), "Kontur des letzten Wunschs");
     assert!((r.frame.origin.z - last).abs() < 1e-9);
     let peak = cache.peak.load(Ordering::SeqCst);
     assert!(peak <= workers as u32, "peak {peak} über {workers}");

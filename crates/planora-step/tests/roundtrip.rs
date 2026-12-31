@@ -905,8 +905,8 @@ fn hand_samples() -> Vec<(&'static str, Vec<Want>)> {
             vec![
                 Body("Hohlquader", 7, 8000.0 - 4.0 / 3.0 * PI * 125.0),
                 // Je `MANIFOLD_SOLID_BREP` ein Körper (wie Fusion).
-                Body("Zwei Quader", 6, 1000.0),
-                Body("Zwei Quader (2)", 6, 1000.0),
+                Body("Stück 1", 6, 1000.0),
+                Body("Stück 2", 6, 1000.0),
                 Body("Ringhöhle", 7, 27_000.0 - 2.0 * PI * PI * 8.0 * 9.0),
             ],
         ),

@@ -7,11 +7,10 @@ use crate::state::{AppState, EditOutcome, SketchRequest};
 use crate::thread_choice::size_of;
 use planora_drawing::BodyKey;
 use planora_feature::clearance::ClearanceStandard;
-use planora_feature::planes::PlaneBase;
 use planora_feature::thread_library::{self, ThreadLibrary, ThreadStandard};
 use planora_feature::{
     BodyOp, BodyRef, Document, FeatureError, FeatureId, FeatureKind, FeatureStatus, FieldKey,
-    Formulas, HoleExtent, HoleFeature, HoleTarget, Isolation, Participants, checked_participants,
+    Formulas, HoleFault, HoleFeature, Isolation, Participants, checked_participants,
     extrude_touched_bodies, field_keys, field_label, field_value, hole_touched,
 };
 use planora_i18n::tr;
@@ -74,6 +73,26 @@ fn is_hole(doc: &Document, id: FeatureId) -> bool {
     matches!(doc.feature(id).map(|f| &f.kind), Some(FeatureKind::Hole(_)))
 }
 
+/// Warum sich eine Bohrung nicht rechnen ließ.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct HoleError {
+    /// Die Meldung, wie sie am Schritt steht.
+    pub message: String,
+    /// Das Feld, an dem es liegt, und die Meldung ohne Einleitung.
+    pub fault: Option<(HoleFault, String)>,
+}
+
+impl HoleError {
+    fn new(e: FeatureError) -> HoleError {
+        let message = e.to_string();
+        let fault = match e {
+            FeatureError::Hole(fault, detail) => Some((fault, detail)),
+            _ => None,
+        };
+        HoleError { message, fault }
+    }
+}
+
 /// Rechnet `spec` auf einer Kopie des Dokuments wie [`AppState::create_hole`] bzw. (mit `editing`)
 /// [`AppState::apply_hole_edit`]. Die Meldung ist die der Bohrung selbst, ohne ihren Namen; bei
 /// Abbruch ist sie leer.
@@ -83,29 +102,33 @@ pub fn hole_on_copy(
     editing: Option<FeatureId>,
     repicked: &[BodyRef],
     cancelled: &dyn Fn() -> bool,
-) -> Result<(Document, FeatureId), String> {
+) -> Result<(Document, FeatureId), HoleError> {
     if cancelled() {
-        return Err(String::new());
+        return Err(HoleError::default());
     }
     let mut doc = doc.clone();
     let (kind, formulas) = (spec.kind(), spec.formulas.clone());
     let id = match editing {
         None => doc
             .add_feature_with_formulas(kind.label(), kind, formulas)
-            .map_err(|e| e.to_string())?,
+            .map_err(HoleError::new)?,
         Some(id) if is_hole(&doc, id) => {
             doc.update_with_formulas_repicked(id, |k| *k = kind, formulas, repicked)
-                .map_err(|e| e.to_string())?;
+                .map_err(HoleError::new)?;
             id
         }
-        Some(_) => return Err(FeatureError::UnknownFeature.to_string()),
+        Some(_) => return Err(HoleError::new(FeatureError::UnknownFeature)),
     };
     match doc.feature(id).map(|f| f.status.clone()) {
         Some(FeatureStatus::Ok) => Ok((doc, id)),
-        Some(FeatureStatus::Error(e) | FeatureStatus::Skipped(e)) => Err(e),
+        Some(FeatureStatus::Error(message) | FeatureStatus::Skipped(message)) => {
+            let fault = doc.feature(id).and_then(|f| f.hole_fault());
+            let fault = fault.map(|(fault, detail)| (fault, detail.to_string()));
+            Err(HoleError { message, fault })
+        }
         // Unterdrückt oder hinter dem Marker: nichts zu rechnen, also auch kein Fehler.
         Some(FeatureStatus::Suppressed | FeatureStatus::NotComputed) => Ok((doc, id)),
-        None => Err(FeatureError::UnknownFeature.to_string()),
+        None => Err(HoleError::new(FeatureError::UnknownFeature)),
     }
 }
 
@@ -224,31 +247,16 @@ pub fn affected_later_steps_hole(state: &AppState, id: FeatureId, h: &HoleFeatur
 }
 
 /// Die Meldung `error` der Berechnung von `h` mit dem Namen des Felds davor („Tiefe: …“), wenn sie
-/// zu einem Feld gehört; das „Ungültige Eingabe:“ davor entfällt dann. Die Berechnung meldet nur
-/// Texte; erkannt wird die Meldung an ihnen.
-pub fn named_error(h: &HoleFeature, error: &str) -> String {
-    let intro = tr!("feature-err-invalid-input", detail = "");
-    let detail = error.strip_prefix(intro.trim_end()).unwrap_or(error).trim();
-    match error_label(h, detail) {
-        Some(label) => tr!("field-error", label = label, error = detail),
-        None => error.to_string(),
-    }
+/// zu einem Feld gehört; das „Ungültige Eingabe:“ davor entfällt dann.
+pub fn named_error(h: &HoleFeature, error: &HoleError) -> String {
+    let named = error.fault.as_ref().and_then(|(fault, detail)| {
+        let label = fault_label(h, *fault)?;
+        Some(tr!("field-error", label = label, error = detail.as_str()))
+    });
+    named.unwrap_or_else(|| error.message.clone())
 }
 
-/// Die Meldung zu einer ovalen Zielfläche nennt die Fläche.
-fn oval_target(h: &HoleFeature) -> Option<String> {
-    match &h.extent {
-        HoleExtent::To {
-            target: HoleTarget::Base(PlaneBase::Face(f)),
-        } => Some(tr!(
-            "hole-error-target-elliptic",
-            face = planora_feature::role_label(&f.role)
-        )),
-        _ => None,
-    }
-}
-
-fn error_label(h: &HoleFeature, error: &str) -> Option<String> {
+fn fault_label(h: &HoleFeature, fault: HoleFault) -> Option<String> {
     use FieldKey::*;
     let kind = FeatureKind::Hole(Box::new(h.clone()));
     let visible = field_keys(&kind);
@@ -262,34 +270,19 @@ fn error_label(h: &HoleFeature, error: &str) -> Option<String> {
             .map(|k| field_label(&kind, k))
     };
     let any = |_: f64| true;
-    if error == tr!("hole-error-size") {
-        first(&[Durchmesser, Tiefe, SenkDurchmesser, SenkTiefe], &|v| {
+    match fault {
+        HoleFault::Size => first(&[Durchmesser, Tiefe, SenkDurchmesser, SenkTiefe], &|v| {
             v <= tol
-        })
-    } else if error == tr!("hole-error-angle") {
-        first(&[SenkWinkel, SpitzenWinkel], &|v| v <= 0.0 || v >= 180.0)
-    } else if error == tr!("hole-error-counterbore-depth") {
+        }),
+        HoleFault::Angle => first(&[SenkWinkel, SpitzenWinkel], &|v| v <= 0.0 || v >= 180.0),
         // Bei „Bis“ gibt es kein Feld „Tiefe“.
-        first(&[Tiefe, SenkTiefe], &any)
-    } else if error == tr!("hole-error-sink-diameter") {
-        first(&[SenkDurchmesser], &any)
-    } else if error == tr!("hole-error-thread-length") {
-        first(&[GewindeLaenge], &any)
-    } else if error == tr!("hole-error-thread-offset") {
-        first(&[GewindeVersatz], &|v| v < 0.0).or_else(|| first(&[GewindeLaenge], &any))
-    } else if [
-        tr!("hole-error-target-miss"),
-        tr!("hole-error-target-at-start"),
-        tr!("hole-error-target-surface"),
-        tr!("hole-error-target-partial"),
-        tr!("hole-error-target-parallel"),
-    ]
-    .contains(&error.to_string())
-        || oval_target(h).as_deref() == Some(error)
-    {
-        Some(tr!("revolve-target"))
-    } else {
-        None
+        HoleFault::CounterboreDepth => first(&[Tiefe, SenkTiefe], &any),
+        HoleFault::SinkDiameter => first(&[SenkDurchmesser], &any),
+        HoleFault::ThreadLength => first(&[GewindeLaenge], &any),
+        HoleFault::ThreadOffset => {
+            first(&[GewindeVersatz], &|v| v < 0.0).or_else(|| first(&[GewindeLaenge], &any))
+        }
+        HoleFault::Target => Some(tr!("revolve-target")),
     }
 }
 

@@ -7,6 +7,7 @@ use crate::formulas::{
     Formulas, check_keys, drop_overwritten_dims, evaluate, field_keys, prune_sketch, same_fields,
     same_values,
 };
+use crate::hole::{HolePlacement, KeptPoint};
 use crate::model::{
     BodyRef, CopySource, CopyTarget, Document, FeatureId, FeatureKind, FeatureStatus, ProfileSel,
     SketchFeature, SketchPlane,
@@ -99,7 +100,7 @@ impl Document {
             &self.param_scope(),
             &self.broken_set(None),
         )?;
-        // Extrusion mit geänderter Operation oder geänderten Beteiligten: spätere Bezüge ohne
+        // Schritt mit geänderter Operation oder geänderten Beteiligten: spätere Bezüge ohne
         // gemerkte Kennung bekommen vorher die bisherige (Spec §6.1, nie still ein anderer Körper).
         if slots_may_move(&self.features[idx].kind, &kind) {
             self.pin_body_keys_before_edit(idx);
@@ -107,6 +108,7 @@ impl Document {
         // Profilwechsel: spätere Flächenbezüge, deren Fläche aus einem anderen Profil käme,
         // gelten als verloren (Handtest F3, nie still eine andere Fläche).
         self.drop_face_refs_of_changed_profiles(idx, &kind);
+        self.keep_deleted_hole_points(idx, &kind);
         let version = self.bump();
         let refs = crate::timeline::body_refs(&kind);
         let feature = &mut self.features[idx];
@@ -311,6 +313,53 @@ impl Document {
             }
             let version = self.bump();
             self.features[j].version = version;
+        }
+    }
+
+    /// Bevor die Skizze an der Stelle `idx` zu `kind` wird: Bohrungen an Punkten, die dabei
+    /// verschwinden, merken sich deren jetzige Lage (Fusion-Messung A2).
+    fn keep_deleted_hole_points(&mut self, idx: usize, kind: &FeatureKind) {
+        let FeatureKind::Sketch(new) = kind else {
+            return;
+        };
+        let id = self.features[idx].id;
+        let Some(old) = self.sketch_of(id).cloned() else {
+            return;
+        };
+        let mut found: Vec<(usize, Vec<KeptPoint>)> = Vec::new();
+        for (i, f) in self.features.iter().enumerate().skip(idx + 1) {
+            let FeatureKind::Hole(h) = &f.kind else {
+                continue;
+            };
+            let HolePlacement::FromSketch(points) = &h.placement else {
+                continue;
+            };
+            let gone = points.iter().filter(|(s, _)| *s == id);
+            let gone = gone.filter(|(_, p)| new.sketch.point_xyz(*p).is_err());
+            let kept = gone.filter_map(|(sketch, point)| {
+                Some(KeptPoint {
+                    sketch: *sketch,
+                    point: *point,
+                    at: old.point_xyz(*point).ok()?,
+                })
+            });
+            let kept: Vec<KeptPoint> = kept.collect();
+            if !kept.is_empty() {
+                found.push((i, kept));
+            }
+        }
+        for (i, kept) in found {
+            let version = self.bump();
+            let f = &mut self.features[i];
+            f.version = version;
+            if let FeatureKind::Hole(h) = &mut f.kind {
+                let old = |k: &KeptPoint| {
+                    kept.iter()
+                        .any(|n| n.point == k.point && n.sketch == k.sketch)
+                };
+                h.kept.retain(|k| !old(k));
+                h.kept.extend(kept);
+            }
         }
     }
 
@@ -854,17 +903,10 @@ impl OldTexts {
     }
 }
 
-/// Kann die Änderung von `old` auf `new` die Plätze einer Extrusion neu verteilen (Operation
-/// oder Beteiligte anders, mindestens eine Seite mit Operation)?
+/// Kann die Änderung von `old` auf `new` die Plätze der Ergebnisse von „Extrudieren“, „Drehen“ oder
+/// „Bohrung“ neu verteilen (Operation oder Beteiligte anders, mindestens eine Seite mit Operation)?
 fn slots_may_move(old: &FeatureKind, new: &FeatureKind) -> bool {
-    let parts = |k: &FeatureKind| match k {
-        FeatureKind::Extrude {
-            options: Some(o), ..
-        } if k.combines_bodies() => Some((o.op, o.participants.clone())),
-        FeatureKind::Hole(h) => Some((crate::extrude_options::BodyOp::Cut, h.participants.clone())),
-        _ => None,
-    };
-    let (a, b) = (parts(old), parts(new));
+    let (a, b) = (old.combine_data(), new.combine_data());
     (a.is_some() || b.is_some()) && a != b
 }
 

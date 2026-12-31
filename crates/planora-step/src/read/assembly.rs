@@ -813,6 +813,30 @@ impl<'a> Finder<'a> {
             .unwrap_or_default()
     }
 
+    /// Eigene Körpernamen je (Darstellung, Volumen-Eintrag): Enthält eine Darstellung mehrere
+    /// Volumen und tragen alle einen eigenen, verschiedenen Namen, zählt dieser statt des
+    /// Produktnamens (Fusion schreibt ein Dokument mit mehreren Körpern als EIN Produkt).
+    fn own_body_names(&self, hits: &[Hit]) -> HashMap<(usize, u64), String> {
+        let mut by_rep: HashMap<usize, HashSet<u64>> = HashMap::new();
+        for h in hits {
+            if let (Some(r), Some(&s)) = (h.rep, h.items.first()) {
+                by_rep.entry(r).or_default().insert(s);
+            }
+        }
+        let mut out = HashMap::new();
+        for (rep, solids) in by_rep.into_iter().filter(|(_, s)| s.len() > 1) {
+            let names: Vec<(u64, String)> = solids
+                .into_iter()
+                .map(|s| (s, clean_name(&self.solid_name(s))))
+                .collect();
+            let distinct: HashSet<&str> = names.iter().map(|(_, n)| n.as_str()).collect();
+            if distinct.len() == names.len() && !distinct.contains("") {
+                out.extend(names.into_iter().map(|(s, n)| ((rep, s), n)));
+            }
+        }
+        out
+    }
+
     fn solid_name(&self, solid: u64) -> String {
         self.file
             .entity(solid)
@@ -1005,13 +1029,17 @@ impl<'a> Finder<'a> {
             }
         }
         let hits = walk.hits;
+        let own_names = self.own_body_names(&hits);
 
         let mut used: HashSet<String> = HashSet::new();
         let mut out = Vec::with_capacity(hits.len());
         for h in hits {
             let (raw, context, rep) = match h.rep {
                 Some(r) => (
-                    self.raw_name(r, &members[group_of[r]], &h.items),
+                    h.items
+                        .first()
+                        .and_then(|s| own_names.get(&(r, *s)).cloned())
+                        .unwrap_or_else(|| self.raw_name(r, &members[group_of[r]], &h.items)),
                     self.reps[r].context,
                     Some(self.reps[r].id),
                 ),

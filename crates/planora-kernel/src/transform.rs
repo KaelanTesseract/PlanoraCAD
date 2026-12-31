@@ -7,7 +7,8 @@ use std::sync::Arc;
 
 impl Solid {
     /// Wendet eine Ähnlichkeitstransformation an (verschieben, drehen, spiegeln,
-    /// gleichmäßig skalieren). IDs von Ecken, Kanten und Flächen bleiben erhalten.
+    /// gleichmäßig skalieren). Die Nummern von Ecken, Kanten und Flächen bleiben erhalten; eine
+    /// Kennung des alten Körpers gilt im neuen erst nach [`crate::Arena::counterpart`].
     pub fn transformed(&self, m: &DMat4) -> Result<Solid, KernelError> {
         let det = m.determinant();
         let s = det.abs().cbrt();
@@ -40,21 +41,26 @@ impl Solid {
         }
         for (_, e) in self.edges.iter() {
             let (curve, t0, t1) = transform_curve(&e.curve, e.t0, e.t1, m, s)?;
-            out.add_edge(curve, t0, t1, e.start, e.end);
+            let (start, end) = out.counterpart_ends(e);
+            out.add_edge(curve, t0, t1, start, end);
         }
         for (_, f) in self.faces.iter() {
             let (surface, same_sense, patch) = transform_surface(f, m, s, mirrored)?;
-            let fix = |l: &Loop| if mirrored { l.reversed() } else { l.clone() };
-            out.add_face(Face {
+            let fix = |l: &Loop| {
+                let l = out.counterpart_loop(l);
+                if mirrored { l.reversed() } else { l }
+            };
+            let face = Face {
                 surface,
                 same_sense,
                 outer: fix(&f.outer),
                 inner: f.inner.iter().map(fix).collect(),
                 patch,
                 tag: f.tag.clone(),
-            });
+            };
+            out.add_face(face);
         }
-        out.shells = self.shells.clone();
+        out.shells = out.counterpart_shells(&self.shells);
         Ok(out)
     }
 }

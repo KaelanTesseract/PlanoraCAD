@@ -1263,23 +1263,57 @@ fn an_arc_is_no_chamfer_curve_and_a_long_distance_is_refused() {
     assert_eq!(undo_len(&s), steps);
 }
 
-#[test]
-fn a_fixed_near_end_refuses_the_chamfer_with_its_own_message() {
-    let mut s = sketch_with(|sk| {
-        let a = sk.add_point(40.0, 0.0).unwrap();
-        let p = sk.add_point(0.0, 0.0).unwrap();
-        let b = sk.add_point(0.0, 40.0).unwrap();
+/// Zwei Linien der Länge 40 mit fester Ecke in (`x`, `y`).
+fn fixed_corner(x: f64, y: f64) -> AppState {
+    sketch_with(|sk| {
+        let a = sk.add_point(x + 40.0, y).unwrap();
+        let p = sk.add_point(x, y).unwrap();
+        let b = sk.add_point(x, y + 40.0).unwrap();
         sk.add_line(a, p).unwrap();
         sk.add_line(p, b).unwrap();
-        sk.add_constraint(K::Fixed(p, 0.0, 0.0)).unwrap();
+        sk.add_constraint(K::Fixed(p, x, y)).unwrap();
+    })
+}
+
+/// Gemessen in Fusion (2026-12-30): Auch an einer festen Ecke neben dem Ursprung geht die Fase.
+#[test]
+fn a_fixed_corner_takes_the_chamfer() {
+    let mut s = fixed_corner(5.0, 5.0);
+    choose(&mut s, ToolKind::ChamferEqual);
+    click(&mut s, v(25.0, 5.0)).unwrap();
+    click(&mut s, v(5.0, 25.0)).unwrap();
+    assert_eq!(stage(&s), 2);
+}
+
+/// Sind beide Enden einer Linie fest, lässt sie sich nicht kürzen: Die Fase nennt den Grund.
+#[test]
+fn a_line_with_two_fixed_ends_refuses_the_chamfer_with_its_own_message() {
+    let mut s = sketch_with(|sk| {
+        let a = sk.add_point(45.0, 5.0).unwrap();
+        let p = sk.add_point(5.0, 5.0).unwrap();
+        let b = sk.add_point(5.0, 45.0).unwrap();
+        sk.add_line(a, p).unwrap();
+        sk.add_line(p, b).unwrap();
+        sk.add_constraint(K::Fixed(p, 5.0, 5.0)).unwrap();
+        sk.add_constraint(K::Fixed(a, 45.0, 5.0)).unwrap();
     });
     let revision = sketch(&s).revision();
     choose(&mut s, ToolKind::ChamferEqual);
-    click(&mut s, v(20.0, 0.0)).unwrap();
-    assert!(click(&mut s, v(0.0, 20.0)).is_err());
+    click(&mut s, v(25.0, 5.0)).unwrap();
+    assert!(click(&mut s, v(5.0, 25.0)).is_err());
     assert_eq!(message(&s), Some(t("sketch-chamfer-fixed")));
     assert_eq!(stage(&s), 1);
     assert_eq!(sketch(&s).revision(), revision);
+}
+
+/// Am Ursprung bindet die Skizze die Ecke von selbst: Die Fase geht dort (Handtest dev.10).
+#[test]
+fn a_corner_on_the_origin_takes_the_chamfer() {
+    let mut s = fixed_corner(0.0, 0.0);
+    choose(&mut s, ToolKind::ChamferEqual);
+    click(&mut s, v(20.0, 0.0)).unwrap();
+    click(&mut s, v(0.0, 20.0)).unwrap();
+    assert_eq!(stage(&s), 2);
 }
 
 #[test]

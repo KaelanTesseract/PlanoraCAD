@@ -183,12 +183,13 @@ fn grip_direction() {
 #[test]
 fn grip_drag_sets_thickness() {
     let (mut s, mut f, _) = open_top();
-    drag(&mut s, &mut f, 0, 3.0);
-    assert_eq!(f.value(FieldKey::InnereDicke), 3.0);
+    // Schritt an diesem Zoom: 2 mm.
+    drag(&mut s, &mut f, 0, 6.0);
+    assert_eq!(f.value(FieldKey::InnereDicke), 6.0);
     f.direction = ShellDirection::Both;
     drag(&mut s, &mut f, 1, 4.0);
     assert_eq!(f.value(FieldKey::AeussereDicke), 4.0);
-    assert_eq!(f.value(FieldKey::InnereDicke), 3.0);
+    assert_eq!(f.value(FieldKey::InnereDicke), 6.0);
     f.direction = ShellDirection::Outside;
     drag(&mut s, &mut f, 0, 6.0);
     assert_eq!(f.value(FieldKey::AeussereDicke), 6.0);

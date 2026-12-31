@@ -20,11 +20,13 @@ use super::exits::{Exit, exits, shortened};
 use super::faces::{FaceSource, face_plays, optimized_plays};
 use super::home::{Home, Level};
 use super::kin::heirs;
+use super::layout::MAX_REPEATS;
 use super::mirror::mirror_matrix;
-use super::step::{PatternStep, PlacedObjects};
-use super::threads::{Tap, ThreadSource, moved_frame};
+use super::step::{PatternStep, PlacedObjects, too_many};
+use super::threads::{Tap, ThreadSource, ThreadedWall, moved_frame};
 use crate::combine::{
-    Candidate, Refused, combine_candidates, no_target, piece_key, piece_owners, tools_for, tools_of,
+    Candidate, Refused, Seams, combine_candidates, no_target, piece_key, piece_owners, tools_for,
+    tools_of,
 };
 use crate::compute::Computed;
 use crate::error::FeatureError;
@@ -296,6 +298,17 @@ pub(super) struct Play {
 }
 
 impl Play {
+    /// An so vielen Lagen geschieht es.
+    fn repeats(&self) -> usize {
+        match &self.action {
+            Action::Combine { tools, .. } => tools.len(),
+            Action::Blend { moves, .. }
+            | Action::Shell { moves, .. }
+            | Action::Paste { moves, .. }
+            | Action::Thread { moves, .. } => moves.len(),
+        }
+    }
+
     /// Dieselbe Handlung an jeder der Lagen `at`.
     pub(super) fn at_each(mut self, at: &[Move]) -> Play {
         let spread = |old: &[Moves]| -> Vec<Moves> {
@@ -633,8 +646,13 @@ fn plays(
         })
         .collect();
     let mut out = Vec::new();
+    let mut repeats = 0;
     for step in order {
         let inner = plays_of(doc, kernel, step, cancel)?;
+        repeats += inner.iter().map(Play::repeats).sum::<usize>() * at.len();
+        if repeats > MAX_REPEATS {
+            return Err(too_many(MAX_REPEATS));
+        }
         out.extend(inner.into_iter().map(|p| p.at_each(&at)));
     }
     Ok(out)
@@ -667,6 +685,7 @@ pub(super) enum Stock {
     Loose,
 }
 
+#[derive(Clone)]
 pub(super) struct BenchBody {
     pub(super) solid: Solid,
     pub(super) key: BodyKey,
@@ -709,10 +728,17 @@ pub(super) struct Bench<'a> {
     uncut: Faults,
     /// Bohrungen, deren Gewinde sich nicht modellieren ließ.
     pub(super) smooth: Faults,
+    /// „Optimierte“ Kopien eines Kegellochs, deren Spitze im Material läge.
+    pub(super) tips: usize,
     /// Lag eine Kopie genau auf einer Bohrung, die schon da ist?
     settled: bool,
+    /// Wände des Schritts „Gewinde“, auf denen das Original oder eine andere Kopie schon genau so
+    /// sitzt, am Ort des Originals und mit dem Weg der Kopie: Dort bleibt alles, wie es ist (M-G3).
+    kept: Vec<(CopyPath, ThreadedWall)>,
     pub(super) bodies: Vec<BenchBody>,
     absorbed: Vec<BodyRef>,
+    /// Zu jedem Eintrag von `absorbed` der Körper, in dem er aufging.
+    taken_by: Vec<Option<BodyRef>>,
     /// Körper, in dem zuletzt ein anderer aufging.
     joined: Option<BodyRef>,
     made: usize,
@@ -774,6 +800,49 @@ impl Bench<'_> {
         tools_for(self.doc, self.kernel, step, kind, &visible, &home)
     }
 
+    /// Merkt die Kopien des Schritts „Gewinde“ vor, die genau auf dem Original oder einer Kopie
+    /// von vorher liegen. „Optimiert“ kann das nicht, die Meldung sagt warum.
+    fn keep_threads(&mut self, plays: &[Play]) -> Result<(), FeatureError> {
+        let tol = &self.kernel.tolerance;
+        let all = || {
+            plays.iter().flat_map(|p| match &p.action {
+                Action::Thread { source, moves } => {
+                    moves.iter().map(move |m| (source, m)).collect()
+                }
+                _ => Vec::new(),
+            })
+        };
+        let before: Vec<ThreadedWall> = all()
+            .flat_map(|(source, m)| source.walls(&m[..m.len().saturating_sub(1)], m))
+            .collect();
+        let mut kept = Vec::new();
+        for (source, m) in all() {
+            for (wall, there) in source.walls(&[], m).into_iter().zip(source.walls(m, m)) {
+                if !before.iter().any(|b| b.is_same(&there, tol)) {
+                    continue;
+                }
+                if m.last().is_some_and(|m| m.compute == Compute::Optimized) {
+                    return Err(invalid(if wall.internal {
+                        tr!("pattern-error-bore-on-itself")
+                    } else {
+                        tr!("pattern-error-thread-on-itself")
+                    }));
+                }
+                kept.push((path_of(m), wall));
+            }
+        }
+        self.kept = kept;
+        Ok(())
+    }
+
+    /// Ist das Gewinde aus `source` an der Lage `moves` schon da?
+    pub(super) fn is_kept(&self, moves: &[Move], wall: &ThreadedWall) -> bool {
+        let tol = &self.kernel.tolerance;
+        let path = path_of(moves);
+        let mut kept = self.kept.iter();
+        kept.any(|(p, k)| *p == path && k.is_same(wall, tol))
+    }
+
     fn combine(
         &mut self,
         (op, merge, refused): (BodyOp, bool, Refused),
@@ -781,7 +850,13 @@ impl Bench<'_> {
         changed: &[BodyKey],
     ) -> Result<(), FeatureError> {
         let mut free = Vec::with_capacity(tools.len());
+        let tol = &self.kernel.tolerance;
         for t in tools {
+            let path = path_of(&t.moves);
+            let mut kept = self.kept.iter();
+            if kept.any(|(p, wall)| *p == path && wall.is_made_by(&t.solid, tol)) {
+                continue;
+            }
             let Some(bore) = &t.bore else {
                 free.push(t.clone());
                 continue;
@@ -924,7 +999,7 @@ impl Bench<'_> {
             tools,
             offered,
             true,
-            merge,
+            Seams::of(merge, false),
             refused,
         );
         let done = match done {
@@ -964,6 +1039,7 @@ impl Bench<'_> {
                 && let Stock::Given(given) = self.bodies.remove(n).stock
             {
                 self.absorbed.push(given);
+                self.taken_by.push(into.copied());
                 self.joined = into.copied().or(self.joined);
             }
         }
@@ -1128,6 +1204,9 @@ impl Bench<'_> {
             if let Some(cause) = self.uncut.whole.first() {
                 return Err(invalid(tr!("hole-error-not-cut", cause = cause.as_str())));
             }
+            if self.tips > 0 {
+                return Err(invalid(tr!("pattern-error-cone-tip")));
+            }
             return Err(invalid(tr!("pattern-error-no-instance-hits")));
         }
         for b in old {
@@ -1142,9 +1221,25 @@ impl Bench<'_> {
             |n, cause| tr!("hole-warning-modeled", n = n, cause = cause),
             |n, cause| tr!("hole-warning-modeled-partial", n = n, cause = cause),
         ));
+        if self.tips > 0 {
+            warnings.push(tr!("pattern-warning-cone-tip", n = self.tips));
+        }
         out.warning = (!warnings.is_empty()).then(|| warnings.join("; "));
         let joined = self.joined;
         out.joined = out.participants.iter().position(|r| Some(*r) == joined);
+        // Wer selbst aufging, gibt weiter; der Weg ist höchstens so lang wie die Liste.
+        let heir = |first: &Option<BodyRef>| {
+            let mut into = (*first)?;
+            for _ in 0..=self.taken_by.len() {
+                if let Some(place) = out.participants.iter().position(|r| *r == into) {
+                    return Some(place);
+                }
+                let next = out.absorbed.iter().position(|r| *r == into)?;
+                into = self.taken_by[next]?;
+            }
+            None
+        };
+        out.heirs = self.taken_by.iter().map(heir).collect();
         for b in new {
             out.bodies.push(b.solid);
             out.piece_keys.push(b.key);
@@ -1256,9 +1351,12 @@ pub(super) fn play(
         cancel,
         uncut: Faults::default(),
         smooth: Faults::default(),
+        tips: 0,
         settled: false,
+        kept: Vec::new(),
         bodies,
         absorbed: Vec::new(),
+        taken_by: Vec::new(),
         joined: None,
         made: 0,
     };
@@ -1275,6 +1373,7 @@ pub(super) fn play(
             }
         }
     }
+    bench.keep_threads(&plays)?;
     for p in &plays {
         match &p.action {
             Action::Combine {
@@ -1308,12 +1407,21 @@ pub(super) fn play(
             }
         }
     }
-    // Nur Gewinde ohne den Schritt mit ihrer Wand: Es geschieht wie in Fusion nichts.
+    // Nur Gewinde ohne den Schritt mit ihrer Wand: Es geschieht wie in Fusion nichts, der Schritt
+    // sagt aber, warum.
     let only_threads = plays
         .iter()
         .all(|p| matches!(p.action, Action::Thread { .. }));
-    if (only_threads || bench.settled) && !bench.bodies.iter().any(|b| b.touched) {
-        return Ok(Computed::default());
+    let idle = !bench.bodies.iter().any(|b| b.touched);
+    if idle && bench.kept.iter().any(|(_, w)| w.internal) {
+        return Err(invalid(tr!("pattern-error-bore-on-itself")));
+    }
+    if idle && (only_threads || bench.settled || !bench.kept.is_empty()) {
+        let lost = only_threads && !bench.settled && bench.kept.is_empty();
+        return Ok(Computed {
+            warning: lost.then(|| tr!("pattern-warning-thread-without-wall")),
+            ..Computed::default()
+        });
     }
     bench.finish()
 }

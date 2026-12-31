@@ -8,16 +8,18 @@
 //! früherer Features, ändert nichts.
 
 use crate::error::FeatureError;
-use crate::model::{Document, FeatureId, FeatureKind, FeatureStatus, include_plane_half};
+use crate::model::{
+    DEFAULT_CHORD_TOLERANCE, Document, FeatureId, FeatureStatus, include_plane_half,
+};
 use crate::pattern::construct::ConstructionGeom;
-use crate::plane_rect::{SolidExtents, copy_anchor, interval};
+use crate::plane_rect::{SolidExtents, interval};
 use crate::planes::{
     PlaneBase, PointRef, StdAxis, computed_sketch, edge_dependencies, fusion_normal,
     resolve_plane_base, resolve_point, sketch_fusion_normal,
 };
 use crate::refs::{EdgeRef, FaceRef, find_face, resolve_edge};
 use planora_i18n::tr;
-use planora_kernel::boolean::{Containment, face_geom, face_polys, point_in_face_at};
+use planora_kernel::boolean::{Containment, FaceGeom, face_geom, face_polys, point_in_face_at};
 use planora_kernel::{Curve, Solid, Surface};
 use planora_math::{DVec3, Frame, Tolerance};
 use planora_sketch::{CurveId, CurveKind};
@@ -36,8 +38,6 @@ pub const PERP_TO_FACE_AXIS_OVERHANG: f64 = 0.5;
 pub const TWO_PLANES_AXIS_OVERHANG: f64 = 0.2;
 /// Mindestlänge der Schnittgeraden zweier Körperflächen als Anteil der größten Hüllquaderkante.
 pub const TWO_FACES_MIN_PER_BOX_EDGE: f64 = 0.423;
-/// Feste Strecke der Schnittgeraden zweier Grundebenen entlang der positiven Weltachse (mm).
-pub const ORIGIN_PLANES_AXIS_SPAN_MM: (f64, f64) = (-1.0, 23.5);
 /// Feste Strecke einer eingezogenen Ursprungsachse entlang der positiven Weltachse (mm,
 /// Fusion-Messung); hängt weder von den Körpern noch vom Zoom ab.
 pub const ORIGIN_AXIS_SPAN_MM: (f64, f64) = (1.75, 22.5);
@@ -128,7 +128,7 @@ impl AxisFeature {
         let point = |p: &PointRef| matches!(p, PointRef::EdgeEnd { .. });
         match &self.def {
             AxisDef::Revolved(_) | AxisDef::PerpAtPoint { .. } => true,
-            AxisDef::TwoPlanes(a, b) => a.reads_bodies() || b.reads_bodies(),
+            AxisDef::TwoPlanes(a, b) => a.size_reads_bodies() || b.size_reads_bodies(),
             AxisDef::TwoPoints(a, b) => point(a) || point(b),
             AxisDef::Edge(AxisEdgeRef::Body(_)) => true,
             AxisDef::Edge(AxisEdgeRef::Sketch { .. }) => false,
@@ -198,7 +198,7 @@ pub fn compute_axis(
             if dir == DVec3::ZERO {
                 return Err(invalid(tr!("feature-axis-parallel-planes")));
             }
-            let span = two_planes_span(doc, (a, &fa), (b, &fb), (point, dir), &extents, tol);
+            let span = two_planes_span(doc, (a, b), (point, dir), &extents, tol);
             Ok(AxisLine { point, dir, span })
         }
         AxisDef::TwoPoints(a, b) => {
@@ -286,7 +286,22 @@ fn revolved_axis(
     Ok(AxisLine { point, dir, span })
 }
 
-/// Senkrechte auf der Fläche an dem Punkt, der `at` am nächsten liegt.
+/// Der nächste Punkt auf dem Rand der Fläche, höchstens die Sehnentoleranz des Netzes von `p`
+/// entfernt. Die Ansicht zeichnet Kreise als Sehnen: Ein Klick knapp am Lochrand liegt im Netz auf
+/// der Fläche, am genauen Körper aber schon im Loch.
+fn snap_to_rim(geom: &FaceGeom, p: DVec3, tol: &Tolerance) -> Option<DVec3> {
+    let reach = DEFAULT_CHORD_TOLERANCE + tol.linear;
+    geom.loops
+        .iter()
+        .flatten()
+        .map(|s| (s, s.closest(p)))
+        .filter(|(_, (_, d))| *d <= reach)
+        .min_by(|(_, (_, a)), (_, (_, b))| a.total_cmp(b))
+        .map(|(s, (f, _))| s.at(f))
+}
+
+/// Senkrechte auf der Fläche an dem Punkt, der `at` am nächsten liegt. Ein Punkt knapp neben dem
+/// Rand ([`snap_to_rim`]) gilt als Randpunkt.
 fn perp_at_point(
     face: &FaceRef,
     at: DVec3,
@@ -298,15 +313,23 @@ fn perp_at_point(
     let found = find_face(solids, face, tol)?;
     let solid = solids[found.body];
     let f = &solid.faces[found.face];
-    let (u, v) = match &f.surface {
+    let project = |at: DVec3| match &f.surface {
         // Eine Freiformfläche ohne nächsten Punkt (Suche ohne Ergebnis) gilt als „daneben“.
-        Surface::Nurbs(d) => {
-            let (u, v, _) = d.closest(at, None).ok_or_else(off)?;
-            (u, v)
-        }
-        s => s.project(at),
+        Surface::Nurbs(d) => d.closest(at, None).map(|(u, v, _)| (u, v)),
+        s => Some(s.project(at)),
     };
-    let point = f.surface.point(u, v);
+    let (mut u, mut v) = project(at).ok_or_else(off)?;
+    let mut point = f.surface.point(u, v);
+    if !point.is_finite() {
+        return Err(off());
+    }
+    let geom = face_geom(solid, found.face);
+    let polys = face_polys(&geom);
+    if point_in_face_at(&geom, &polys, point, (u, v), tol) == Containment::Outside {
+        let rim = snap_to_rim(&geom, point, tol).ok_or_else(off)?;
+        (u, v) = project(rim).ok_or_else(off)?;
+        point = f.surface.point(u, v);
+    }
     let mut dir = f.surface.normal(u, v).normalize_or_zero();
     if !(point.is_finite() && dir.is_finite()) || dir == DVec3::ZERO {
         return Err(off());
@@ -314,11 +337,6 @@ fn perp_at_point(
     // Nach außen, wie die Flächennormale von `plane_of_face`.
     if !f.same_sense {
         dir = -dir;
-    }
-    let geom = face_geom(solid, found.face);
-    let polys = face_polys(&geom);
-    if point_in_face_at(&geom, &polys, point, (u, v), tol) == Containment::Outside {
-        return Err(off());
     }
     // Strecke: der Körper, zu dem die Fläche gehört, um 0 erweitert.
     let span = extents
@@ -376,14 +394,22 @@ fn sketch_curve_axis(
     tol: &Tolerance,
 ) -> Result<AxisLine, FeatureError> {
     let sk = computed_sketch(doc, sketch)?;
-    let frame = *sk.frame();
-    // Richtung von Kreis und Bogen: Fusion-Skizzennormale (Annahme, nicht messbar).
-    let normal = || sketch_fusion_normal(doc, sketch, solids, tol);
+    // Richtung von Kreis und Bogen: Fusion-Skizzennormale (Annahme, nicht messbar); ein gekippter
+    // Kreis einer 3D-Skizze hat seine eigene Normale, auf der Seite der Skizzennormale.
+    let normal = || -> Result<DVec3, FeatureError> {
+        let fusion = sketch_fusion_normal(doc, sketch, solids, tol)?;
+        let own = sk.curve_normal_world(curve);
+        Ok(if own == sk.frame().z {
+            fusion
+        } else if own.dot(fusion) < 0.0 {
+            -own
+        } else {
+            own
+        })
+    };
     let at = |p| -> Result<DVec3, FeatureError> {
-        let xy = sk
-            .point_xy(p)
-            .map_err(|_| invalid(tr!("feature-plane-point-missing")))?;
-        Ok(frame.point(xy.x, xy.y, 0.0))
+        sk.point_world(p)
+            .map_err(|_| invalid(tr!("feature-plane-point-missing")))
     };
     match sk.curve(curve).map(|c| c.kind.clone()) {
         Some(CurveKind::Line { a, b }) => line_axis(at(a)?, at(b)?),
@@ -493,90 +519,39 @@ fn body_span((lo, hi): (f64, f64), p: f64) -> Option<(f64, f64)> {
     (hi > lo).then(|| with_overhang(lo, hi, p))
 }
 
-/// Anker des Rechtecks der Konstruktionsebene `id` oder einer Kopie.
-fn plane_anchor(
-    doc: &Document,
-    id: FeatureId,
-    extents: &SolidExtents,
-    tol: &Tolerance,
-) -> Option<DVec3> {
-    if id.copy_number().is_some() {
-        return copy_anchor(doc, id, tol, |of| plane_anchor(doc, of, extents, tol));
-    }
-    let FeatureKind::Plane(pf) = &doc.feature(id)?.kind else {
-        return None;
-    };
-    let r = crate::plane_rect::plane_base_face(&pf.def)?;
-    let f = find_face(extents.solids(), r, tol).ok()?;
-    let pts = extents.face_points(f.body, f.face)?;
-    crate::plane_rect::outline_anchor(&pts)
-}
-
 /// Das Intervall einer Ebene entlang der Geraden: bei einer Körperfläche ihre Netzpunkte, sonst
-/// die vier Ecken des gezeichneten Rechtecks (Mitte und Größe wie [`crate::plane_rect`]).
+/// die vier Ecken des gezeichneten Rechtecks ([`crate::plane_extent`]).
 fn plane_interval(
     doc: &Document,
     base: &PlaneBase,
-    frame: &Frame,
     line: (DVec3, DVec3),
     extents: &SolidExtents,
     tol: &Tolerance,
 ) -> Option<(f64, f64)> {
     let (point, dir) = line;
-    let solids = extents.solids();
-    let anchor = match base {
-        PlaneBase::Face(r) => {
-            let found = find_face(solids, r, tol).ok()?;
-            let pts = extents.face_points(found.body, found.face)?;
-            return interval(pts, point, dir);
-        }
-        PlaneBase::Standard(_) => None,
-        PlaneBase::Ucs(..) => Some(frame.origin),
-        PlaneBase::Plane(id) => plane_anchor(doc, *id, extents, tol),
-    };
-    let h = extents.include_half();
-    let c = crate::plane_rect::plane_rect_center(frame, anchor);
-    interval(
-        [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
-            .map(|(sx, sy)| c + frame.x * (sx * h) + frame.y * (sy * h)),
-        point,
-        dir,
-    )
+    if let PlaneBase::Face(r) = base {
+        let found = find_face(extents.solids(), r, tol).ok()?;
+        return interval(extents.face_points(found.body, found.face)?, point, dir);
+    }
+    let rect = crate::plane_extent::base_extent(doc, base, &|| extents.include_half(), tol)?;
+    interval(rect.corners(), point, dir)
 }
 
-/// Strecke der Schnittgeraden zweier Ebenen: zwei Grundebenen fest entlang der positiven
-/// Weltachse; sonst der Schnitt der Intervalle beider Ebenen (leer: ihre Hülle) mit Überstand;
+/// Strecke der Schnittgeraden zweier Ebenen (M-B4, auf alle gemessenen Fälle genau): Anfang und
+/// Ende sind die Mittelwerte der Anfänge und Enden beider Ebenen, dazu je Seite 20 % der Länge;
 /// bei zwei Körperflächen mindestens `TWO_FACES_MIN_PER_BOX_EDGE` mal der größten Hüllquaderkante.
 fn two_planes_span(
     doc: &Document,
-    a: (&PlaneBase, &Frame),
-    b: (&PlaneBase, &Frame),
+    (a, b): (&PlaneBase, &PlaneBase),
     (point, dir): (DVec3, DVec3),
     extents: &SolidExtents,
     tol: &Tolerance,
 ) -> Option<(f64, f64)> {
-    if matches!((a.0, b.0), (PlaneBase::Standard(_), PlaneBase::Standard(_))) {
-        // Die Strecke liegt auf der positiven Weltachse; zeigt `dir` entgegen, kehrt sie sich um.
-        let axis = [DVec3::X, DVec3::Y, DVec3::Z]
-            .into_iter()
-            .max_by(|p, q| dir.dot(*p).abs().total_cmp(&dir.dot(*q).abs()))?;
-        let (lo, hi) = ORIGIN_PLANES_AXIS_SPAN_MM;
-        return Some(if dir.dot(axis) >= 0.0 {
-            (lo, hi)
-        } else {
-            (-hi, -lo)
-        });
-    }
-    let ia = plane_interval(doc, a.0, a.1, (point, dir), extents, tol)?;
-    let ib = plane_interval(doc, b.0, b.1, (point, dir), extents, tol)?;
-    let (lo, hi) = (ia.0.max(ib.0), ia.1.min(ib.1));
-    let (lo, hi) = if lo < hi {
-        (lo, hi)
-    } else {
-        (ia.0.min(ib.0), ia.1.max(ib.1))
-    };
+    let ia = plane_interval(doc, a, (point, dir), extents, tol)?;
+    let ib = plane_interval(doc, b, (point, dir), extents, tol)?;
+    let (lo, hi) = crate::plane_extent::mean(ia, ib);
     let (mut lo, mut hi) = with_overhang(lo, hi, TWO_PLANES_AXIS_OVERHANG);
-    if let (PlaneBase::Face(ra), PlaneBase::Face(rb)) = (a.0, b.0) {
+    if let (PlaneBase::Face(ra), PlaneBase::Face(rb)) = (a, b) {
         let bounds = [ra, rb].into_iter().filter_map(|r| {
             let found = find_face(extents.solids(), r, tol).ok()?;
             extents.bounds(found.body)

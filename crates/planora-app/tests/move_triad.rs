@@ -6,8 +6,9 @@ mod common;
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
 use planora_app::detach::{self, DetachState, Place};
 use planora_app::move_dialog::{MoveDialog, MoveDirection, MoveSlot, MoveType};
-use planora_app::move_triad::{ANGLE_STEP_DEG, MoveTriad, drag_step_mm, grip_point};
+use planora_app::move_triad::{ANGLE_STEP_DEG, MoveTriad, grip_point};
 use planora_app::plane_dialog::PlaneClick;
+use planora_app::plane_grip::drag_step_mm;
 use planora_app::sketch_triad::{Triad, TriadAxis, TriadPart, TriadPlane};
 use planora_app::state::AppState;
 use planora_app::{fonts, viewport};
@@ -363,12 +364,13 @@ fn fields_count_along_the_triad() {
 #[test]
 fn drag_step_follows_the_zoom() {
     for (units, step) in [
-        (0.1, 1.0),
-        (1.0, 10.0),
-        (0.2, 2.0),
-        (0.5, 5.0),
-        (0.01, 0.1),
-        (10.0, 100.0),
+        (0.08, 1.0),
+        (0.1, 2.0),
+        (1.0, 20.0),
+        (0.2, 5.0),
+        (0.4, 5.0),
+        (0.008, 0.1),
+        (8.0, 100.0),
         (f64::NAN, 1.0),
         (0.0, 1.0),
     ] {

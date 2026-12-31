@@ -114,6 +114,35 @@ pub const TOOLBAR_H: f32 = 48.0;
 /// Höhe des unteren Werkzeugfelds.
 pub const DOCK_H: f32 = 56.0;
 
+/// Neutraler Grund hinter Symbolen von Zusatzmodulen, die sich vom Fenster kaum abheben.
+pub const SYMBOL_GROUND_LIGHT: Color32 = Color32::from_gray(225);
+pub const SYMBOL_GROUND_DARK: Color32 = Color32::from_gray(45);
+
+/// Die mittlere Farbe der deckenden Teile eines Bildes (nach Deckkraft gewichtet).
+pub fn mean_color(image: &egui::ColorImage) -> Color32 {
+    let (mut sum, mut alpha) = ([0u64; 3], 0u64);
+    for p in &image.pixels {
+        // Die Farben sind schon mit der Deckkraft malgenommen.
+        for (s, c) in sum.iter_mut().zip([p.r(), p.g(), p.b()]) {
+            *s += u64::from(c);
+        }
+        alpha += u64::from(p.a());
+    }
+    let [r, g, b] = sum.map(|s| (s * 255 / alpha.max(1)).min(255) as u8);
+    Color32::from_rgb(r, g, b)
+}
+
+/// Rand eines Pfeils der Farbe `color`: Schwarz oder Weiß, was sich stärker abhebt. So bleibt er auch auf
+/// einer gewählten Fläche in fast derselben Farbe zu sehen.
+pub(crate) fn rim_color(color: Color32) -> Color32 {
+    let against = |c: Color32| contrast_ratio(c, color);
+    if against(Color32::BLACK) >= against(Color32::WHITE) {
+        Color32::BLACK
+    } else {
+        Color32::WHITE
+    }
+}
+
 /// WCAG-Kontrast zweier deckender Farben, von 1,0 (gleich) bis 21,0 (Schwarz auf Weiß).
 pub fn contrast_ratio(a: Color32, b: Color32) -> f32 {
     fn channel(c: u8) -> f32 {
@@ -279,6 +308,8 @@ pub fn apply(ctx: &egui::Context, dark: bool) {
         s.window_margin = Margin::same(SPACE_3 as i8);
         s.menu_margin = Margin::same(SPACE_4 as i8);
         s.scroll = scroll_style();
+        // Auswahllisten zeigen alle Einträge, solange der Platz reicht (ab Werk 200 Punkte).
+        s.combo_height = f32::INFINITY;
     });
 }
 
@@ -770,7 +801,7 @@ pub const SHEET_INK: Color32 = Color32::from_rgb(0x14, 0x16, 0x1a);
 /// Blattkante.
 pub const SHEET_FRAME: Color32 = Color32::from_rgb(0x50, 0x55, 0x60);
 /// Rahmen und Text einer Ansicht, die noch berechnet wird.
-pub const SHEET_PENDING: Color32 = Color32::from_rgb(0x8a, 0x90, 0x9c);
+pub const SHEET_PENDING: Color32 = Color32::from_rgb(0x5a, 0x60, 0x6c);
 /// Maße und Mittellinien auf dem Papier: schwarz wie die Linien der Ansichten, auch im dunklen
 /// Thema.
 pub const SHEET_DIM: Color32 = SHEET_INK;
@@ -779,6 +810,8 @@ pub const SHEET_LOST: Color32 = Color32::from_rgb(0xd0, 0x1c, 0x1c);
 /// Gewähltes Maß auf dem Papier: ein kräftiges Blau, das auf Weiß gut lesbar ist (das Papier ist
 /// in beiden Themen weiß).
 pub const SHEET_SELECTED: Color32 = Color32::from_rgb(0x1f, 0x6f, 0xe0);
+/// Pfeilgriffe auf dem Papier (Enden einer gewählten Mittelpunktmarke).
+pub const SHEET_GRIP: Color32 = Color32::from_gray(110);
 /// Leerer Fortschrittsbalken einer Ansicht auf dem Papier.
 pub const SHEET_PROGRESS_TRACK: Color32 = Color32::from_gray(225);
 /// Schatten unter dem Papier.
@@ -886,6 +919,20 @@ pub struct SketchColors {
     pub plane_edge: Color32,
     /// Rand einer gewählten Ebene oder der Ebene unter dem Mauszeiger (heller).
     pub plane_edge_active: Color32,
+    /// Fläche einer Ebene, die einen Körper trennt (T-A20).
+    pub plane_fill_cut: Color32,
+    /// Rand einer Ebene, die einen Körper trennt.
+    pub plane_edge_cut: Color32,
+    /// Körper, der von einem anderen abgezogen wird (T-A20).
+    pub cut_tool: Color32,
+    /// Zu teilende Fläche bei „Fläche teilen“ (T-A20, in Fusion blau).
+    pub split_target: Color32,
+    /// Teilungswerkzeug bei „Fläche teilen“ (T-A20, in Fusion hell violett, nicht rot).
+    pub split_tool: Color32,
+    /// Dasselbe als Linie (Skizzenkurve, Rand einer Ebene): auf hellem Grund kräftiger.
+    pub split_tool_line: Color32,
+    /// Fläche einer Ebene als Teilungswerkzeug bei „Fläche teilen“.
+    pub plane_fill_split: Color32,
     /// Linie einer Konstruktionsachse in der 3D-Ansicht (TP 5c), wie die Ebenen orange.
     pub axis_line: Color32,
     /// Linie einer gewählten Achse oder der Achse unter dem Mauszeiger (heller).
@@ -928,6 +975,13 @@ pub fn sketch_colors(dark: bool) -> SketchColors {
             plane_fill_active: with_alpha(rgb(0xffbf73), 0xa0),
             plane_edge: rgb(0xe8963c),
             plane_edge_active: rgb(0xffe2b8),
+            plane_fill_cut: with_alpha(rgb(0xe05050), 0xa0),
+            plane_edge_cut: rgb(0xff8a80),
+            cut_tool: rgb(0xd9534f),
+            split_target: rgb(0x3f7fe8),
+            split_tool: rgb(0xe3a6ea),
+            split_tool_line: rgb(0xe3a6ea),
+            plane_fill_split: with_alpha(rgb(0xe3a6ea), 0xa0),
             axis_line: rgb(0xe8963c),
             axis_line_active: rgb(0xffe2b8),
             thread: rgb(0x6cc3b4),
@@ -960,6 +1014,13 @@ pub fn sketch_colors(dark: bool) -> SketchColors {
             plane_fill_active: with_alpha(rgb(0xf59a3a), 0x90),
             plane_edge: rgb(0xd06e00),
             plane_edge_active: rgb(0xa84f00),
+            plane_fill_cut: with_alpha(rgb(0xd93636), 0x90),
+            plane_edge_cut: rgb(0xa31515),
+            cut_tool: rgb(0xd9443f),
+            split_target: rgb(0x2f6fdc),
+            split_tool: rgb(0xd68fdf),
+            split_tool_line: rgb(0xa02fb0),
+            plane_fill_split: with_alpha(rgb(0xd68fdf), 0x90),
             axis_line: rgb(0xd06e00),
             axis_line_active: rgb(0xa84f00),
             thread: rgb(0x1d7f72),

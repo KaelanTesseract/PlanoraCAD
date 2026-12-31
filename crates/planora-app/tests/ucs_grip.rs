@@ -240,7 +240,9 @@ fn an_arrow_changes_only_its_offset_along_the_axes_before_the_angles() {
         }
         let dir = [DVec3::X, DVec3::Y, DVec3::Z][k];
         let at = r.grab_arrow(k);
-        for by in [7.0, -4.0] {
+        // Schritt an diesem Zoom: 5 mm.
+        for to in [10.0, -5.0] {
+            let by = to - [1.0, 2.0, 3.0][k];
             let p = r.px(at + dir * by);
             r.move_to(p);
             let mut want = [30.0, 40.0, 50.0, 1.0, 2.0, 3.0];
@@ -261,12 +263,12 @@ fn u32_offset_x_moves_along_world_z() {
     r.set(FieldKey::WinkelZ, "90");
     let before = r.d.preview(&r.s).unwrap().origin;
     let at = r.grab_arrow(0);
-    let p = r.px(at + DVec3::Z * 6.0);
+    let p = r.px(at + DVec3::Z * 10.0);
     r.move_to(p);
     r.release(p);
-    r.expect([0.0, 0.0, 90.0, 6.0, 0.0, 0.0]);
+    r.expect([0.0, 0.0, 90.0, 10.0, 0.0, 0.0]);
     let moved = r.d.preview(&r.s).unwrap().origin - before;
-    assert!(moved.distance(DVec3::Z * 6.0) < 0.05, "{moved}");
+    assert!(moved.distance(DVec3::Z * 10.0) < 0.05, "{moved}");
 }
 
 #[test]
@@ -350,7 +352,7 @@ fn a_drag_replaces_a_formula_and_cancel_restores_it() {
         let at = r.grab_arrow(0);
         let p = r.px(at + DVec3::X * 5.0);
         r.move_to(p);
-        r.expect([0.0, 0.0, 0.0, 11.0, 0.0, 0.0]);
+        r.expect([0.0, 0.0, 0.0, 10.0, 0.0, 0.0]);
         let (_, formulas) = r.d.definition(&r.s).unwrap();
         assert!(formulas.is_empty(), "Zahl statt Formel");
         if right {
@@ -443,9 +445,9 @@ fn in_parallel_projection_an_arrow_grip_takes_and_drags() {
         let mut r = Rig::origin();
         ortho(&mut r, behind_eye);
         let at = r.grab_arrow(0);
-        let p = r.px(at + DVec3::X * 7.0);
+        let p = r.px(at + DVec3::X * 10.0);
         r.move_to(p);
-        r.expect([0.0, 0.0, 0.0, 7.0, 0.0, 0.0]);
+        r.expect([0.0, 0.0, 0.0, 10.0, 0.0, 0.0]);
         r.release(p);
     }
 }

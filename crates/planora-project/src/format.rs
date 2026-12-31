@@ -996,6 +996,10 @@ pub struct SichtbarkeitDto {
     /// Eingeblendete Grundebenen.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub grundebenen: Vec<GrundebeneDto>,
+    /// Eingeblendeter Ursprungspunkt und eingeblendete Ursprungsachsen (ab Format 54); fehlt,
+    /// solange keines davon an ist.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ursprung: Vec<BksTeilArtDto>,
     /// Eingeblendete Kinder der Benutzerkoordinatensysteme (ab Format 41).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bks_teile: Vec<BksTeilDto>,
@@ -1040,6 +1044,9 @@ pub struct IsolierungDto {
     /// Durch die Isolierung ausgeblendete Grundebenen.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub grundebenen: Vec<GrundebeneDto>,
+    /// Durch die Isolierung ausgeblendeter Ursprungspunkt und Ursprungsachsen (ab Format 54).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ursprung: Vec<BksTeilArtDto>,
 }
 
 /// Ein Kind eines Benutzerkoordinatensystems (ab Format 41): das Feature und welches Kind.
@@ -1246,6 +1253,16 @@ const MAX_FILE_POSITIONS: usize = planora_drawing::parts::MAX_BALLOONS + 1;
 /// Höchstzahl der Zeilentexte beim Lesen; mehr bricht das Lesen ab.
 const MAX_FILE_OVERRIDES: usize = planora_drawing::parts::MAX_OVERRIDES;
 
+fn de_texts<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<BlatttextDto>, D::Error> {
+    de_capped(d, planora_drawing::sheet_text::MAX_TEXTS + 1)
+}
+
+fn de_center_marks<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Vec<MittelpunktmarkeDto>, D::Error> {
+    de_capped(d, planora_drawing::center_mark::MAX_CENTER_MARKS + 1)
+}
+
 fn de_positions<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<PositionDto>, D::Error> {
     de_capped(d, MAX_FILE_POSITIONS)
 }
@@ -1415,6 +1432,28 @@ fn de_refs<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<BezugDto>, D::E
     de_bounded(d, MAX_FILE_DIM_REFS, || tr!("proj-l-references"))
 }
 
+/// Freier Text (ab Format 54): obere linke Ecke, Breite und Schrifthöhe in Blatt-mm;
+/// `ausrichtung`: `"links"`, `"mitte"`, `"rechts"`.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct BlatttextDto {
+    pub id: u64,
+    pub ecke: [f64; 2],
+    pub breite: f64,
+    pub text: String,
+    pub hoehe: f64,
+    pub ausrichtung: String,
+}
+
+/// Mittelpunktmarke einer Ansicht (ab Format 54). `ueberstand`: rechts, oben, links, unten in
+/// Blatt-mm.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct MittelpunktmarkeDto {
+    pub id: u64,
+    pub ansicht: u64,
+    pub bezug: BezugDto,
+    pub ueberstand: [f64; 4],
+}
+
 /// Eine Zeichnung (ab Format 4).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct ZeichnungDto {
@@ -1458,6 +1497,28 @@ pub struct ZeichnungDto {
     /// Kennungen ableiten“.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub naechste_position: u64,
+    /// Einzeln gesetzte Mittelpunktmarken (ab Format 54). Leer heißt: fehlt.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "de_center_marks"
+    )]
+    pub mittelpunktmarken: Vec<MittelpunktmarkeDto>,
+    /// Nächste Kennung einer Mittelpunktmarke (ab Format 54); 0 oder fehlend heißt „aus den
+    /// Kennungen ableiten“.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub naechste_mittelpunktmarke: u64,
+    /// Freie Texte (ab Format 54). Leer heißt: fehlt.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "de_texts"
+    )]
+    pub texte: Vec<BlatttextDto>,
+    /// Nächste Kennung eines Textes (ab Format 54); 0 oder fehlend heißt „aus den Kennungen
+    /// ableiten“.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub naechster_text: u64,
     /// Maßeinheit der Zeichnung (ab Format 12): `"in"` für Zoll. Fehlt bei Millimeter, damit
     /// Zeichnungen in mm Byte für Byte bleiben wie bisher.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1783,6 +1844,9 @@ pub struct ExtrusionOptionenDto {
     /// fehlt bei älteren Dateien: Sie rechnen wie bisher ohne Zusammenführen.
     #[serde(default, skip_serializing_if = "is_false")]
     pub flaechen_zusammenfuehren: bool,
+    /// Dabei keine Naht stehen lassen (ab Format 54, M-E4).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub naehte_entfernen: bool,
 }
 
 /// Start der Extrusion (ab Format 35).
@@ -1950,6 +2014,9 @@ pub struct RotationOptionenDto {
     /// fehlt bei älteren Dateien: Sie rechnen wie bisher ohne Zusammenführen.
     #[serde(default, skip_serializing_if = "is_false")]
     pub flaechen_zusammenfuehren: bool,
+    /// Dabei keine Naht stehen lassen (ab Format 54, M-E4).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub naehte_entfernen: bool,
 }
 
 /// Grenztyp der Seite 1 einer Rotation (ab Format 35).
@@ -2056,6 +2123,12 @@ pub struct EdgeCopyDto {
     pub drehprofil: Option<DrehprofilDto>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub isokurve: Option<IsokurveDto>,
+    /// In die Skizzenebene projizierte Achse (ab Format 54): nur die Achsarten.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub projizierte_achse: Option<EinbezugDto>,
+    /// In die Skizzenebene projizierter Punkt (ab Format 54): nur die Punktarten.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub projizierter_punkt: Option<EinbezugDto>,
 }
 
 /// „Drehprofil“ (ab Format 22): Auswahl (Körper oder Elemente), Achse, Toleranz in mm und
@@ -2067,6 +2140,9 @@ pub struct DrehprofilDto {
     pub toleranz: f64,
     #[serde(default, skip_serializing_if = "is_false")]
     pub umkehren: bool,
+    /// Um die in die Skizzenebene projizierte Achse gedreht (ab Format 54).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub achse_projiziert: bool,
 }
 
 /// Auswahl des Drehprofils (ab Format 22): ganze Körper oder bestimmte Elemente.
@@ -2152,6 +2228,9 @@ pub struct AufFlaecheDto {
     #[serde(default)]
     pub flaechen: Vec<FlaechenzielDto>,
     pub art: ProjektionsartDto,
+    /// Achsen als Linie, Kreis oder Ellipse statt als Spline (ab Format 54).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub achsen_exakt: bool,
 }
 
 /// Quelle von „Auf Fläche projizieren“ (ab Format 20): Kurve einer anderen Skizze, Körperkante,
@@ -3413,6 +3492,9 @@ pub enum AnordnungslageDto {
     Pfad {
         kanten: Vec<AchsKanteDto>,
         umgekehrt: bool,
+        /// Beim Wählen geschlossen (ab Format 54).
+        #[serde(default, skip_serializing_if = "is_false")]
+        geschlossen: bool,
         anzahl: f64,
         verteilung: String,
         wert: f64,
@@ -3470,6 +3552,17 @@ pub struct BohrungDto {
     /// Feste beteiligte Körper (leer bei `automatisch`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub beteiligte: Vec<BodyRefDto>,
+    /// Letzte Lage gelöschter Skizzenpunkte (ab Format 54). Leer heißt: fehlt.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub verlorene_punkte: Vec<VerlorenerPunktDto>,
+}
+
+/// Ein gelöschter Skizzenpunkt einer Bohrung mit seiner letzten Lage in der Skizze.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct VerlorenerPunktDto {
+    pub skizze: u64,
+    pub punkt: usize,
+    pub lage: [f64; 3],
 }
 
 /// Lage der Bohrungen: „An Punkt“ oder „Aus Skizze“ (je Skizzenpunkt eine).

@@ -213,8 +213,8 @@ fn edges_lie_on_both_faces() {
     }
 }
 
-/// Bei der Höhe `anchor` liegt außen die Spitze und innen die Nut auf +Y; rechts wächst der
-/// Winkel mit der Höhe.
+/// Bei der Höhe `anchor` liegt die Nut auf −Y, außen also die Spitze auf +Y; rechts wächst der
+/// Winkel mit der Höhe. So misst es Fusion (T-D5).
 #[test]
 fn anchor_and_handedness_place_the_thread() {
     let z = DVec3::new(1.0, 2.0, 2.0) / 3.0;
@@ -226,7 +226,9 @@ fn anchor_and_handedness_place_the_thread() {
         z,
     };
     for size in [M10, M10_INNER] {
-        for (right_handed, side) in [(true, -1.0), (false, 1.0)] {
+        // Der breite Bogen ist außen die Spitze, innen die Nut.
+        let at = if size[0] < size[1] { -1.0 } else { 1.0 };
+        for (right_handed, side) in [(true, -at), (false, at)] {
             let f = ThreadForm {
                 right_handed,
                 ..form(size)
@@ -236,7 +238,7 @@ fn anchor_and_handedness_place_the_thread() {
             let s = thread_body(&f, &frame, 5.0, 5.0 + quarter, 5.0).unwrap();
             assert_sound(&s, "Lage im Raum");
             let at_anchor = arc_middle(&s, &frame, 5.0, ridge);
-            assert_near(at_anchor, DVec3::new(0.0, ridge, 5.0));
+            assert_near(at_anchor, DVec3::new(0.0, at * ridge, 5.0));
             let above = arc_middle(&s, &frame, 5.0 + quarter, ridge);
             assert_near(above, DVec3::new(side * ridge, 0.0, 5.0 + quarter));
             // Der Anker darf außerhalb des Körpers liegen.
@@ -543,8 +545,8 @@ fn radius_limit_inner() {
 
 #[test]
 fn pitch_limit() {
-    let with_pitch = |pitch: f64| form([5.0, 4.98, 4.99, pitch]);
-    check_limit(&with_pitch(0.199), &with_pitch(0.2));
+    let with_pitch = |pitch: f64| form([5.0, 4.989, 4.9945, pitch]);
+    check_limit(&with_pitch(0.0499), &with_pitch(0.05));
 }
 
 /// Gewinde mit dem größeren Radius `radius`; die Flanke liegt in der Mitte.

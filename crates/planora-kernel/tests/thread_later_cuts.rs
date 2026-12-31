@@ -6,7 +6,7 @@
 use planora_kernel::boolean::{
     BooleanError, boolean_cancellable, boolean_limited, cancel_at_check_for_tests, checks_for_tests,
 };
-use planora_kernel::thread_form::{ThreadForm, thread_body};
+use planora_kernel::thread_form::{ThreadCut, ThreadForm, insert_thread, thread_body};
 use planora_kernel::*;
 use planora_math::nurbs::evaluations;
 use planora_math::{DMat4, DVec3, Frame, PI, Tolerance};
@@ -304,4 +304,136 @@ fn drilling_across_twenty_turns_is_fast() {
 #[ignore = "Messtest, nur mit --release --ignored"]
 fn squaring_twenty_turns_stays_within_the_limit() {
     lengthwise("Vierkant", 20, square, Some(SECONDS));
+}
+
+/// Gewinde mit fünf Gängen an einer ganzen Wand. Die Nutmitte liegt am unteren Ende auf −Y.
+fn on_a_bolt(f: ThreadForm) -> Solid {
+    let bolt = AnalyticKernel::default()
+        .make_cylinder(f.crest, 5.0 * f.pitch)
+        .unwrap();
+    let wall = bolt
+        .faces
+        .iter()
+        .find(|(_, face)| matches!(face.surface, Surface::Cylinder { .. }))
+        .unwrap()
+        .0;
+    let cut = ThreadCut {
+        form: f,
+        start: 0.0,
+        end: 5.0 * f.pitch,
+    };
+    insert_thread(&bolt, wall, &cut, &Tolerance::default(), None).unwrap()
+}
+
+/// Liegt `p` im Gewindekörper? Nur aus Form, Steigung und Lage der Nut gerechnet.
+fn in_the_thread(f: &ThreadForm, p: DVec3) -> bool {
+    let turns = (p.y.atan2(p.x) + FRAC_PI_2) / (2.0 * PI);
+    let off = (p.z / f.pitch - turns).rem_euclid(1.0);
+    let from_groove = off.min(1.0 - off) * f.pitch;
+    let r = f.flank + (from_groove - 0.25 * f.pitch) / f.half_angle.tan();
+    p.z > 0.0 && p.z < 5.0 * f.pitch && p.truncate().length() < r.clamp(f.root, f.crest)
+}
+
+/// Eine Kurve endet am Rand einer Gewindeflanke, weniger als einen Mindestschritt nach dem letzten
+/// Punkt. Die Fußpunktsuche blieb dort um 1e-13 vor dem Rand stehen, und der Schnitt scheiterte
+/// (10 von 640 zufälligen Querlöchern, diese fünf gehörten dazu). Soll: ausgezählt im Loch.
+#[test]
+fn a_curve_ends_just_before_the_rim_of_a_flank() {
+    // Durchmesser, Steigung, Lochradius, Höhe, Drehung, Neigung, Versatz
+    for (d, p, hole, z, turn, tilt, aside) in [
+        (
+            64.0,
+            6.0,
+            8.308194978980364,
+            23.437950024959985,
+            1.554463173368567,
+            -0.07461220631420665,
+            0.0,
+        ),
+        (
+            64.0,
+            6.0,
+            16.47638887599785,
+            22.33078687104231,
+            3.468625765179746,
+            0.0,
+            0.0,
+        ),
+        (
+            24.0,
+            3.0,
+            4.0462895702860955,
+            8.837095470235422,
+            0.848206856894947,
+            0.08967165669389919,
+            1.3830042180534816,
+        ),
+        (
+            10.0,
+            1.5,
+            1.6186490629676231,
+            4.939854586857938,
+            3.6007072071477344,
+            0.1466485393074126,
+            -0.017479244041203046,
+        ),
+        (
+            24.0,
+            3.0,
+            6.807865411878151,
+            10.301106187280515,
+            4.940737959045374,
+            0.13277633300252162,
+            0.0,
+        ),
+    ] {
+        let r = 0.5 * d;
+        let form = ThreadForm {
+            crest: r - 0.05 * p,
+            root: r - 0.62 * p,
+            flank: r - 0.36 * p,
+            pitch: p,
+            half_angle: PI / 6.0,
+            right_handed: true,
+        };
+        let thread = on_a_bolt(form);
+        let place = DMat4::from_rotation_z(turn)
+            * DMat4::from_translation(DVec3::new(0.0, aside, z))
+            * DMat4::from_rotation_y(FRAC_PI_2 + tilt)
+            * DMat4::from_translation(DVec3::new(0.0, 0.0, -3.0 * r));
+        let k = AnalyticKernel::default();
+        let drill = k
+            .transform(&k.make_cylinder(hole, 6.0 * r).unwrap(), &place)
+            .unwrap();
+        let what = format!("M{d}, Loch r {hole}");
+        let result = k
+            .boolean(&thread, &drill, BoolOp::Difference)
+            .unwrap_or_else(|e| panic!("{what}: {e}"));
+        validate(&result).unwrap_or_else(|e| panic!("{what}: {e}"));
+        let removed = volume(&thread) - volume(&result);
+        let (around, along) = (120, 1200);
+        let step = 2.0 * hole / f64::from(around);
+        let deep = 3.0 * r / f64::from(along);
+        let mut hits = 0u32;
+        for i in 0..around {
+            for j in 0..around {
+                let x = -hole + step * (f64::from(i) + 0.5);
+                let y = -hole + step * (f64::from(j) + 0.5);
+                if x.hypot(y) >= hole {
+                    continue;
+                }
+                for l in 0..along {
+                    let h = 1.5 * r + deep * (f64::from(l) + 0.5);
+                    if in_the_thread(&form, place.transform_point3(DVec3::new(x, y, h))) {
+                        hits += 1;
+                    }
+                }
+            }
+        }
+        let want = f64::from(hits) * step * step * deep;
+        assert!(
+            (removed / want - 1.0).abs() < 1e-3,
+            "{what}: {removed} statt {want}"
+        );
+    }
 }

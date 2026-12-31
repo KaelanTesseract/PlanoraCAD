@@ -718,11 +718,13 @@ fn format20_piece_and_new_sources_roundtrip() {
                 FaceTarget::Plane(PlaneId::Standard(StandardPlane::YZ)),
             ],
             kind: ProjectType::ClosestPoint,
+            exact: false,
         }),
         CopySource::OnSurface(SurfaceProjection {
             sources: vec![CurveSource::Edge(edge.clone())],
             faces: vec![FaceTarget::Face(top.clone())],
             kind: ProjectType::AlongVector(DVec3::new(0.0, -0.6, 0.8)),
+            exact: false,
         }),
         CopySource::Intersection(IntersectionSpec {
             curves: vec![CurveSource::SketchCurve {

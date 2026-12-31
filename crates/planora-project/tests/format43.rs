@@ -68,7 +68,7 @@ fn base() -> (Document, FeatureId, FeatureId, FeatureId) {
 
 #[test]
 fn old_file_bytes_unchanged() {
-    assert_eq!(FORMAT_VERSION, 53);
+    assert_eq!(FORMAT_VERSION, 54);
     for (name, text, exact) in old_files() {
         let text = text.trim_end_matches('\n');
         let snap = decode_version(text, &name).unwrap_or_else(|e| panic!("{name}: {e}"));
@@ -129,6 +129,7 @@ fn isolation_round_trips() {
         hidden_features: BTreeSet::from([s]),
         hidden_groups: BTreeSet::from([g]),
         hidden_origin: [false, true, false],
+        hidden_origin_parts: [false; 4],
     });
     d.set_visibility(v);
     let snap = d.snapshot();
@@ -153,9 +154,9 @@ fn isolation_round_trips() {
     let e = decode_version(&v.to_string(), "x.json").unwrap_err();
     assert!(matches!(e, ProjectError::Corrupt { .. }), "{e:?}");
     // Eine Datei aus der Zukunft meldet „zu neu“.
-    v["format"] = 54.into();
+    v["format"] = 55.into();
     let e = decode_version(&v.to_string(), "x.json").unwrap_err();
-    assert!(matches!(e, ProjectError::TooNew { found: 54, .. }), "{e:?}");
+    assert!(matches!(e, ProjectError::TooNew { found: 55, .. }), "{e:?}");
     // Eine Isolierung ohne isolierten Körper gibt es nicht: Sie wird beim Lesen verworfen.
     let mut v = value(&text);
     v["sichtbarkeit"]["isolierung"]["isoliert"] = serde_json::json!([]);
@@ -195,6 +196,7 @@ fn empty_layers_fall_back() {
         hidden_features: BTreeSet::new(),
         hidden_groups: BTreeSet::new(),
         hidden_origin: [false; 3],
+        hidden_origin_parts: [false; 4],
     });
     d.set_visibility(v);
     assert_eq!(format_of(&encode_version(&d.snapshot()).unwrap()), 43);
@@ -243,6 +245,7 @@ fn ucs_alone_stays_41_and_a_lock_moves_it_to_43() {
         hidden_features: BTreeSet::from([u]),
         hidden_groups: BTreeSet::new(),
         hidden_origin: [false; 3],
+        hidden_origin_parts: [false; 4],
     });
     d.set_visibility(v);
     let snap = d.snapshot();
@@ -276,6 +279,7 @@ fn an_empty_isolation_is_never_written() {
         hidden_features: BTreeSet::new(),
         hidden_groups: BTreeSet::new(),
         hidden_origin: [false; 3],
+        hidden_origin_parts: [false; 4],
     });
     assert!(!needs_format_43(&snap));
     let text = encode_version(&snap).unwrap();
@@ -351,6 +355,7 @@ fn axis_alone_stays_42_and_a_lock_moves_it_to_43() {
         hidden_features: BTreeSet::from([s]),
         hidden_groups: BTreeSet::new(),
         hidden_origin: [false; 3],
+        hidden_origin_parts: [false; 4],
     });
     d.set_visibility(v);
     let snap = d.snapshot();

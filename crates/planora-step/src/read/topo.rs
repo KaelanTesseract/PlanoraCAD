@@ -23,6 +23,7 @@
 use crate::read::error::MAX_STEP_FACES;
 use crate::read::extent::EdgePiece;
 use crate::read::geom::{Resolver, Skip, SurfaceGeom};
+use crate::read::heal;
 use crate::read::index::StepFile;
 use crate::read::seam;
 use crate::read::spline::{close_curve, finish_cone, finish_extrusion};
@@ -208,21 +209,24 @@ impl RawBody {
                 e.curve.clone(),
                 e.t0,
                 e.t1,
-                Id::from_index(e.start),
-                Id::from_index(e.end),
+                solid.vertices.nth(e.start),
+                solid.vertices.nth(e.end),
             );
         }
-        let kernel_loop = |lp: &[RawHalfEdge]| Loop {
+        let kernel_loop = |solid: &Solid, lp: &[RawHalfEdge]| Loop {
             half_edges: lp
                 .iter()
                 .map(|he| HalfEdge {
-                    edge: Id::from_index(he.edge),
+                    edge: solid.edges.nth(he.edge),
                     forward: he.forward,
                 })
                 .collect(),
         };
         for f in &self.faces {
-            let mut inner: Vec<Loop> = f.loops.iter().skip(1).map(|l| kernel_loop(l)).collect();
+            let mut inner: Vec<Loop> = {
+                let holes = f.loops.iter().skip(1);
+                holes.map(|l| kernel_loop(&solid, l)).collect()
+            };
             if let Surface::Plane { frame } = &f.surface {
                 for &m in &f.pole_marks {
                     let Some(v) = self.vertices.iter().position(|p| p.distance(m) <= tol) else {
@@ -233,7 +237,7 @@ impl RawBody {
                         origin: p,
                         dir: frame.x,
                     };
-                    let v = Id::from_index(v);
+                    let v = solid.vertices.nth(v);
                     let edge = solid.add_edge(line, 0.0, 0.0, v, v);
                     inner.push(Loop {
                         half_edges: vec![HalfEdge {
@@ -243,13 +247,12 @@ impl RawBody {
                     });
                 }
             }
+            let outer = f.loops.first();
+            let outer = outer.map_or(Loop { half_edges: vec![] }, |l| kernel_loop(&solid, l));
             solid.add_face(Face {
                 surface: f.surface.clone(),
                 same_sense: f.same_sense,
-                outer: f
-                    .loops
-                    .first()
-                    .map_or(Loop { half_edges: vec![] }, |l| kernel_loop(l)),
+                outer,
                 inner,
                 patch: f.patch,
                 tag: Some(f.tag.clone()),
@@ -259,7 +262,7 @@ impl RawBody {
             .shells
             .iter()
             .map(|s| Shell {
-                faces: s.faces.iter().map(|&f| Id::from_index(f)).collect(),
+                faces: s.faces.iter().map(|&f| solid.faces.nth(f)).collect(),
             })
             .collect();
         solid
@@ -464,15 +467,17 @@ impl<'f> TopoReader<'f> {
         let (p, q) = (self.raw.vertices[start], self.raw.vertices[end]);
         let linear = Tolerance::default().linear;
         // Eine Freiformkurve mit einer Ecke an beiden Enden, die sich nur bis zur Genauigkeit
-        // der Datei schließt, wird genau geschlossen (beide Enden auf ihre Mitte); liegen ihre
-        // Enden weiter auseinander, liegt die Ecke nicht auf beiden Enden.
+        // der Datei schließt (oder so weit, wie das Heilen danach reicht), wird genau geschlossen
+        // (beide Enden auf ihre Mitte); liegen ihre Enden weiter auseinander, liegt die Ecke
+        // nicht auf beiden Enden.
         if let Curve::Nurbs(c) = &curve
             && curve.period().is_none()
             && p.distance(q) <= linear
         {
             let (a, b) = c.domain();
             let gap = c.point(a).distance(c.point(b));
-            if let Some(closed) = close_curve(c, self.tol) {
+            let heal_tol = self.res.units().heal_tol_mm();
+            if let Some(closed) = close_curve(c, self.tol).or_else(|| close_curve(c, heal_tol)) {
                 curve = Curve::nurbs(closed);
             } else if gap > self.tol.max(linear) {
                 return Err(Skip(tr!("step-r-vertex-off-edge", place = place(p))));
@@ -767,7 +772,8 @@ pub fn edge_params(
 /// Genauigkeit `tol_mm`: Bis `2 · tol_mm / Geschwindigkeit` (kleinste Länge je Parameter an den
 /// Randpunkten, Punkte näher als `10 · tol_mm` an einem Pol ausgenommen; mindestens
 /// [`PERIOD_SLACK`], höchstens [`MAX_PERIOD_SLACK`] der Periode) über eine Periode wird der
-/// Bereich auf genau eine Periode gekappt; darüber oder ohne Ausdehnung ist er kein Bereich.
+/// Bereich auf genau eine Periode gekappt; ein Rand ohne Umlauf darf bis unter zwei Perioden
+/// reichen. Darüber oder ohne Ausdehnung ist er kein Bereich.
 pub fn derive_patch_sensed(
     surface: &Surface,
     same_sense: bool,
@@ -837,6 +843,8 @@ fn derive_patch_impl(
     // Kleinste Länge je Parametereinheit an den Randpunkten, je periodischer Richtung.
     let mut speed = [f64::INFINITY; 2];
     let mut through_pole = false;
+    // Umläuft eine Schleife die Fläche in dieser Richtung oder überdeckt sie sich selbst?
+    let mut winds = [false; 2];
     for lp in loops {
         // Jede weitere Schleife beginnt neben dem schon bestimmten Bereich (Loch nahe der
         // Naht): ihr erster Wert wird um Vielfache der Periode an dessen Mitte gelegt.
@@ -902,6 +910,12 @@ fn derive_patch_impl(
                 }
             }
         }
+        if let (Some(a), Some(b)) = (track.first(), track.last()) {
+            for (k, d) in [b.0 - a.0, b.1 - a.1].into_iter().enumerate() {
+                winds[k] |= periods[k]
+                    .is_some_and(|per| !(d.abs() < 0.5 * per) || overlaps_itself(&track, k, per));
+            }
+        }
         for &(u, v, count_u, at_pole) in &track {
             for (k, x) in [u, v].into_iter().enumerate() {
                 if k == 0 && !count_u {
@@ -935,10 +949,16 @@ fn derive_patch_impl(
             let slack = (2.0 * tol_mm / speed[k]).clamp(PERIOD_SLACK * per, MAX_PERIOD_SLACK * per);
             // Über einen Pol hinweg darf `u` weiter reichen (geschlossene Schleife oben geprüft);
             // der Bereich ist dann genau eine Periode.
-            if !(hi[k] - lo[k] <= per + slack) && !(through_pole && k == 0) {
+            let over = !(hi[k] - lo[k] <= per + slack);
+            // Ein Rand, der die Fläche nicht umläuft und sich nicht überdeckt, darf abgerollt über eine Periode hinaus
+            // und wieder zurück laufen (schräg angeschnittener Ring); der Bereich ist dann wie
+            // im Kernel seine ganze Hülle. Knapp über einer Periode ist es ein ungenauer Umlauf.
+            let wide = (1.0 + MAX_PERIOD_SLACK) * per..2.0 * per;
+            let spread = over && !winds[k] && wide.contains(&(hi[k] - lo[k]));
+            if over && !spread && !(through_pole && k == 0) {
                 return Err(Skip(tr!("step-r-param-range-wraps")).into());
             }
-            if hi[k] - lo[k] > per {
+            if hi[k] - lo[k] > per && (!spread || (through_pole && k == 0)) {
                 hi[k] = lo[k] + per;
             }
             // Rundungsrauschen knapp unter einem Vielfachen der Periode bleibt dort (sonst läge
@@ -953,6 +973,50 @@ fn derive_patch_impl(
         u1: hi[0],
         v0: lo[1],
         v1: hi[1],
+    })
+}
+
+/// Überdeckt das Innere der abgerollten Schleife ihr um eine Periode `per` in Richtung `axis`
+/// verschobenes Bild? Dann läge die Fläche dort doppelt. Geprüft an den Punkten und Kantenmitten
+/// des Bildes, nur wenn die Schleife überhaupt weiter als eine Periode reicht.
+fn overlaps_itself(track: &Track, axis: usize, per: f64) -> bool {
+    let pts: Vec<[f64; 2]> = track.iter().map(|t| [t.0, t.1]).collect();
+    let (lo, hi) = pts
+        .iter()
+        .map(|p| p[axis])
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), x| {
+            (a.min(x), b.max(x))
+        });
+    if hi - lo <= per {
+        return false;
+    }
+    let edges = || (0..pts.len()).map(|i| (pts[i], pts[(i + 1) % pts.len()]));
+    let inside = |q: [f64; 2]| {
+        edges()
+            .filter(|(a, b)| {
+                (a[1] > q[1]) != (b[1] > q[1])
+                    && q[0] < a[0] + (q[1] - a[1]) * (b[0] - a[0]) / (b[1] - a[1])
+            })
+            .count()
+            % 2
+            == 1
+    };
+    // Auf ihrer Naht stößt die Schleife an ihr Bild; solche Punkte sagen nichts.
+    let on_rim = |q: [f64; 2]| {
+        edges().any(|(a, b)| {
+            let (d, r) = ([b[0] - a[0], b[1] - a[1]], [q[0] - a[0], q[1] - a[1]]);
+            let len2 = d[0] * d[0] + d[1] * d[1];
+            let t = ((r[0] * d[0] + r[1] * d[1]) / len2.max(f64::MIN_POSITIVE)).clamp(0.0, 1.0);
+            (r[0] - t * d[0]).hypot(r[1] - t * d[1]) <= 1e-7 * per
+        })
+    };
+    edges().any(|(a, b)| {
+        [a, [0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1])]]
+            .into_iter()
+            .any(|mut q| {
+                q[axis] += per;
+                inside(q) && !on_rim(q)
+            })
     })
 }
 
@@ -1113,7 +1177,7 @@ pub fn count_faces(file: &StepFile, items: &[u64]) -> Result<usize, Skip> {
 fn face_name(solid: &Solid, i: usize) -> String {
     match solid
         .faces
-        .get(Id::from_index(i))
+        .get(solid.faces.nth(i))
         .and_then(|f| f.tag.as_ref())
     {
         Some(t) => tr!("step-quoted", text = role_label(&t.role)),
@@ -1123,7 +1187,7 @@ fn face_name(solid: &Solid, i: usize) -> String {
 
 /// Ort der Kante mit dem Kernel-Index `i` (Mitte) für Meldungen.
 fn edge_place(solid: &Solid, i: usize) -> String {
-    match solid.edges.get(Id::from_index(i)) {
+    match solid.edges.get(solid.edges.nth(i)) {
         Some(e) => place(e.curve.point(0.5 * (e.t0 + e.t1))),
         None => "(?)".into(),
     }
@@ -1152,6 +1216,8 @@ fn invalid(solid: &Solid, e: &ValidationError) -> Skip {
             face = face_name(solid, f)
         ),
         V::HoleAcrossSeam(f) => tr!("step-r-hole-seam", face = face_name(solid, f)),
+        V::EdgeEnd(k) => tr!("step-r-edge-end", place = edge_place(solid, k)),
+        V::LoopLayout(f) => tr!("step-r-loop-layout", face = face_name(solid, f)),
     };
     Skip(tr!("step-r-body-invalid", why = why))
 }
@@ -1295,6 +1361,7 @@ fn shell_volumes(solid: &Solid) -> Result<ShellMesh, Skip> {
                 tr!("step-r-face-triangulate", face = face_name(solid, f))
             }
             MeshError::TooLarge => tr!("step-r-body-too-large"),
+            MeshError::Cancelled => e.to_string(),
         })
     })?;
     let mut shell_of = vec![0usize; solid.faces.len()];
@@ -2183,7 +2250,8 @@ fn check_edges(solid: &Solid, weld_tol: f64) -> Result<(), Skip> {
 /// Baut aus den Volumen-Einträgen `items` (`MANIFOLD_SOLID_BREP`, `BREP_WITH_VOIDS`; mehrere
 /// ergeben mehrere Schalen eines Körpers) einen geprüften Körper. Ablauf: Rohform lesen, Ecken
 /// zusammenziehen und Kanten paaren ([`crate::read::weld`]), Ecken auf Pole ziehen, entartete
-/// Kanten entfernen, Ecken auf den Schnitt ihrer Flächen nachziehen (P16), fehlende Nähte
+/// Kanten entfernen, Ecken auf den Schnitt ihrer Flächen nachziehen (P16), Kanten neben ihren
+/// Flächen heilen ([`crate::read::heal`]), fehlende Nähte
 /// einfügen ([`crate::read::seam`]), Pole prüfen, je Fläche äußerer Rand und Parameterbereich,
 /// ungenutzte Kanten und Ecken entfernen, jede Kante genau zweimal benutzt (sonst Lücke oder
 /// offene Kante); dann `validate`, Schleifen je Fläche, Außenrichtung je Schale über ihr
@@ -2216,6 +2284,7 @@ pub fn build_solid(
     seam::split_at_poles(&mut raw, tol);
     seam::drop_degenerate(&mut raw, tol)?;
     weld::tighten_vertices(&mut raw, tol);
+    let healed = heal::heal(&mut raw, tol, units.stated_tol_mm(), units.heal_tol_mm());
     stop()?;
     seam::insert_seams(&mut raw, tol)?;
     seam::check_poles(&raw, tol)?;
@@ -2234,7 +2303,17 @@ pub fn build_solid(
     stop()?;
     // Erst prüfen, dann vernetzen: Das Netz für das Volumen setzt gültige Topologie voraus. Die
     // Prüfung am Ende (nach dem Umdrehen) verlangt der Ablauf des Plans; sie ist billig.
-    validate(&solid).map_err(|e| invalid(&solid, &e))?;
+    if let Err(e) = validate(&solid) {
+        // Dafür haben die eigenen Prüfungen unten genauere Meldungen.
+        if matches!(
+            e,
+            ValidationError::EdgeEnd(_) | ValidationError::LoopLayout(_)
+        ) {
+            check_face_loops(&solid)?;
+            check_edges(&solid, tol)?;
+        }
+        return Err(invalid(&solid, &e));
+    }
     check_face_loops(&solid)?;
     check_open_seams(&solid)?;
     stop()?;
@@ -2243,6 +2322,9 @@ pub fn build_solid(
     check_edges(&solid, tol)?;
     validate(&solid).map_err(|e| invalid(&solid, &e))?;
     let mut warnings = Vec::new();
+    if let Some(h) = healed.filter(|h| h.edges > 0) {
+        warnings.push(heal::healed_warning(&h));
+    }
     if units.uncertainty_mm.is_none() {
         warnings.push(weld::unknown_accuracy_warning(tol));
     } else if units.is_coarse() {

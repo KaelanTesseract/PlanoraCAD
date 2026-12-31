@@ -11,9 +11,12 @@ use std::collections::HashSet;
 
 use crate::combine::body_bounds;
 use crate::compute::{checked, input_sketch};
-use crate::error::FeatureError;
+use crate::error::{FeatureError, HoleFault};
 use crate::extrude_options::Participants;
-use crate::hole::{HoleEdge, HoleExtent, HoleFeature, HoleKey, HolePlacement, HolePoint, HoleTap};
+use crate::hole::{
+    HoleEdge, HoleExtent, HoleFeature, HoleKey, HolePlacement, HolePoint, HoleTap, KeptPoint,
+    MAX_HOLE_POINTS,
+};
 use crate::hole_profile::{HoleProfile, HoleShape, HoleZone, ProfileInput, hole_profile};
 use crate::hole_target::{Floor, OVERLONG, Target, resolve_target};
 use crate::model::{BodyRef, Document, FeatureId, FeatureKind};
@@ -22,7 +25,7 @@ use crate::planes::{
     PARALLEL_SIN, PlaneBase, base_turn_normal, resolve_plane_base, resolve_point,
     sketch_turn_normal,
 };
-use crate::points::{center, straight_edge};
+use crate::points::{center, curve_center, straight_edge};
 use crate::refs::{EdgeRef, FaceRef, first_face, resolve_edge, resolve_face};
 use crate::ucs::face_normal;
 
@@ -59,7 +62,11 @@ pub(crate) struct Drills {
     /// In der Reihenfolge der Auswahl.
     pub all: Vec<Drill>,
     /// So viele gewählte Skizzenpunkte gibt es nicht mehr.
-    pub missing: usize,
+    pub lost: Lost,
+}
+
+pub(crate) fn fault(kind: HoleFault, text: String) -> FeatureError {
+    FeatureError::Hole(kind, text)
 }
 
 pub(crate) fn invalid(text: String) -> FeatureError {
@@ -108,13 +115,13 @@ fn placed(
     solids: &[&Solid],
     tol: &Tolerance,
     home: &Home,
-) -> Result<(Vec<Placed>, Option<Target>, usize), FeatureError> {
+) -> Result<(Vec<Placed>, Option<Target>, Lost), FeatureError> {
     h.check()?;
     let target = match &h.extent {
         HoleExtent::To { target } => Some(resolve_target(doc, target, solids, tol, home)?),
         _ => None,
     };
-    let (starts, missing) = starts(doc, &h.placement, solids, tol)?;
+    let (starts, lost) = starts(doc, h, solids, tol)?;
     let all = starts
         .into_iter()
         .map(|s| {
@@ -143,7 +150,7 @@ fn placed(
             })
         })
         .collect::<Result<_, FeatureError>>()?;
-    Ok((all, target, missing))
+    Ok((all, target, lost))
 }
 
 /// Ansatzpunkt einer Bohrung; `x` liegt in der Platzierungsebene, `normal` ist ihre Normale.
@@ -154,15 +161,24 @@ struct Start {
     normal: DVec3,
 }
 
-/// Die Ansatzpunkte und die Zahl der gewählten Skizzenpunkte, die es nicht mehr gibt. Fehlen alle,
-/// ist das ein Fehler.
+/// Gewählte Skizzenpunkte, die es nicht mehr gibt.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Lost {
+    /// Ohne gemerkte Lage: Ihre Bohrung fehlt.
+    pub missing: usize,
+    /// Mit gemerkter Lage: Ihre Bohrung bleibt dort stehen ([`HoleFeature::kept`]).
+    pub kept: usize,
+}
+
+/// Die Ansatzpunkte und die Zahl der gewählten Skizzenpunkte, die es nicht mehr gibt. Bleibt keine
+/// Bohrung übrig, ist das ein Fehler.
 fn starts(
     doc: &Document,
-    placement: &HolePlacement,
+    h: &HoleFeature,
     solids: &[&Solid],
     tol: &Tolerance,
-) -> Result<(Vec<Start>, usize), FeatureError> {
-    let points = match placement {
+) -> Result<(Vec<Start>, Lost), FeatureError> {
+    let points = match &h.placement {
         HolePlacement::AtPoint {
             plane,
             point,
@@ -176,15 +192,22 @@ fn starts(
                 x: f.x,
                 normal: base_turn_normal(doc, plane, &f, solids, tol),
             };
-            return Ok((vec![start], 0));
+            return Ok((vec![start], Lost::default()));
         }
         HolePlacement::FromSketch(points) => points,
     };
     if points.is_empty() {
         return Err(invalid(tr!("hole-error-no-point")));
     }
+    if points.len() > MAX_HOLE_POINTS {
+        return Err(invalid(tr!(
+            "hole-error-too-many-points",
+            n = points.len().to_string(),
+            max = MAX_HOLE_POINTS.to_string()
+        )));
+    }
     let mut out = Vec::with_capacity(points.len());
-    let mut missing = 0;
+    let mut lost = Lost::default();
     let mut seen = HashSet::with_capacity(points.len());
     for (sketch, point) in points {
         // Derselbe Punkt zweimal gewählt gibt eine Bohrung.
@@ -192,9 +215,17 @@ fn starts(
             continue;
         }
         let sk = input_sketch(doc, *sketch)?;
-        let Ok(p) = sk.point_xyz(*point) else {
-            missing += 1;
-            continue;
+        let p = match sk.point_xyz(*point) {
+            Ok(p) => p,
+            Err(_) => {
+                let place = |k: &&KeptPoint| (k.sketch, k.point) == (*sketch, *point);
+                let Some(k) = h.kept.iter().find(place) else {
+                    lost.missing += 1;
+                    continue;
+                };
+                lost.kept += 1;
+                k.at
+            }
         };
         let f = sk.frame();
         out.push(Start {
@@ -210,7 +241,7 @@ fn starts(
     if out.is_empty() {
         return Err(invalid(tr!("feature-plane-point-missing")));
     }
-    Ok((out, missing))
+    Ok((out, lost))
 }
 
 /// Punkt „An Punkt“ in Koordinaten der Platzierungsebene `plane` mit dem Rahmen `f`. Jede
@@ -300,6 +331,29 @@ pub fn hole_edge_at(
     })
 }
 
+/// Fußpunkte des Punkts `at` (Welt, in der Platzierungsebene) auf den Bezugskanten `edges`: dort
+/// endet die Maßlinie jedes Abstands. `None` für eine Kante, die sich nicht auflösen lässt.
+pub fn hole_edge_feet(
+    doc: &Document,
+    plane: &PlaneBase,
+    at: DVec3,
+    edges: &[HoleEdge],
+    visible: &[BodyRef],
+) -> Vec<Option<DVec3>> {
+    let solids: Vec<&Solid> = visible.iter().filter_map(|r| doc.body(*r)).collect();
+    let tol = &doc.kernel.tolerance;
+    let Ok(f) = resolve_plane_base(doc, plane, &solids, tol) else {
+        return vec![None; edges.len()];
+    };
+    let p = flat(&f, at - f.origin);
+    let foot = |e: &HoleEdge| {
+        let (n, c) = edge_line(plane, &f, &e.edge, &solids, tol).ok()?;
+        let q = p - n * (n.dot(p) - c);
+        Some(f.point(q.x, q.y, 0.0))
+    };
+    edges.iter().map(foot).collect()
+}
+
 /// Gerade n·q = c einer Bezugskante in der Platzierungsebene; `n` hat die Länge 1 und zeigt zur
 /// Innenseite (Regel bei [`hole_edge_at`]).
 fn edge_line(
@@ -364,13 +418,10 @@ fn edge_mid(e: &EdgeRef, solids: &[&Solid], tol: &Tolerance) -> Result<DVec3, Fe
     let found = resolve_edge(solids, e, tol)?;
     let solid = solids[found.body];
     let edge = &solid.edges[found.edge];
-    match &edge.curve {
-        Curve::Line { .. } => {
-            Ok((solid.vertices[edge.start].point + solid.vertices[edge.end].point) / 2.0)
-        }
-        Curve::Circle { frame, .. } | Curve::Ellipse { frame, .. } => Ok(frame.origin),
-        Curve::Nurbs(_) => Err(invalid(tr!("hole-error-edge-mid"))),
+    if let Curve::Line { .. } = edge.curve {
+        return Ok((solid.vertices[edge.start].point + solid.vertices[edge.end].point) / 2.0);
     }
+    curve_center(&edge.curve).ok_or_else(|| invalid(tr!("hole-error-edge-mid")))
 }
 
 /// Hülle des bewegten Quaders `b`.
@@ -652,7 +703,7 @@ fn tool_to(kernel: &AnalyticKernel, drill: &Drill, floor: &Floor) -> Result<Soli
             .map_err(|e| FeatureError::Kernel(e.to_string())),
         (Some(one), None) | (None, Some(one)) => Ok(one),
         // Das Ziel liegt vor der Platzierungsebene, `nearest` hat das schon abgewiesen.
-        (None, None) => Err(invalid(tr!("hole-error-target-at-start"))),
+        (None, None) => Err(fault(HoleFault::Target, tr!("hole-error-target-at-start"))),
     }
 }
 
@@ -748,7 +799,7 @@ pub(crate) fn drills_for(
     home: &Home,
 ) -> Result<Drills, FeatureError> {
     let solids: Vec<&Solid> = visible.iter().filter_map(|r| doc.body(*r)).collect();
-    let (all, target, missing) = placed(doc, h, &solids, &kernel.tolerance, home)?;
+    let (all, target, lost) = placed(doc, h, &solids, &kernel.tolerance, home)?;
     let bounds_of = |s: &Solid| {
         let bounds = body_bounds(doc, s);
         let at = if home.is_original() {
@@ -824,7 +875,7 @@ pub(crate) fn drills_for(
             floor,
         });
     }
-    Ok(Drills { all: out, missing })
+    Ok(Drills { all: out, lost })
 }
 
 #[cfg(test)]

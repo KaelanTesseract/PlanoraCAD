@@ -711,6 +711,17 @@ impl ProjectsWindow {
     /// einer Kachel noch ihr Ergebnis?): das ist strenger als „der Arbeiter ist beschäftigt“ und
     /// verpasst kein ungelesenes Ergebnis.
     fn collect(&mut self) {
+        // Die offene Ansicht hat ein Bild geschrieben: Was die Kachel bisher zeigt, ist überholt
+        // (etwa „zu aufwendig“); der Arbeiter liest die neue Datei.
+        for dir in crate::thumbnail_cache::take_written(self.repaint.as_ref()) {
+            if let Some(s) = self.slots.get_mut(&dir)
+                && !matches!(s.thumb, None | Some(Thumb::Image(_)))
+            {
+                s.thumb = None;
+                self.last_queue = Default::default();
+                self.queue_dirty = true;
+            }
+        }
         let Some(w) = &self.worker else { return };
         let now = Instant::now();
         let results = w.poll();
@@ -961,7 +972,7 @@ impl ProjectsWindow {
             _ => String::new(),
         };
         let mut acts = Vec::new();
-        let (mut open, mut refresh) = (true, false);
+        let (mut open, mut refresh, mut esc) = (true, false, false);
         let response = Dialog::new(title(), DialogSize::File)
             .dock_key("projects")
             .id(egui::Id::unique(WINDOW_ID))
@@ -969,7 +980,11 @@ impl ProjectsWindow {
             .open(&mut open)
             .show_with_footer(
                 ctx,
-                |ui| self.body(ui, &frame, &mut acts),
+                |ui| {
+                    // Bei offener Rückfrage gehört Esc ihr.
+                    esc |= !frame.locked && crate::window_escape::pressed(ui);
+                    self.body(ui, &frame, &mut acts);
+                },
                 // Bei offener Rückfrage ist das ganze Fenster gesperrt (wie früher das Feld):
                 // gesperrte Knöpfe nehmen auch keinen Tastaturfokus und kein Enter an.
                 |ui| {
@@ -1007,6 +1022,15 @@ impl ProjectsWindow {
         }
         if refresh {
             self.ui.invalidate();
+        }
+        // Esc wie „Abbrechen“ im Fenster davor („Neues Projekt“, „Umbenennen“ …), sonst wie das
+        // Schließkreuz.
+        if esc {
+            if actions::dialog_open(&self.ui) {
+                self.ui.close_dialogs();
+            } else {
+                open = false;
+            }
         }
         if !open {
             self.ui.close_dialogs();

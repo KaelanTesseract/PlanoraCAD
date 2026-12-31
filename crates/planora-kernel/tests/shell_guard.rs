@@ -14,8 +14,9 @@ fn cylinder() -> Solid {
     extrude_at(ProfileLoop::circle(DVec2::ZERO, 10.0), 0.0, 20.0)
 }
 
+/// Eine Freiformfläche in Form eines Zylinders wird wie er versetzt.
 #[test]
-fn freeform_face_is_refused() {
+fn a_freeform_cylinder_is_shelled() {
     let mut s = cylinder();
     let (id, _) = s
         .faces
@@ -23,37 +24,25 @@ fn freeform_face_is_refused() {
         .find(|(_, f)| matches!(f.surface, Surface::Cylinder { .. }))
         .unwrap();
     s.faces[id].surface = common::nurbs_cylinder_surface(DVec3::ZERO, 10.0, 20.0);
-    assert_eq!(
-        shell(&s, &inside(&[], 2.0)).unwrap_err(),
-        FaceOpError::Freeform(id)
-    );
+    let got = shell(&s, &inside(&[], 2.0)).unwrap();
+    let want = std::f64::consts::PI * (100.0 * 20.0 - 64.0 * 16.0);
+    assert!((volume(&got[0]) - want).abs() < 5e-3, "{}", volume(&got[0]));
 }
 
-/// Ungleichmäßig gestreckte Zylinder und Kegel haben elliptische Flächen: Die Schale nennt die
-/// Fläche, auch wenn sie geöffnet würde oder nur neben einer geöffneten liegt.
+/// Eine ovale Kegelspitze hat keine Richtung: Meldung, solange der Mantel versetzt würde.
 #[test]
-fn elliptic_faces_are_refused_by_name() {
+fn an_oval_cone_tip_is_refused() {
     let cone = primitives::make_cone(10.0, 20.0, &Tolerance::default()).unwrap();
-    for (s, kind) in [
-        (cylinder(), SurfaceKind::EllipticCylinder),
-        (cone, SurfaceKind::EllipticCone),
-    ] {
-        let s = s.scaled(DVec3::ZERO, v3(2.0, 1.0, 1.0)).unwrap();
-        let side = s
-            .faces
-            .iter()
-            .find(|(_, f)| f.surface.kind() == kind)
-            .unwrap()
-            .0;
-        let base = face_at(&s, DVec3::ZERO, -DVec3::Z);
-        let name = boolean::surface_label(boolean::surface_name(&s.faces[side].surface));
-        for removed in [vec![], vec![base], vec![side]] {
-            for wall in [ShellWall::Inside(1.0), ShellWall::Outside(1.0)] {
-                match shell(&s, &request(&removed, wall)).unwrap_err() {
-                    FaceOpError::Unsupported(msg) => assert!(msg.contains(&name), "{msg}"),
-                    e => panic!("{e:?}"),
-                }
-            }
+    let s = cone.scaled(DVec3::ZERO, v3(2.0, 1.0, 1.0)).unwrap();
+    let base = face_at(&s, DVec3::ZERO, -DVec3::Z);
+    for removed in [vec![], vec![base]] {
+        for wall in [ShellWall::Inside(1.0), ShellWall::Outside(1.0)] {
+            let got = shell(&s, &request(&removed, wall));
+            let clear = matches!(
+                got,
+                Err(FaceOpError::Unsupported(_) | FaceOpError::Topology)
+            );
+            assert!(clear, "{:?}", got.map(|b| volume(&b[0])));
         }
     }
 }
@@ -79,11 +68,12 @@ fn oblique_cylinder() -> Solid {
     minus(&cylinder(), &half)
 }
 
+/// Früher abgelehnt: Die schräge Kante ist eine Ellipse. Volumen: `shell_free`.
 #[test]
-fn round_corner_needs_straight_or_circular_edges() {
+fn round_corner_follows_an_elliptic_edge() {
     let s = oblique_cylinder();
-    let r = request(&[], ShellWall::Outside(2.0));
-    assert_eq!(shell(&s, &round(r)).unwrap_err(), FaceOpError::RoundEdge);
+    let got = shell(&s, &round(request(&[], ShellWall::Outside(2.0)))).unwrap();
+    assert_eq!(got[0].faces.len(), 8);
 }
 
 /// Gedreht und weit vom Ursprung kommt dasselbe heraus.

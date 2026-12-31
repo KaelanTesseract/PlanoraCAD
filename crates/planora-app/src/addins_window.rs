@@ -138,6 +138,11 @@ pub enum AddinsTab {
 
 /// Id des Fensters (auch abgedockt).
 const WINDOW_ID: &str = "planora_addins_window";
+
+/// Kennung des Fensters.
+pub(crate) fn window_id() -> egui::Id {
+    egui::Id::unique(WINDOW_ID)
+}
 /// Breite der Liste links.
 pub const LIST_W: f32 = 320.0;
 /// Höhe von Liste und Details (darüber rollen beide).
@@ -280,7 +285,7 @@ impl AddinsWindow {
         self.symbols
             .map
             .get(name)
-            .and_then(|(_, t)| t.as_ref().map(|t| t.id()))
+            .and_then(|(_, t)| t.as_ref().map(|t| t.texture.id()))
     }
 
     pub fn close(&mut self) {
@@ -360,7 +365,7 @@ impl AddinsWindow {
             ws.plugins.catalog.request(fetch, now_unix(), false);
         }
         let locked = ws.prompt.is_some();
-        let (mut open, mut close) = (true, false);
+        let (mut open, mut close, mut esc) = (true, false, false);
         // Eine gewählte Kategorie, die der geladene Katalog nicht (mehr) hat, wird zu „Alle“.
         if let (Some(c), CatalogState::Ready { entries, .. }) =
             (&self.category, ws.plugins.catalog.state())
@@ -398,7 +403,7 @@ impl AddinsWindow {
         let mut toggles = BTreeMap::new();
         let response = Dialog::new(title(), DialogSize::File)
             .dock_key("addins")
-            .id(egui::Id::unique(WINDOW_ID))
+            .id(window_id())
             .center_on_open()
             .open(&mut open)
             .show_with_footer(
@@ -407,6 +412,7 @@ impl AddinsWindow {
                     // Abgedockt kann dieser Teil in einem Bild mehrmals laufen: es gilt der letzte.
                     let mut actions = Vec::new();
                     toggles.clear();
+                    esc |= !locked && crate::window_escape::pressed_for(ui, window_id());
                     ui.add_enabled_ui(!locked, |ui| {
                         show_tabs(ui, tab, &mut actions);
                         ui.add_space(theme::SPACE_2);
@@ -490,6 +496,16 @@ impl AddinsWindow {
         if !locked {
             for action in actions {
                 self.apply(ws, action);
+            }
+        }
+        // Esc: erst die offene Auswahl, dann ein laufender Download, dann das Fenster.
+        if esc {
+            if choosing {
+                body_action = ChooserAction::Cancel;
+            } else if ws.plugins.is_fetching() {
+                ws.plugins.cancel_fetch();
+            } else {
+                close = true;
             }
         }
         for action in [body_action, footer_action] {
@@ -1284,7 +1300,7 @@ struct CatalogView<'a> {
 #[derive(Default)]
 struct SymbolCache {
     stamp: Option<u64>,
-    map: BTreeMap<String, (u64, Option<egui::TextureHandle>)>,
+    map: BTreeMap<String, (u64, Option<SymbolImage>)>,
 }
 
 impl SymbolCache {
@@ -1294,6 +1310,29 @@ impl SymbolCache {
             self.stamp = Some(stamp);
         }
     }
+}
+
+/// Ein gelesenes Symbol und seine mittlere Farbe (danach richtet sich der Grund dahinter).
+#[derive(Clone)]
+struct SymbolImage {
+    texture: egui::TextureHandle,
+    color: egui::Color32,
+}
+
+/// Mindestabstand (Kontrast) der mittleren Farbe eines Symbols zum Fenster; darunter bekommt es
+/// einen eigenen Grund.
+const SYMBOL_CONTRAST: f32 = 2.5;
+
+/// Der Grund hinter einem Symbol mit der mittleren Farbe `color` auf dem Fenstergrund `panel`:
+/// `None`, wenn es sich dort gut abhebt, sonst ein neutrales helles oder dunkles Grau, je
+/// nachdem, worauf es besser zu sehen ist.
+pub fn symbol_ground(color: egui::Color32, panel: egui::Color32) -> Option<egui::Color32> {
+    if theme::contrast_ratio(color, panel) >= SYMBOL_CONTRAST {
+        return None;
+    }
+    let (light, dark) = (theme::SYMBOL_GROUND_LIGHT, theme::SYMBOL_GROUND_DARK);
+    let better = theme::contrast_ratio(color, light) >= theme::contrast_ratio(color, dark);
+    Some(if better { light } else { dark })
 }
 
 /// Die Reiter „Installiert“ und „Katalog“.
@@ -1669,7 +1708,12 @@ fn show_symbol(ui: &mut egui::Ui, e: &CatalogEntry, symbols: &Symbols, cache: &m
         .and_then(|(name, symbol)| symbol_texture(ui.ctx(), cache, name, symbol));
     match texture {
         Some(t) => {
-            ui.add(egui::Image::new(&t).fit_to_exact_size(egui::vec2(SYMBOL_SIZE, SYMBOL_SIZE)));
+            let size = egui::vec2(SYMBOL_SIZE, SYMBOL_SIZE);
+            let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+            if let Some(ground) = symbol_ground(t.color, ui.visuals().window_fill) {
+                ui.painter().rect_filled(rect.expand(2.0), 4.0, ground);
+            }
+            egui::Image::new(&t.texture).paint_at(ui, rect);
         }
         None => default_symbol(ui),
     }
@@ -1706,7 +1750,7 @@ fn symbol_texture(
     cache: &mut SymbolCache,
     name: &str,
     symbol: &Symbol,
-) -> Option<egui::TextureHandle> {
+) -> Option<SymbolImage> {
     let (hash, bytes) = (symbol.hash, symbol.bytes.as_slice());
     if let Some((cached, texture)) = cache.map.get(name)
         && *cached == hash
@@ -1716,12 +1760,13 @@ fn symbol_texture(
     let texture = if bytes.len() as u64 > MAX_SYMBOL_BYTES {
         None
     } else {
-        decode_symbol(bytes).map(|image| {
-            ctx.load_texture(
+        decode_symbol(bytes).map(|image| SymbolImage {
+            color: theme::mean_color(&image),
+            texture: ctx.load_texture(
                 format!("katalog-symbol-{name}"),
                 image,
                 egui::TextureOptions::LINEAR,
-            )
+            ),
         })
     };
     cache.map.insert(name.to_string(), (hash, texture.clone()));

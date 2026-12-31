@@ -17,9 +17,9 @@ use planora_app::state::{AppState, StandardPlane};
 use planora_feature::planes::PlaneBase;
 use planora_feature::{FeatureKind, SectionDef};
 use planora_kernel::boolean::BoolOp;
-use planora_kernel::{Curve, Profile, ProfileLoop, extrude};
+use planora_kernel::{Curve, Profile, ProfileLoop, Segment, revolve_about_line};
 use planora_math::nurbs::NurbsCurve;
-use planora_math::{DVec3, Frame, PI, TAU};
+use planora_math::{DVec2, DVec3, Frame, PI, TAU};
 use planora_measure::{Element, SectionContour, section_polylines_for_tests};
 use planora_project::config::MeasureConfig;
 use std::sync::Arc;
@@ -286,8 +286,8 @@ fn measure_hover_does_not_rediscretize_the_section() {
 
 #[test]
 fn no_pick_for_partial_body_without_edges() {
-    // Zylinder R 10 aus einem Freiformkreis: der Kernel schneidet die Mantelfläche nicht, die
-    // Teilkontur hat keine Kanten.
+    // Drehkörper mit Freiformmantel, der die Ebene z = 10 an einem Wendepunkt ringsum berührt: Der
+    // Kernel schneidet ihn dort nicht, die Teilkontur hat keine Kanten.
     let mut s = AppState::new();
     s.document
         .add_feature(
@@ -302,13 +302,39 @@ fn no_pick_for_partial_body_without_edges() {
     s.refresh();
     look_from_above(&mut s);
     let tol = s.kernel.tolerance;
-    let circle =
-        NurbsCurve::elliptic_arc(DVec3::ZERO, DVec3::X * 10.0, DVec3::Y * 10.0, 0.0, TAU).unwrap();
+    let side = [(10.0, 0.0), (12.0, 20.0), (14.0, 0.0), (10.0, 20.0)];
+    let side = NurbsCurve::new(
+        3,
+        vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+        side.map(|(r, z)| DVec3::new(r, z, 0.0)).to_vec(),
+        vec![1.0; 4],
+    )
+    .unwrap();
+    let line = |x: f64, y: f64| Segment::Line {
+        to: DVec2::new(x, y),
+    };
     let profile = Profile {
-        outer: ProfileLoop::nurbs_loop(circle).unwrap(),
+        outer: ProfileLoop {
+            start: DVec2::ZERO,
+            segments: vec![
+                line(10.0, 0.0),
+                Segment::Nurbs {
+                    curve: Arc::new(side),
+                },
+                line(0.0, 20.0),
+                line(0.0, 0.0),
+            ],
+        },
         holes: vec![],
     };
-    s.bodies[0].solid = std::sync::Arc::new(extrude(&profile, &Frame::WORLD, 20.0, &tol).unwrap());
+    let upright = Frame {
+        origin: DVec3::ZERO,
+        x: DVec3::X,
+        y: DVec3::Z,
+        z: -DVec3::Y,
+    };
+    let turned = revolve_about_line(&profile, DVec2::ZERO, DVec2::Y, &upright, 0.0, TAU, &tol);
+    s.bodies[0].solid = Arc::new(turned.unwrap());
     s.bodies_revision += 1;
     s.document.add_section(xy(10.0));
     section_cache::update_view(&mut s, Instant::now());

@@ -560,6 +560,7 @@ impl Rig {
 
     /// Text `t` im Fenster „STEP importieren“ des aktiven Tabs.
     fn in_dialog(&mut self, t: &str) -> Rect {
+        common::wait_for_drives();
         let seen = self.settle();
         let rect = self
             .ws()

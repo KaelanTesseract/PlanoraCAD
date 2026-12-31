@@ -5,6 +5,7 @@
 use super::error::FaceOpError;
 use crate::boolean::face_box as bbox;
 use crate::boolean::{Containment, FaceGeom, Seg, face_geom, face_probe_point, point_in_face};
+use crate::elliptic::unsupported;
 use crate::geometry::Surface;
 use crate::ids::Id;
 use crate::primitives::make_torus;
@@ -154,6 +155,51 @@ fn cone(
     lathe(&[tip, DVec2::new(rim, end), base], frame, tol)
 }
 
+/// Bringt die Koordinaten eines Rahmens in den Raum.
+fn placement(frame: &Frame) -> DMat4 {
+    DMat4::from_cols(
+        frame.x.extend(0.0),
+        frame.y.extend(0.0),
+        frame.z.extend(0.0),
+        frame.origin.extend(1.0),
+    )
+}
+
+/// Ovaler Zylinder oder Kegel: der runde Körper in den Koordinaten der Fläche, entlang der kleinen
+/// Halbachse gestaucht. Seine Wand ist wieder genau oval.
+fn oval(s: &Surface, side: DVec3, room: &Room, tol: &Tolerance) -> Result<Solid, FaceOpError> {
+    let (frame, ratio) = (s.frame(), s.axis_ratio());
+    let squeeze = DVec3::new(1.0, ratio, 1.0);
+    let room = Room {
+        center: frame.to_local(room.center) / squeeze,
+        reach: room.reach / ratio,
+    };
+    let axis = Frame {
+        origin: DVec3::ZERO,
+        x: DVec3::X,
+        y: DVec3::Y,
+        z: DVec3::Z,
+    };
+    let round = match s.round_counterpart() {
+        Some(Surface::Cylinder { radius, .. }) => extruded(
+            ProfileLoop::circle(DVec2::ZERO, radius),
+            &axis,
+            room.span(DVec3::ZERO, DVec3::Z),
+            tol,
+        )
+        .map_err(failed)?,
+        Some(Surface::Cone { radius, slope, .. }) => {
+            let side = frame.to_local(side) / squeeze;
+            cone(&axis, (radius, slope), side, &room, tol)?
+        }
+        _ => return Err(FaceOpError::Unsupported(unsupported(s))),
+    };
+    round
+        .stretched(&DMat4::from_scale(squeeze), tol)
+        .and_then(|flat| flat.transformed(&placement(frame)))
+        .map_err(failed)
+}
+
 /// Voller Grundkörper zu einer Fläche.
 fn from_face(
     solid: &Solid,
@@ -201,18 +247,14 @@ fn from_face(
             major,
             minor,
         } if major > minor => {
-            let at = DMat4::from_cols(
-                frame.x.extend(0.0),
-                frame.y.extend(0.0),
-                frame.z.extend(0.0),
-                frame.origin.extend(1.0),
-            );
+            let at = placement(frame);
             make_torus(*major, *minor).transformed(&at).map_err(failed)
         }
-        Surface::Torus { .. }
-        | Surface::EllipticCylinder { .. }
-        | Surface::EllipticCone { .. }
-        | Surface::Nurbs(_) => Err(freeform()),
+        Surface::EllipticCylinder { .. } | Surface::EllipticCone { .. } => {
+            let side = face_probe_point(solid, face, tol).ok_or_else(freeform)?;
+            oval(&f.surface, side, room, tol)
+        }
+        Surface::Torus { .. } | Surface::Nurbs(_) => Err(freeform()),
     }
 }
 
@@ -371,6 +413,32 @@ impl<'a> Cutter<'a> {
     }
 }
 
+impl Cutter<'_> {
+    /// Die gewählte Freiformfläche. Aus ihr lässt sich kein Hilfskörper bilden.
+    pub(super) fn free_face(&self) -> Option<FaceGeom> {
+        let Cutter::Face { solid, face } = self else {
+            return None;
+        };
+        let f = solid.faces.get(*face)?;
+        matches!(f.surface, Surface::Nurbs(_)).then(|| face_geom(solid, *face))
+    }
+}
+
+/// Um diese Länge verlängert reicht eine Fläche nahe `solid` in gerader Richtung durch ihn.
+pub(super) fn reach_past(solid: &Solid, sheet: &FaceGeom, tol: &Tolerance) -> f64 {
+    let room = Room::around(solid, tol);
+    let (lo, hi) = bbox(sheet, tol);
+    2.0 * room.reach + room.center.distance((lo + hi) / 2.0) + (hi - lo).length()
+}
+
+/// Marke der Schnittflächen eines Freiformwerkzeugs, wie sie [`clear_marks`] hinterlässt.
+pub(super) fn cut_tag() -> FaceTag {
+    FaceTag {
+        origin: 0,
+        role: CUT_ROLE.to_owned(),
+    }
+}
+
 impl Filled<'_> {
     /// Liegt das Stück ganz in der gewählten Werkzeugfläche (ohne Verlängerung)?
     pub(super) fn covers(&self, s: &Seg, tol: &Tolerance) -> bool {
@@ -412,9 +480,12 @@ impl Filled<'_> {
             let inside = |p: DVec3| point_in_face(&tool, p, tol) != Containment::Outside;
             let cut = face_geom(piece, id);
             // Ein Rand des Werkzeugs mitten im Schnitt heißt: Dort hat es ein Loch.
-            let gap = tool.loops.iter().flatten().any(|s| {
-                (0..=8).any(|i| {
-                    point_in_face(&cut, s.at(f64::from(i) / 8.0), tol) == Containment::Inside
+            // Eine Naht zählt nicht; sie liegt nicht immer dort, wo der Hilfskörper seine hat.
+            let gap = tool.loops.iter().any(|ring| {
+                ring.iter().filter(|s| !is_seam(s, ring, tol)).any(|s| {
+                    (0..=8).any(|i| {
+                        point_in_face(&cut, s.at(f64::from(i) / 8.0), tol) == Containment::Inside
+                    })
                 })
             });
             !gap && cut
@@ -425,6 +496,15 @@ impl Filled<'_> {
                 && face_probe_point(piece, id, tol).is_some_and(inside)
         })
     }
+}
+
+/// Läuft der Rand dieselbe Strecke auch zurück?
+fn is_seam(s: &Seg, ring: &[Seg], tol: &Tolerance) -> bool {
+    let ends = [0.0, 0.25, 0.75, 1.0];
+    ring.iter().any(|o| {
+        ends.iter()
+            .all(|&f| s.at(f).distance(o.at(1.0 - f)) <= tol.linear)
+    })
 }
 
 /// Ersetzt die Rechenmarken im Ergebnis durch gewöhnliche Marken ohne Herkunft.

@@ -213,6 +213,41 @@ fn fillet_window_marks_edges_and_keeps_model_selection() {
     );
 }
 
+/// Verrunden/Fase, gemessen 2026-12-30: Ein einfacher Klick nimmt eine Kante dazu, ein zweiter
+/// nimmt sie heraus; ein Klick ins Leere ändert nichts.
+#[test]
+fn fillet_plain_clicks_toggle_edges() {
+    let mut view = View::new();
+    let mut s = model();
+    s.edge_picking = true;
+    view.frame(&mut s, NONE, vec![]);
+    let mid = |s: &AppState, a: DVec3, b: DVec3| {
+        let q = s
+            .camera()
+            .project(((a + b) / 2.0).as_vec3(), VIEW)
+            .expect("im Bild");
+        pos2(q.x, q.y)
+    };
+    let eye = s.camera().eye();
+    let near = |v: f32| if v > 50.0 { 100.0 } else { 0.0 };
+    let (x, y) = (near(eye.x), near(eye.y));
+    // Zwei sichtbare Kanten der Deckfläche an der vordersten Ecke.
+    let corner = DVec3::new(x, y, 100.0);
+    let a = mid(&s, corner, DVec3::new(100.0 - x, y, 100.0));
+    let b = mid(&s, corner, DVec3::new(x, 100.0 - y, 100.0));
+    let mut click = |s: &mut AppState, p: Pos2| {
+        view.drag(s, NONE, p, p);
+        s.marked_edges.clone()
+    };
+    let first = click(&mut s, a);
+    assert_eq!(first.len(), 1);
+    let two = click(&mut s, b);
+    assert_eq!(two.len(), 2, "ohne Umschalt dazu");
+    assert_eq!(two[0], first[0]);
+    assert_eq!(click(&mut s, pos2(5.0, 400.0)), two, "ins Leere");
+    assert_eq!(click(&mut s, a), vec![two[1]], "zweiter Klick: heraus");
+}
+
 /// Umschalt+Fenster nimmt Kanten zur Markierung dazu, Strg+Fenster schaltet sie um.
 #[test]
 fn fillet_shift_window_adds_edges() {
@@ -256,7 +291,7 @@ fn fillet_shift_window_adds_edges() {
         .iter()
         .find(|e| !at_corner.contains(e))
         .expect("Kante abseits der Ecke");
-    s.toggle_edge_mark(other, false);
+    s.toggle_edge_mark(other);
     assert_eq!(s.marked_edges, vec![other]);
     view.frame(&mut s, NONE, vec![]);
     view.drag(&mut s, SHIFT, from, to);
@@ -608,7 +643,7 @@ fn empty_window_keeps_marked_edges() {
         },
         &FieldKind::Edges.filter(),
     ));
-    s.toggle_edge_mark(all[0], false);
+    s.toggle_edge_mark(all[0]);
     let before = s.marked_edges.clone();
     assert!(!before.is_empty());
     let (a, b) = (pos2(5.0, 5.0), pos2(60.0, 60.0));

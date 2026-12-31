@@ -21,16 +21,17 @@ use crate::browser::error_color;
 use crate::dimension_state::{SuggestOutcome, marks_in, notes_in, resolve_in, suggest_for};
 use crate::dimension_tool::{END_PX, Hit, ToolError, ToolMode, with_tool};
 use crate::drawing_state::{
-    FreeArea, ViewResult, WorkArea, block_origin, default_distance, estimate_view_size,
-    iso_placement, keep_in_free, suggest_scale_in,
+    FreeArea, ViewResult, WorkArea, block_origin, estimate_view_size, iso_placement, keep_in_free,
+    suggest_scale_in,
 };
 use crate::export_dialog::{REPAINT, shorten_for_display};
 use crate::icons::{self, Icon};
 use crate::msg::{Msg, MsgArg};
 use crate::section_tool;
+use crate::sheet_tool::{self, Movable, MoveStep, Picked, PlacedMark, SheetToolKind};
 use crate::shell::{self, ShellMode, ShellRects, ShellState};
 use crate::state::AppState;
-use crate::{shell_panels, theme, viewport};
+use crate::{shell_panels, theme, view_spot, viewport};
 use egui::epaint::TextShape;
 use egui::{
     Color32, FontId, Galley, PointerButton, Pos2, Rect, Sense, Shape, Stroke, StrokeKind,
@@ -42,6 +43,7 @@ use planora_drawing::annotate::{
     leader_angle,
 };
 use planora_drawing::balloon::{BalloonMarks, add_balloon_marks};
+use planora_drawing::center_mark::{ARMS, CenterMarkId};
 use planora_drawing::dimension::{ArcSpan, DimId, DimSpec};
 use planora_drawing::out2d::Out2d;
 use planora_drawing::parts::{PARTS_ON_SHEET, page_rows};
@@ -54,6 +56,7 @@ use planora_drawing::sheet_info::{
     ProjectInfo, SheetContext, TitleTexts, main_scale, resolve_texts,
 };
 use planora_drawing::sheet_marks::sheet_frame;
+use planora_drawing::sheet_text::{MIN_TEXT_BOX_MM, SheetText, TextId};
 use planora_drawing::stroke::StrokeOrigin;
 use planora_drawing::{
     Anchor, BalloonId, Drawing, DrawingId, DrawingKind, PartsCells, Placement, Projection, Scale,
@@ -86,8 +89,9 @@ pub const MAX_ZOOM: f32 = 400.0;
 const ZOOM_STEP: f32 = 1.25;
 /// Zoom je Punkt Mausrad.
 const WHEEL_RATE: f32 = 0.0015;
-/// Höchstabweichung der Polylinie von der Kurve (Pixel, unter der Grenze von 1 px).
-const FLATTEN_TOL_PX: f64 = 0.9;
+/// Höchstabweichung der Polylinie von der Kurve (Pixel). Mit fast 1 px war ein kleines Loch sichtbar
+/// ein Achteck.
+const FLATTEN_TOL_PX: f64 = 0.1;
 /// Höchstzahl der Stücke einer Kurve.
 const MAX_SEGMENTS: usize = 4096;
 /// Rand des Auswahlrahmens um die Ansicht (Blatt-mm).
@@ -96,6 +100,8 @@ const SELECT_PAD_MM: f64 = 3.0;
 const PLACEHOLDER_MIN_MM: f64 = 30.0;
 /// Schriftgröße der Texte auf dem Blatt.
 const SHEET_FONT: f32 = 13.0;
+/// So breit darf der Name einer Ansicht über einem zu kleinen Platzhalter werden.
+const NAME_MAX_W: f32 = 160.0;
 /// Kleinste Texthöhe auf dem Bildschirm, ab der Maßtexte gezeichnet werden (Pixel).
 const MIN_TEXT_PX: f64 = 1.0;
 /// Größte Schriftgröße der Maßtexte (Pixel); bei stärkerer Vergrößerung bleibt der Text so
@@ -108,6 +114,13 @@ pub const MIN_DRAG_OFFSET_MM: f64 = 1.0;
 pub fn fit_sheet() -> String {
     tr!("drawing-fit-sheet")
 }
+
+/// Passt das Blatt ins Fenster ein (Knopf „Blatt einpassen“ und F6).
+pub(crate) fn fit(state: &mut AppState) {
+    state.drawing_ui.zoom = 1.0;
+    state.drawing_ui.pan = egui::Vec2::ZERO;
+}
+
 /// Kleinster Radius eines Winkelmaßes beim Ziehen (Blatt-mm).
 const MIN_ANGLE_RADIUS_MM: f64 = 1.0;
 /// Hinweis, wenn es zu den Körpern nichts zu sagen gibt.
@@ -175,6 +188,10 @@ pub struct DrawnView {
     pub state: DrawnState,
     /// Fortschrittsbalken: ganzer Balken und gefüllter Teil.
     pub bar: Option<(Rect, Rect)>,
+    /// Name und „wird berechnet …“, solange die Ansicht rechnet.
+    pub note: Option<Rect>,
+    /// „Abbrechen“ oder „Neu berechnen“ und die Ansichten, für die der Knopf gilt.
+    pub button: Option<(Rect, Vec<ViewId>)>,
 }
 
 /// Aufteilung und Kennzahlen des zuletzt gezeichneten Zeichnungsbereichs (für Tests).
@@ -455,7 +472,7 @@ pub fn view_kind_msg(kind: ViewKind) -> Msg {
         ViewKind::Right => crate::msg!("drawing-view-right"),
         ViewKind::Top => crate::msg!("drawing-view-top"),
         ViewKind::Bottom => crate::msg!("drawing-view-bottom"),
-        ViewKind::Isometric => crate::msg!("drawing-view-isometric"),
+        ViewKind::Isometric | ViewKind::Corner(_) => crate::msg!("drawing-view-isometric"),
     }
 }
 
@@ -544,11 +561,18 @@ fn place_views(state: &AppState, drawing: &Drawing, sheet: &SheetModel, model: u
         .map(|v| (v.id, state.drawing_ui.result_of(v, model)))
         .collect();
     let mut out = Vec::new();
+    // Wahre (geschätzte) halbe Größe der Platzhalter.
+    let mut natural: Vec<Option<DVec2>> = Vec::new();
     for (v, (_, result)) in drawing.views.iter().zip(&results) {
         let Some(center) = center_of(drawing, v.id, drawing.views.len()) else {
             continue;
         };
         let drawn = sheet.views.iter().find(|s| s.id == v.id);
+        let mut guess = None;
+        let mut placeholder = |size: (f64, f64)| {
+            guess = Some(DVec2::new(size.0, size.1) * 0.5).filter(|g| g.is_finite());
+            placeholder(size)
+        };
         let (size, st) = match (result, drawn) {
             (ViewResult::Ready(_), Some(s)) => (s.extent_mm, DrawnState::Lines),
             (ViewResult::Ready(lines), None) => {
@@ -568,6 +592,7 @@ fn place_views(state: &AppState, drawing: &Drawing, sheet: &SheetModel, model: u
             ),
         };
         let half = DVec2::new(size.0, size.1) * 0.5;
+        natural.push(guess);
         out.push(Placed {
             id: v.id,
             name: names.get(&v.id).cloned().unwrap_or_default(),
@@ -576,7 +601,27 @@ fn place_views(state: &AppState, drawing: &Drawing, sheet: &SheetModel, model: u
             state: st,
         });
     }
+    shrink_crossing(&mut out, &mut natural);
     out
+}
+
+/// Bei kleinem Maßstab liegen die Ansichten enger, als ein vergrößerter Platzhalter breit ist:
+/// Kreuzen sich zwei Rahmen, bekommen sie ihre wahre Größe. Text und Knopf stehen dann daneben.
+fn shrink_crossing(placed: &mut [Placed], natural: &mut [Option<DVec2>]) {
+    let cross = |a: &Placed, b: &Placed| a.min.cmplt(b.max).all() && b.min.cmplt(a.max).all();
+    loop {
+        let hit = (0..placed.len()).find(|&i| {
+            natural[i].is_some()
+                && (0..placed.len()).any(|j| j != i && cross(&placed[i], &placed[j]))
+        });
+        // Jede Runde nimmt einen Platzhalter aus der Liste, also endet die Schleife.
+        let Some(half) = hit.and_then(|i| natural[i].take().map(|h| (i, h))) else {
+            return;
+        };
+        let (i, half) = half;
+        let center = (placed[i].min + placed[i].max) * 0.5;
+        (placed[i].min, placed[i].max) = (center - half, center + half);
+    }
 }
 
 fn estimated(state: &AppState, kind: ViewKind, scale: Scale) -> (f64, f64) {
@@ -1062,6 +1107,23 @@ enum Drag {
         at: DVec2,
         start: (f64, f64),
     },
+    /// Griff am Arm einer Mittelpunktmarke; ins Dokument erst beim Loslassen.
+    MarkArm {
+        origin: Pos2,
+        mark: PlacedMark,
+        arm: usize,
+    },
+    /// Freier Text: verschieben oder (am rechten Rand) breiter und schmaler ziehen; ins Dokument
+    /// erst beim Loslassen.
+    Text {
+        origin: Pos2,
+        id: TextId,
+        widen: bool,
+    },
+    /// Feld eines neuen Textes oder Auswahlfenster von „Verschieben“ aufziehen.
+    Box {
+        origin: Pos2,
+    },
 }
 
 /// Aktion aus der Werkzeugleiste.
@@ -1083,6 +1145,8 @@ enum Action {
     Tool(ToolMode),
     /// Werkzeug „Position“ ein- oder ausschalten.
     BalloonTool,
+    /// Blattwerkzeug (Mittelpunktmarke …) ein- oder ausschalten.
+    SheetTool(SheetToolKind),
     /// Werkzeug „Schnitt“ ein- oder ausschalten.
     SectionTool,
     /// Eingabe im Ansichtsfeld einer Schnittansicht.
@@ -1122,6 +1186,7 @@ pub(crate) fn toggle_dimension_tool(state: &mut AppState) {
     if state.dimension_tool.is_active() {
         state.balloon_tool.set_active(false);
         state.section_tool.set_active(false);
+        sheet_tool::finish(state);
     }
 }
 
@@ -1133,6 +1198,7 @@ pub(crate) fn toggle_balloon_tool(state: &mut AppState) {
     if on {
         state.dimension_tool.set_mode(ToolMode::Off);
         state.section_tool.set_active(false);
+        sheet_tool::finish(state);
     }
 }
 
@@ -1216,6 +1282,16 @@ pub fn show_with(ui: &mut egui::Ui, state: &mut AppState, editable: bool) {
     {
         state.balloon_tool.set_active(false);
     }
+    // Inzwischen eine andere Zeichnung offen: Begonnenes in seiner Zeichnung übernehmen.
+    if state.sheet_tool.is_foreign(id) {
+        sheet_tool::finish(state);
+    }
+    if let Some(kind) = state.sheet_tool.active()
+        && (sheet_tool::blocked(kind, &drawing, editable).is_some()
+            || state.sketch_session.is_some())
+    {
+        state.sheet_tool.set(None);
+    }
     let selected_spec = state
         .drawing_ui
         .selected_view
@@ -1228,6 +1304,7 @@ pub fn show_with(ui: &mut egui::Ui, state: &mut AppState, editable: bool) {
         state.section_tool.set_active(false);
     }
     let ctx = ui.ctx().clone();
+    sheet_tool::windows(&ctx, state);
     let paint = ui.max_rect();
     let rects = drawing_rects(&ctx, editable);
     let canvas = rects.free;
@@ -1236,6 +1313,7 @@ pub fn show_with(ui: &mut egui::Ui, state: &mut AppState, editable: bool) {
     let view_action = view_field(&ctx, rects.right, state, &drawing, editable);
     match tool_action.or(view_action) {
         Some(Action::ToModel) => {
+            sheet_tool::finish(state);
             state.drawing_ui.area = WorkArea::Model;
             ctx.request_repaint();
             return;
@@ -1246,8 +1324,7 @@ pub fn show_with(ui: &mut egui::Ui, state: &mut AppState, editable: bool) {
             }
         }
         Some(Action::Fit) => {
-            state.drawing_ui.zoom = 1.0;
-            state.drawing_ui.pan = egui::Vec2::ZERO;
+            fit(state);
         }
         Some(Action::SheetInfo) => crate::sheet_dialog::open(state, id),
         Some(Action::Zoom(f)) => {
@@ -1276,14 +1353,17 @@ pub fn show_with(ui: &mut egui::Ui, state: &mut AppState, editable: bool) {
             state.dimension_tool.set_mode(m);
             state.balloon_tool.set_active(false);
             state.section_tool.set_active(false);
+            sheet_tool::finish(state);
         }
         Some(Action::BalloonTool) => toggle_balloon_tool(state),
+        Some(Action::SheetTool(kind)) => sheet_tool::toggle(state, kind),
         Some(Action::SectionTool) => {
             let on = !state.section_tool.is_active();
             state.section_tool.set_active(on);
             if on {
                 state.dimension_tool.set_mode(ToolMode::Off);
                 state.balloon_tool.set_active(false);
+                sheet_tool::finish(state);
             }
         }
         Some(Action::Section(edit)) => {
@@ -1306,6 +1386,9 @@ pub fn show_with(ui: &mut egui::Ui, state: &mut AppState, editable: bool) {
         ui.painter()
             .rect_filled(paint, 0.0, theme::drawing_surround(state.dark));
     }
+    if let Some((layout, _)) = &views {
+        compute_buttons(ui, state, &drawing, layout);
+    }
 
     let note = state.drawing_ui.note(&state.bodies);
     let dims = resolve_in(state, id);
@@ -1323,6 +1406,12 @@ pub fn show_with(ui: &mut egui::Ui, state: &mut AppState, editable: bool) {
         notes
             .texts
             .insert(0, balloon_tool::lost_note(lost_balloons));
+        red += 1;
+    }
+    let lost_marks = sheet_tool::lost_marks(&dims);
+    if lost_marks > 0 {
+        let note = crate::msg!("center-mark-lost-note", n = lost_marks);
+        notes.texts.insert(0, note);
         red += 1;
     }
     // Ausgeblendete Körper fehlen in der Stückliste (Wunsch von Dennis); nur auf dem Bildschirm.
@@ -1348,7 +1437,8 @@ pub fn show_with(ui: &mut egui::Ui, state: &mut AppState, editable: bool) {
         .dimension_tool
         .message()
         .or(state.balloon_tool.message())
-        .or(state.section_tool.message());
+        .or(state.section_tool.message())
+        .or(state.sheet_tool.message());
     let message = rejected
         .clone()
         .or_else(|| state.dimension_tool.notice())
@@ -1358,6 +1448,7 @@ pub fn show_with(ui: &mut egui::Ui, state: &mut AppState, editable: bool) {
         .hint()
         .or_else(|| state.balloon_tool.is_active().then(balloon_tool::hint))
         .or_else(|| state.section_tool.hint())
+        .or_else(|| state.sheet_tool.hint())
         .or(note)
         .unwrap_or_else(default_hint);
     let note_texts: Vec<String> = notes.texts.iter().map(Msg::text).collect();
@@ -1692,6 +1783,9 @@ fn tool_field(
                     {
                         action = Some(Action::BalloonTool);
                     }
+                    if let Some(kind) = sheet_tool_buttons(ui, state, drawing, editable) {
+                        action = Some(Action::SheetTool(kind));
+                    }
                 });
                 ui.add_space(below);
             });
@@ -1709,6 +1803,89 @@ fn tool_field(
         },
     );
     action
+}
+
+/// Ab dieser Fensterbreite (Punkte) hat jedes Blattwerkzeug seinen eigenen Schalter; darunter
+/// stehen alle in einem Menü, sonst passt die Zeile nicht ins Feld.
+const SHEET_TOOLS_MIN_WIDTH: f32 = 1300.0;
+
+/// Die Blattwerkzeuge der zweiten Zeile; liefert das angeklickte.
+fn sheet_tool_buttons(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    drawing: &Drawing,
+    editable: bool,
+) -> Option<SheetToolKind> {
+    let mut clicked = None;
+    if ui.ctx().content_rect().width() >= SHEET_TOOLS_MIN_WIDTH {
+        for kind in SheetToolKind::ALL {
+            if sheet_tool_button(ui, state, drawing, kind, editable) {
+                clicked = Some(kind);
+            }
+        }
+        return clicked;
+    }
+    let p = theme::palette(state.dark);
+    let name = tr!("sheet-tools-more");
+    let on = state.sheet_tool.active();
+    let (icon, color) = match on {
+        Some(k) => (k.icon(), p.accent),
+        None => (Icon::MoreTools, ui.visuals().text_color()),
+    };
+    let saved = ui.style().clone();
+    theme::frameless(ui.style_mut());
+    let r = ui
+        .menu_button(icons::text(icon, icons::LABEL_ICON_SIZE, color), |ui| {
+            for kind in SheetToolKind::ALL {
+                let why = sheet_tool::blocked(kind, drawing, editable);
+                let entry = icons::button(kind.icon(), kind.label()).selected(on == Some(kind));
+                let r = theme::entry(ui, why.is_none(), entry)
+                    .on_hover_ui(|ui| tool_tip(ui, kind.action(), &kind.label(), &kind.tip()))
+                    .on_disabled_hover_text(why.unwrap_or_default());
+                if r.clicked() {
+                    clicked = Some(kind);
+                    ui.close();
+                }
+            }
+        })
+        .response;
+    ui.set_style(saved);
+    theme::focus_ring(ui, &r);
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
+    r.on_hover_text(name);
+    clicked
+}
+
+/// Schalter eines Blattwerkzeugs: nur das Symbol, damit die Zeile kurz bleibt; Name und Taste
+/// stehen im Hinweis. Liefert, ob geklickt wurde.
+fn sheet_tool_button(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    drawing: &Drawing,
+    kind: SheetToolKind,
+    editable: bool,
+) -> bool {
+    let p = theme::palette(state.dark);
+    let why = sheet_tool::blocked(kind, drawing, editable);
+    let on = state.sheet_tool.is(kind);
+    let button = if on {
+        egui::Button::new(icons::text(
+            kind.icon(),
+            icons::LABEL_ICON_SIZE,
+            p.on_accent,
+        ))
+        .fill(p.accent)
+        .selected(true)
+    } else {
+        icon_only(kind.icon())
+    };
+    let enabled = why.is_none();
+    let r = ui
+        .add_enabled(enabled, flat(button))
+        .on_hover_ui(|ui| tool_tip(ui, kind.action(), &kind.label(), &kind.tip()))
+        .on_disabled_hover_text(format!("{}: {}", kind.label(), why.unwrap_or_default()));
+    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, on, kind.label()));
+    r.clicked()
 }
 
 /// Breite des Auswahlfelds der Maßarten: die längste Bezeichnung mit Pfeil und Rand (so bleibt
@@ -2270,6 +2447,7 @@ fn select_balloon(state: &mut AppState, b: BalloonId) {
     state.drawing_ui.selected_balloon = Some(b);
     state.drawing_ui.selected_view = None;
     state.drawing_ui.selected_dim = None;
+    state.drawing_ui.picked = None;
 }
 
 /// Klick mit eingeschaltetem Werkzeug „Position“ an der Blattstelle `at`: auf einer Linie eines
@@ -2319,7 +2497,8 @@ fn message_key(state: &AppState) -> (u64, Option<ViewId>, Option<DimId>) {
 /// liegende Grundansicht rechts oben (0,75 · Breite, 0,75 · Höhe des freien Bereichs) im
 /// Maßstab der Grundansicht. Freie Ansichten bleiben mit ihrer
 /// geschätzten Ausdehnung im freien Bereich, soweit sie hineinpassen; sonst sitzen sie dort
-/// bündig an der rechten bzw. oberen Kante.
+/// bündig an der rechten bzw. oberen Kante. Liegt dort schon eine Ansicht, weicht die neue aus
+/// ([`view_spot`]).
 pub fn add_view(state: &mut AppState, kind: ViewKind) -> Result<ViewId, String> {
     let WorkArea::Drawing(id) = state.drawing_ui.area else {
         return Err(no_drawing_open().text());
@@ -2369,7 +2548,7 @@ pub fn add_view(state: &mut AppState, kind: ViewKind) -> Result<ViewId, String> 
         );
         Placement::Free { x, y }
     };
-    let (placement, parent, scale) = if !kind.is_normal() {
+    let (mut placement, parent, mut scale) = if !kind.is_normal() {
         // Ins leere Viertel des Blocks um die frei liegende Grundansicht (wenn nötig kleiner);
         // ohne sie rechts oben im Maßstab der Grundansicht.
         match base {
@@ -2404,7 +2583,7 @@ pub fn add_view(state: &mut AppState, kind: ViewKind) -> Result<ViewId, String> 
         match parent {
             Some(p) => (
                 Placement::Aligned {
-                    distance: default_distance(&state.bodies, p.kind, kind, p.scale, p.scale),
+                    distance: view_spot::aligned_distance(state, &d, free, p, kind),
                 },
                 Some(p.id),
                 p.scale,
@@ -2417,6 +2596,12 @@ pub fn add_view(state: &mut AppState, kind: ViewKind) -> Result<ViewId, String> 
             None => (at(0.25, 0.75, base_scale), None, base_scale),
         }
     };
+    // Nie auf eine vorhandene Ansicht.
+    if let Placement::Free { x, y } = placement {
+        let ((x, y), fitting) = view_spot::free_spot(state, &d, free, kind, (x, y), scale);
+        placement = Placement::Free { x, y };
+        scale = fitting;
+    }
     // Grundansicht verschieben und neue Ansicht anlegen in einem Schritt.
     let mut new_id = None;
     state
@@ -2522,6 +2707,30 @@ fn canvas_ui(
     // Mit eingeschaltetem Werkzeug „Schnitt“ setzen zwei Klicks die Schnittlinie; Ansichten, Maße
     // und Kreise lassen sich dabei weder wählen noch ziehen.
     let section_on = editable && state.section_tool.is_active();
+    // Mit einem Blattwerkzeug gehören Klicks dem Werkzeug; ziehen lässt sich dann nichts.
+    let sheet_on = state.sheet_tool.active().filter(|_| editable);
+    let center_marks = sheet_tool::placed_marks(state, &drawing, &dims);
+    let hit_mark = |pos: Pos2| mark_hit(&center_marks, &to_screen0, pos);
+    let picked = state.drawing_ui.picked;
+    // Text unter dem Zeiger und ob am rechten Rand des gewählten (dort ändert Ziehen die Breite).
+    let hit_text = |pos: Pos2| {
+        drawing.texts.iter().rev().find_map(|t| {
+            let (lo, hi) = t.bounds();
+            let r = Rect::from_two_pos(to_screen0(lo), to_screen0(hi));
+            let edge = Rect::from_center_size(r.right_center(), egui::Vec2::splat(2.0 * GRIP_PX));
+            if picked == Some(Picked::Text(t.id)) && edge.contains(pos) {
+                return Some((t.id, true));
+            }
+            r.contains(pos).then_some((t.id, false))
+        })
+    };
+    let grip_at = |pos: Pos2| {
+        let m = center_marks
+            .iter()
+            .find(|m| Some(Picked::Mark(m.id)) == picked)?;
+        let near = |p: &DVec2| to_screen0(*p).distance(pos) <= GRIP_PX;
+        Some((*m, m.ends().iter().position(near)?))
+    };
 
     // Zoom um den Zeiger (Mausrad, Zwei-Finger-Geste).
     if response.hovered()
@@ -2550,8 +2759,33 @@ fn canvas_ui(
                     origin,
                     start: state.drawing_ui.pan,
                 })
-            } else if response.dragged_by(PointerButton::Primary) && !tool_on && !section_on {
-                if let Some(b) = hit_balloon(origin) {
+            } else if response.dragged_by(PointerButton::Primary)
+                && match sheet_on {
+                    Some(SheetToolKind::Text) => {
+                        state.sheet_tool.draft().is_none() && state.sheet_tool.corner().is_none()
+                    }
+                    Some(SheetToolKind::Move) => state.sheet_tool.step() == MoveStep::Select,
+                    _ => false,
+                }
+            {
+                Some(Drag::Box { origin })
+            } else if response.dragged_by(PointerButton::Primary)
+                && !tool_on
+                && !section_on
+                && sheet_on.is_none()
+            {
+                let grip = grip_at(origin).filter(|_| editable);
+                if let Some((mark, arm)) = grip {
+                    Some(Drag::MarkArm { origin, mark, arm })
+                } else if let Some((t, widen)) = hit_text(origin) {
+                    state.drawing_ui.clear_selection();
+                    state.drawing_ui.picked = Some(Picked::Text(t));
+                    editable.then_some(Drag::Text {
+                        origin,
+                        id: t,
+                        widen,
+                    })
+                } else if let Some(b) = hit_balloon(origin) {
                     select_balloon(state, b);
                     let at = balloons0.iter().find(|x| x.id == b).map(|x| x.centre);
                     let start = drawing.balloon(b).map(|x| x.offset);
@@ -2571,6 +2805,7 @@ fn canvas_ui(
                     state.drawing_ui.selected_dim = Some(dm.id);
                     state.drawing_ui.selected_view = None;
                     state.drawing_ui.selected_balloon = None;
+                    state.drawing_ui.picked = None;
                     let from = screen_to_sheet(canvas, sheet_mm, zoom0, pan0, origin);
                     editable
                         .then(|| dim_part(state, &drawing, model, &dims, dm, on_text, from))
@@ -2585,6 +2820,7 @@ fn canvas_ui(
                         state.drawing_ui.selected_view = Some(view);
                         state.drawing_ui.selected_dim = None;
                         state.drawing_ui.selected_balloon = None;
+                        state.drawing_ui.picked = None;
                         let start = drawing.view(view)?.placement;
                         editable.then_some(Drag::View {
                             origin,
@@ -2602,6 +2838,9 @@ fn canvas_ui(
     let drag: Option<Drag> = ctx.data(|d| d.get_temp(drag_id())).flatten();
     // Versatz des gezogenen Kreises in diesem Bild (das Dokument ändert sich erst beim Loslassen).
     let mut live: Option<(BalloonId, (f64, f64))> = None;
+    let mut live_mark: Option<PlacedMark> = None;
+    let mut live_text: Option<SheetText> = None;
+    let mut text_box: Option<(DVec2, DVec2)> = None;
     if let Some(drag) = drag
         && (response.dragged() || response.drag_stopped())
         && let Some(pos) = response
@@ -2652,6 +2891,72 @@ fn canvas_ui(
                     }
                 }
             }
+            Drag::Box { origin } => {
+                let at = |p| screen_to_sheet(canvas, sheet_mm, zoom0, pan0, p);
+                let (a, b) = (at(origin), at(pos));
+                if response.drag_stopped() && sheet_on == Some(SheetToolKind::Move) {
+                    // Nur, was ganz im Fenster liegt.
+                    let (lo, hi) = (a.min(b), a.max(b));
+                    let inside = |(l, h): (DVec2, DVec2)| l.cmpge(lo).all() && h.cmple(hi).all();
+                    let all = movable_boxes(&drawing, &placed, &dim_marks, &balloons0);
+                    let all = all.into_iter().filter(|(_, r)| inside(*r));
+                    state.sheet_tool.choose_all(all.map(|(o, _)| o));
+                } else if response.drag_stopped() {
+                    sheet_tool::new_text(state, id, a, b);
+                } else {
+                    text_box = Some((a, b));
+                }
+            }
+            Drag::Text {
+                origin,
+                id: text,
+                widen,
+            } => {
+                let delta = pos - origin;
+                let by = DVec2::new(f64::from(delta.x) / k0, -f64::from(delta.y) / k0);
+                if let Some(mut t) = drawing.sheet_text(text).cloned() {
+                    if widen {
+                        t.width = (t.width + by.x).max(MIN_TEXT_BOX_MM);
+                    } else {
+                        t.pos += by;
+                    }
+                    if !response.drag_stopped() {
+                        live_text = Some(t);
+                    } else {
+                        // Ein Schritt je Ziehen.
+                        let r = state.document.update_drawing(id, |d| {
+                            if let Some(x) = d.texts.iter_mut().find(|x| x.id == text) {
+                                *x = t;
+                            }
+                        });
+                        if let Err(e) = r {
+                            state.message = Some(e.to_string());
+                        }
+                    }
+                }
+            }
+            Drag::MarkArm {
+                origin,
+                mut mark,
+                arm,
+            } => {
+                let delta = pos - origin;
+                let by = DVec2::new(f64::from(delta.x) / k0, -f64::from(delta.y) / k0);
+                mark.over = mark.dragged(arm, by);
+                if !response.drag_stopped() {
+                    live_mark = Some(mark);
+                } else {
+                    // Ein Schritt je Ziehen.
+                    let r = state.document.update_drawing(id, |d| {
+                        if let Some(x) = d.center_marks.iter_mut().find(|x| x.id == mark.id) {
+                            x.over = mark.over;
+                        }
+                    });
+                    if let Err(e) = r {
+                        state.message = Some(e.to_string());
+                    }
+                }
+            }
             Drag::Balloon {
                 origin,
                 id: b,
@@ -2694,6 +2999,70 @@ fn canvas_ui(
         } else if section_on {
             let at = screen_to_sheet(canvas, sheet_mm, zoom0, pan0, pos);
             section_tool::click(state, id, at, k0);
+        } else if let Some(SheetToolKind::Move) = sheet_on {
+            let at = screen_to_sheet(canvas, sheet_mm, zoom0, pan0, pos);
+            match state.sheet_tool.step() {
+                MoveStep::Select => {
+                    let o = hit_balloon(pos)
+                        .map(Movable::Balloon)
+                        .or_else(|| hit_text(pos).map(|(t, _)| Movable::Text(t)))
+                        .or_else(|| hit_dim(pos).map(|(i, _)| Movable::Dim(dim_marks[i].id)))
+                        .or_else(|| hit(pos).map(Movable::View));
+                    if let Some(o) = o {
+                        state.sheet_tool.toggle_chosen(o);
+                    }
+                }
+                MoveStep::Base => state.sheet_tool.set_base(at),
+                MoveStep::Target(base) => {
+                    let chosen = state.sheet_tool.chosen().to_vec();
+                    let shown = (&dim_marks[..], &balloons0[..]);
+                    let next = moved_all(state, &drawing, &dims, shown, &chosen, at - base);
+                    if let Err(e) = state.document.update_drawing(id, |d| *d = next) {
+                        state.message = Some(e.to_string());
+                    }
+                    state.sheet_tool.set(None);
+                }
+            }
+        } else if let Some(SheetToolKind::Text) = sheet_on {
+            if state.sheet_tool.draft().is_some() {
+                // Ein Klick neben das Fenster übernimmt den Text.
+                sheet_tool::finish(state);
+            } else {
+                let at = screen_to_sheet(canvas, sheet_mm, zoom0, pan0, pos);
+                sheet_tool::text_corner(state, id, at);
+            }
+        } else if let Some(SheetToolKind::ProjectedView) = sheet_on {
+            let at = screen_to_sheet(canvas, sheet_mm, zoom0, pan0, pos);
+            let r = match state.sheet_tool.parent() {
+                None => match hit(pos) {
+                    Some(v) => sheet_tool::choose_parent(state, id, v),
+                    None => Err(crate::msg!("projected-view-missed")),
+                },
+                // Auf der Ausgangsansicht selbst ist kein Platz.
+                Some(p) if over_view(&placed, p, at) => Ok(()),
+                Some(_) => sheet_tool::place_view(state, id, at),
+            };
+            if let Err(m) = r {
+                state.sheet_tool.set_message(Some(m));
+            }
+        } else if let Some(SheetToolKind::CenterMark) = sheet_on {
+            let at = screen_to_sheet(canvas, sheet_mm, zoom0, pan0, pos);
+            let polys = polylines_cached(&ctx, &sheet, lines_gen, k0);
+            let r = match tool_hit(&sheet, &polys, &to_screen0, pos) {
+                Some((view, origin)) => {
+                    let hit = Hit {
+                        origin,
+                        at,
+                        px_per_mm: k0,
+                    };
+                    sheet_tool::place_mark(state, id, view, &hit).map(|_| ())
+                }
+                None => Err(crate::msg!("center-mark-missed")),
+            };
+            // Der zweite Klick eines Doppelklicks trifft die eben gesetzte Marke.
+            if !response.double_clicked() {
+                state.sheet_tool.set_message(r.err());
+            }
         } else if let Some(b) = hit_balloon(pos) {
             select_balloon(state, b);
             state.balloon_tool.set_message(None);
@@ -2702,11 +3071,21 @@ fn canvas_ui(
             let polys = polylines_cached(&ctx, &sheet, lines_gen, k0);
             let found = tool_hit(&sheet, &polys, &to_screen0, pos);
             balloon_click(state, id, found, at);
+        } else if let Some((t, _)) = hit_text(pos) {
+            state.drawing_ui.clear_selection();
+            state.drawing_ui.picked = Some(Picked::Text(t));
+            if editable && response.double_clicked() {
+                sheet_tool::edit_text(state, id, t);
+            }
+        } else if let Some(m) = hit_mark(pos) {
+            state.drawing_ui.clear_selection();
+            state.drawing_ui.picked = Some(Picked::Mark(m));
         } else if let Some((i, _)) = hit_dim(pos) {
             let dim = dim_marks[i].id;
             state.drawing_ui.selected_dim = Some(dim);
             state.drawing_ui.selected_view = None;
             state.drawing_ui.selected_balloon = None;
+            state.drawing_ui.picked = None;
             // Doppelklick auf ein Maß öffnet „Maß bearbeiten“ (in einer alten Version nur zum Ansehen).
             if response.double_clicked() {
                 crate::dimension_dialog::open(state, id, dim, !editable);
@@ -2723,6 +3102,7 @@ fn canvas_ui(
             state.drawing_ui.selected_view = on_line.flatten().or_else(|| hit(pos));
             state.drawing_ui.selected_dim = None;
             state.drawing_ui.selected_balloon = None;
+            state.drawing_ui.picked = None;
         }
     }
     // Tasten nicht, solange ein Textfeld die Tastatur hat.
@@ -2737,10 +3117,20 @@ fn canvas_ui(
             if !state.section_tool.cancel() {
                 state.section_tool.set_active(false);
             }
+        } else if sheet_on.is_some() {
+            state.sheet_tool.set(None);
         } else {
             state.drawing_ui.selected_view = None;
             state.drawing_ui.selected_dim = None;
             state.drawing_ui.selected_balloon = None;
+            state.drawing_ui.picked = None;
+        }
+    }
+    if sheet_on.is_some() && !typing && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+        if sheet_on == Some(SheetToolKind::Move) {
+            state.sheet_tool.start_transform();
+        } else {
+            sheet_tool::finish(state);
         }
     }
     // Entf löscht den gewählten Nummernkreis – nur, wenn die Taste dem Blatt gilt.
@@ -2752,6 +3142,14 @@ fn canvas_ui(
         && ui.input(|i| i.key_pressed(egui::Key::Delete))
     {
         balloon_tool::delete_selected(state);
+    }
+    if editable
+        && !typing
+        && sheet_keys
+        && state.drawing_ui.picked.is_some()
+        && ui.input(|i| i.key_pressed(egui::Key::Delete))
+    {
+        sheet_tool::delete_picked(state, id);
     }
     // Tooltip mit dem Grund über einem Kreis, dessen Teil fehlt, oder einem Maß, das seinen
     // Bezug verloren hat.
@@ -2858,11 +3256,17 @@ fn canvas_ui(
         .filter(|b| Some(b.id) == accent_balloon)
         .flat_map(|b| b.marks.iter())
         .collect();
+    // Die gewählte Mittelpunktmarke (beim Ziehen mit den neuen Längen) in der Akzentfarbe.
+    let picked_mark = sheet_tool::placed_marks(state, &drawing, &dims)
+        .into_iter()
+        .find(|m| state.drawing_ui.picked == Some(Picked::Mark(m.id)));
+    let picked_lines = picked_mark.map_or_else(Vec::new, |m| m.marks());
+    let shown_mark = live_mark.or(picked_mark);
     let mut marks_drawn = 0;
     let f_sheet = sheet_scale(sheet.sheet);
     for v in &sheet.views {
         for m in &v.marks {
-            if selected.contains(m) || skip.contains(&m) {
+            if selected.contains(m) || skip.contains(&m) || picked_lines.contains(m) {
                 continue;
             }
             let color = match mark_kind(m) {
@@ -2871,6 +3275,7 @@ fn canvas_ui(
                 | MarkKind::CenterLine
                 | MarkKind::Sheet(_)
                 | MarkKind::Position(_)
+                | MarkKind::Note
                 | MarkKind::Hatch
                 | MarkKind::SectionLine(_) => theme::SHEET_DIM,
             };
@@ -2885,6 +3290,118 @@ fn canvas_ui(
     for m in selected.iter().chain(accent_marks) {
         paint_mark(&painter, m, theme::SHEET_SELECTED, &to_screen, k, f_sheet);
         marks_drawn += 1;
+    }
+    if let Some(mark) = shown_mark {
+        for m in &mark.marks() {
+            paint_mark(&painter, m, theme::SHEET_SELECTED, &to_screen, k, f_sheet);
+            marks_drawn += 1;
+        }
+        if editable && sheet_on.is_none() {
+            for (end, dir) in mark.ends().iter().zip(ARMS) {
+                let d = vec2(dir.x as f32, -dir.y as f32);
+                let (p, side) = (to_screen(*end), vec2(-d.y, d.x) * GRIP_HALF_PX);
+                painter.add(Shape::convex_polygon(
+                    vec![p + side, p + d * GRIP_LEN_PX, p - side],
+                    theme::SHEET_GRIP,
+                    Stroke::NONE,
+                ));
+            }
+        }
+    }
+    if sheet_on.is_some() && response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+    }
+    // Freie Texte: der gewählte, gezogene oder bearbeitete in der Akzentfarbe mit seinem Feld.
+    let draft = state.sheet_tool.draft().map(|t| t.text.clone());
+    let draft_id = state.sheet_tool.draft().and_then(|t| t.id);
+    let active = live_text
+        .or(draft)
+        .or_else(|| match state.drawing_ui.picked {
+            Some(Picked::Text(t)) => drawing.sheet_text(t).cloned(),
+            _ => None,
+        });
+    let hide = draft_id.or(active.as_ref().map(|t| t.id));
+    for t in drawing.texts.iter().filter(|t| Some(t.id) != hide) {
+        for m in &t.marks() {
+            paint_mark(&painter, m, theme::SHEET_INK, &to_screen, k, f_sheet);
+        }
+    }
+    if let Some(t) = &active {
+        for m in &t.marks() {
+            paint_mark(&painter, m, theme::SHEET_SELECTED, &to_screen, k, f_sheet);
+        }
+        let (lo, hi) = t.bounds();
+        text_box = Some((lo, hi));
+        if editable && sheet_on.is_none() {
+            let r = Rect::from_two_pos(to_screen(lo), to_screen(hi));
+            let grip = Rect::from_center_size(r.right_center(), vec2(8.0, 8.0));
+            painter.rect_filled(grip, 1.0, theme::SHEET_GRIP);
+        }
+    } else if let (Some(a), Some(hp)) = (state.sheet_tool.corner(), response.hover_pos()) {
+        text_box = Some((a, screen_to_sheet(canvas, sheet_mm, zoom, pan, hp)));
+    }
+    if let Some((a, b)) = text_box {
+        painter.rect_stroke(
+            Rect::from_two_pos(to_screen(a), to_screen(b)),
+            0.0,
+            Stroke::new(1.0, theme::SHEET_SELECTED),
+            StrokeKind::Middle,
+        );
+    }
+    // „Verschieben“: Rahmen um alles Gewählte, nach dem Basispunkt auch an der neuen Stelle.
+    if sheet_on == Some(SheetToolKind::Move) && state.sheet_tool.is(SheetToolKind::Move) {
+        let to = response
+            .hover_pos()
+            .map(|hp| screen_to_sheet(canvas, sheet_mm, zoom, pan, hp));
+        let by = match (state.sheet_tool.step(), to) {
+            (MoveStep::Target(base), Some(to)) => {
+                let stroke = Stroke::new(1.0, theme::SHEET_SELECTED);
+                painter.line_segment([to_screen(base), to_screen(to)], stroke);
+                Some(to - base)
+            }
+            _ => None,
+        };
+        let chosen = state.sheet_tool.chosen();
+        for (_, (lo, hi)) in movable_boxes(&drawing, &placed, &dim_marks, &balloons)
+            .into_iter()
+            .filter(|(o, _)| chosen.contains(o))
+        {
+            for by in [Some(DVec2::ZERO), by].into_iter().flatten() {
+                let r = Rect::from_two_pos(to_screen(lo + by), to_screen(hi + by));
+                painter.rect_stroke(
+                    r.expand(3.0),
+                    0.0,
+                    Stroke::new(1.5, theme::SHEET_SELECTED),
+                    StrokeKind::Middle,
+                );
+            }
+        }
+    }
+    // Projizierte Ansichten vor dem Übernehmen: Rahmen in der geschätzten Größe mit Namen.
+    if let Some(parent) = state.sheet_tool.parent().and_then(|p| drawing.view(p)) {
+        let over = response
+            .hover_pos()
+            .map(|hp| screen_to_sheet(canvas, sheet_mm, zoom, pan, hp))
+            .filter(|at| !over_view(&placed, parent.id, *at))
+            .and_then(|at| sheet_tool::projected_at(state, id, at));
+        for n in state.sheet_tool.placed().iter().chain(&over) {
+            let (w, h) = estimate_view_size(&state.bodies, n.kind);
+            let half = DVec2::new(w, h) * (parent.scale.factor() / 2.0);
+            let r = Rect::from_two_pos(to_screen(n.center - half), to_screen(n.center + half));
+            painter.rect_stroke(
+                r,
+                0.0,
+                Stroke::new(1.5, theme::SHEET_SELECTED),
+                StrokeKind::Middle,
+            );
+            painter.text(
+                r.center(),
+                egui::Align2::CENTER_CENTER,
+                view_kind_label(n.kind),
+                FontId::proportional(SHEET_FONT),
+                theme::SHEET_SELECTED,
+            );
+        }
     }
     // Vorschau des Werkzeugs „Maß“ am Zeiger (dieselben Markierungen wie das gesetzte Maß).
     let mut preview_drawn = 0;
@@ -2912,12 +3429,29 @@ fn canvas_ui(
     let accent = theme::accent(state.dark);
     let mut drawn = Vec::with_capacity(placed.len());
     let mut pending = false;
-    for v in &placed {
-        let rect = Rect::from_two_pos(to_screen(v.min), to_screen(v.max));
-        let mut bar = None;
+    let rects: Vec<Rect> = placed
+        .iter()
+        .map(|v| Rect::from_two_pos(to_screen(v.min), to_screen(v.max)))
+        .collect();
+    let looks: Vec<Option<PendingLook>> = placed
+        .iter()
+        .zip(&rects)
+        .map(|(v, rect)| match v.state {
+            DrawnState::Pending(f) => Some(pending_look(&painter, canvas, *rect, &v.name, f)),
+            _ => None,
+        })
+        .collect();
+    let notices = compute_notices(ui, state, id, canvas, (&placed, &rects, &looks));
+    let mut shared = vec![false; placed.len()];
+    for m in notices.iter().filter(|m| m.members.len() > 1) {
+        m.members.iter().for_each(|i| shared[*i] = true);
+    }
+    for (n, v) in placed.iter().enumerate() {
+        let rect = rects[n];
+        let (mut bar, mut note) = (None, None);
         match &v.state {
             DrawnState::Lines => {}
-            DrawnState::Pending(f) => {
+            DrawnState::Pending(_) => {
                 pending = true;
                 painter.rect_stroke(
                     rect,
@@ -2925,44 +3459,10 @@ fn canvas_ui(
                     Stroke::new(1.0, theme::SHEET_PENDING),
                     StrokeKind::Inside,
                 );
-                // Texte und Balken bleiben im Rahmen, auch wenn er zu klein ist.
-                let painter = painter.with_clip_rect(rect.intersect(paint));
-                let inner = rect.shrink(6.0);
-                let name = painter.layout(
-                    v.name.clone(),
-                    font.clone(),
-                    theme::SHEET_PENDING,
-                    inner.width().max(1.0),
-                );
-                let text = painter.layout(
-                    pending_text(*f),
-                    font.clone(),
-                    theme::SHEET_PENDING,
-                    inner.width().max(1.0),
-                );
-                let gap = 4.0;
-                let bar_h = 6.0;
-                let total = name.size().y + text.size().y + bar_h + 2.0 * gap;
-                let mut y = inner.center().y - total / 2.0;
-                painter.galley(
-                    pos2(inner.center().x - name.size().x / 2.0, y),
-                    name.clone(),
-                    theme::SHEET_PENDING,
-                );
-                y += name.size().y + gap;
-                painter.galley(
-                    pos2(inner.center().x - text.size().x / 2.0, y),
-                    text.clone(),
-                    theme::SHEET_PENDING,
-                );
-                y += text.size().y + gap;
-                let outer =
-                    Rect::from_min_size(pos2(inner.left(), y), vec2(inner.width().max(0.0), bar_h));
-                let fill =
-                    Rect::from_min_size(outer.min, vec2(outer.width() * f.clamp(0.0, 1.0), bar_h));
-                painter.rect_filled(outer, 3.0, theme::SHEET_PROGRESS_TRACK);
-                painter.rect_filled(fill, 3.0, accent);
-                bar = Some((outer, fill));
+                if let Some(look) = looks[n].as_ref().filter(|_| !shared[n]) {
+                    paint_pending(&painter, (paint, rect), look, accent);
+                    (bar, note) = (look.bar, Some(look.block));
+                }
             }
             DrawnState::Failed(m) => {
                 painter.rect_stroke(
@@ -3006,7 +3506,20 @@ fn canvas_ui(
             rect,
             state: v.state.clone(),
             bar,
+            note,
+            button: None,
         });
+    }
+    for m in &notices {
+        // Der gemeinsame Hinweis liegt über den Rahmen aller seiner Ansichten.
+        if let Some((at, text)) = m.text.as_ref().filter(|_| m.members.len() > 1) {
+            painter.rect_filled(at.expand(2.0), 2.0, theme::PAPER);
+            // Die Zeilen sind um die Mitte ausgerichtet.
+            painter.galley(at.center_top(), text.clone(), theme::SHEET_PENDING);
+            drawn[m.members[0]].note = Some(*at);
+        }
+        let ids = m.members.iter().map(|i| placed[*i].id).collect();
+        drawn[m.members[0]].button = Some((m.button, ids));
     }
     let layout = DrawingLayout {
         area: paint,
@@ -3027,8 +3540,301 @@ fn canvas_ui(
     Some((layout, pending))
 }
 
-/// Text des Platzhalters einer Ansicht, die berechnet wird.
+/// Breite (Pixel), ab der die Namen im gemeinsamen Hinweis mehrerer Ansichten umbrechen.
+const NAMES_MAX_W: f32 = 220.0;
+/// Abstand (Pixel) zwischen Text, Balken und Knopf des Platzhalters.
+const NOTICE_GAP: f32 = 8.0;
+
+/// Name, „wird berechnet …“ und Balken einer rechnenden Ansicht, fertig gesetzt.
+struct PendingLook {
+    name: Arc<egui::Galley>,
+    text: Arc<egui::Galley>,
+    block: Rect,
+    /// Der Text passt in den Rahmen der Ansicht.
+    fits: bool,
+    /// Fortschrittsbalken: ganzer Balken und gefüllter Teil.
+    bar: Option<(Rect, Rect)>,
+}
+
+fn pending_look(
+    painter: &egui::Painter,
+    canvas: Rect,
+    rect: Rect,
+    name: &str,
+    f: f32,
+) -> PendingLook {
+    let font = FontId::proportional(SHEET_FONT);
+    let inner = rect.shrink(6.0);
+    let line = |text: String| painter.layout_no_wrap(text, font.clone(), theme::SHEET_PENDING);
+    let text = line(pending_text(f));
+    let mut title = line(name.to_owned());
+    if title.size().x > inner.width().max(NAME_MAX_W) {
+        // Ein langer Name bricht im großen Rahmen um und endet im kleinen mit „…“.
+        let mut job = egui::text::LayoutJob::simple(
+            name.to_owned(),
+            font.clone(),
+            theme::SHEET_PENDING,
+            inner.width().max(NAME_MAX_W),
+        );
+        if inner.width() < NAME_MAX_W {
+            job.wrap.max_rows = 1;
+        }
+        title = painter.layout_job(job);
+    }
+    let (gap, bar_h) = (4.0, 6.0);
+    // Ein leerer Balken behauptete ebenso einen Stand, den es nicht gibt.
+    let known = f > 0.0;
+    let texts = title.size().y + gap + text.size().y;
+    // In einem kleinen Rahmen ragt der Text darüber hinaus, auf eigenem Grund und im sichtbaren
+    // Teil des Blatts: Abgeschnitten sagte er nichts.
+    let size = vec2(
+        title.size().x.max(text.size().x),
+        texts + if known { gap + bar_h } else { 0.0 },
+    );
+    let fits = size.x <= inner.width() && size.y <= inner.height();
+    let mut block = Rect::from_center_size(inner.center(), size);
+    if !fits {
+        block = kept_inside(block, canvas);
+    }
+    let bar = known.then(|| {
+        let (left, width) = match fits {
+            true => (inner.left(), inner.width()),
+            false => (block.left(), block.width()),
+        };
+        let min = pos2(left, block.top() + texts + gap);
+        let done = vec2(width * f.clamp(0.0, 1.0), bar_h);
+        (
+            Rect::from_min_size(min, vec2(width, bar_h)),
+            Rect::from_min_size(min, done),
+        )
+    });
+    PendingLook {
+        name: title,
+        text,
+        block,
+        fits,
+        bar,
+    }
+}
+
+/// `r` verschoben, bis es in `canvas` liegt.
+fn kept_inside(r: Rect, canvas: Rect) -> Rect {
+    let most = (canvas.max - r.size()).max(canvas.min);
+    Rect::from_min_size(r.min.clamp(canvas.min, most), r.size())
+}
+
+fn paint_pending(
+    painter: &egui::Painter,
+    (paint, rect): (Rect, Rect),
+    look: &PendingLook,
+    accent: Color32,
+) {
+    let block = look.block;
+    if !look.fits {
+        painter.rect_filled(block.expand(2.0), 2.0, theme::PAPER);
+    }
+    let painter = match look.fits {
+        true => painter.with_clip_rect(rect.intersect(paint)),
+        false => painter.clone(),
+    };
+    let mut y = block.top();
+    for galley in [&look.name, &look.text] {
+        let at = pos2(block.center().x - galley.size().x / 2.0, y);
+        painter.galley(at, galley.clone(), theme::SHEET_PENDING);
+        y += galley.size().y + 4.0;
+    }
+    if let Some((outer, fill)) = look.bar {
+        painter.rect_filled(outer, 3.0, theme::SHEET_PROGRESS_TRACK);
+        painter.rect_filled(fill, 3.0, accent);
+    }
+}
+
+/// Knopf an einer rechnenden oder abgebrochenen Ansicht oder gemeinsam für mehrere, deren Texte und
+/// Knöpfe auf einem stark verkleinerten Blatt übereinander lägen.
+struct Notice {
+    /// Stellen in der Liste der gezeichneten Ansichten.
+    members: Vec<usize>,
+    /// Belegte Fläche: Text und Knopf.
+    area: Rect,
+    /// Der gemeinsame Text; `None`: Jede Ansicht zeigt ihren eigenen.
+    text: Option<(Rect, Arc<egui::Galley>)>,
+    button: Rect,
+}
+
+fn compute_button_text(running: bool) -> String {
+    if running {
+        tr!("common-cancel")
+    } else {
+        tr!("export-recompute")
+    }
+}
+
+/// „Abbrechen“ an jeder Ansicht, die gerade rechnet, und „Neu berechnen“ an jeder abgebrochenen: im
+/// Rahmen unter dem Balken, bei kleinem Rahmen darunter, immer im sichtbaren Teil des Blatts.
+/// Ansichten, bei denen sich das überdeckte, teilen sich einen Text und einen Knopf.
+fn compute_notices(
+    ui: &egui::Ui,
+    state: &AppState,
+    id: DrawingId,
+    canvas: Rect,
+    (placed, rects, looks): (&[Placed], &[Rect], &[Option<PendingLook>]),
+) -> Vec<Notice> {
+    let Some(drawing) = state.document.drawing(id) else {
+        return Vec::new();
+    };
+    let model = state.document.model_edit_count();
+    let button_size = |running: bool| {
+        let galley = egui::WidgetText::from(compute_button_text(running)).into_galley(
+            ui,
+            Some(egui::TextWrapMode::Extend),
+            f32::INFINITY,
+            egui::TextStyle::Button,
+        );
+        (galley.size() + 2.0 * ui.spacing().button_padding)
+            .max(vec2(0.0, ui.spacing().interact_size.y))
+    };
+    let single = |n: usize| {
+        let (rect, look) = (rects[n], looks[n].as_ref());
+        let spec = drawing.view(placed[n].id)?;
+        if (look.is_none() && !state.drawing_ui.is_cancelled(spec, model))
+            || !rect.intersects(canvas)
+        {
+            return None;
+        }
+        let button = button_rect(canvas, rect, look, button_size(look.is_some()));
+        // Eine abgebrochene Ansicht belegt den Platz, den sie rechnend braucht. So bleibt die Aufteilung
+        // gleich, und keine abgebrochene gerät unter das „Abbrechen“ einer rechnenden.
+        let idle;
+        let full = match look {
+            Some(l) => l,
+            None => {
+                idle = pending_look(ui.painter(), canvas, rect, &placed[n].name, 0.0);
+                &idle
+            }
+        };
+        let place = button_rect(canvas, rect, Some(full), button_size(true));
+        Some(Notice {
+            members: vec![n],
+            area: button.union(place).union(full.block),
+            text: None,
+            button,
+        })
+    };
+    let mut all: Vec<Notice> = (0..placed.len()).filter_map(single).collect();
+    let clash = |all: &[Notice]| {
+        (0..all.len())
+            .flat_map(|a| (a + 1..all.len()).map(move |b| (a, b)))
+            .find(|(a, b)| all[*a].area.expand(2.0).intersects(all[*b].area))
+    };
+    // Jede Runde fasst zwei zusammen; der gemeinsame Hinweis kann an den nächsten stoßen.
+    while let Some((a, b)) = clash(&all) {
+        let mut members = all.remove(b).members;
+        members.extend(&all[a].members);
+        members.sort_unstable();
+        let frames = members
+            .iter()
+            .fold(Rect::NOTHING, |r, i| r.union(rects[*i]));
+        let running = members.iter().any(|i| looks[*i].is_some());
+        let button = button_size(running);
+        let text = {
+            // Für welche Ansichten er gilt, steht darüber; viele Namen brechen um.
+            let names: Vec<&str> = members.iter().map(|i| placed[*i].name.as_str()).collect();
+            let mut job = egui::text::LayoutJob::simple(
+                format!("{}\n{}", names.join(", "), pending_text(0.0)),
+                FontId::proportional(SHEET_FONT),
+                theme::SHEET_PENDING,
+                NAMES_MAX_W,
+            );
+            job.halign = egui::Align::Center;
+            ui.painter().layout_job(job)
+        };
+        let above = text.size().y + NOTICE_GAP;
+        let width = text.size().x.max(button.x);
+        let min = pos2(
+            frames.center().x - width / 2.0,
+            frames.bottom() + NOTICE_GAP,
+        );
+        let area = Rect::from_min_size(min, vec2(width, above + button.y));
+        let area = kept_inside(area, canvas);
+        let centred = |y: f32, size: egui::Vec2| {
+            Rect::from_min_size(pos2(area.center().x - size.x / 2.0, y), size)
+        };
+        all[a] = Notice {
+            members,
+            area,
+            button: centred(area.top() + above, button),
+            text: running.then(|| (centred(area.top(), text.size()), text)),
+        };
+    }
+    all
+}
+
+/// Platz des Knopfs an einer einzelnen Ansicht.
+fn button_rect(canvas: Rect, view: Rect, look: Option<&PendingLook>, size: egui::Vec2) -> Rect {
+    let (note, bar) = (look.map(|l| l.block), look.and_then(|l| l.bar));
+    let middle = bar.map_or(view.center().y, |(outer, _)| outer.bottom());
+    let mut min = pos2(view.center().x - size.x / 2.0, middle + NOTICE_GAP);
+    if let Some(n) = note.filter(|_| bar.is_none()) {
+        min.y = min.y.max(n.bottom() + NOTICE_GAP);
+    }
+    if min.y + size.y > view.bottom() {
+        let below = note.map_or(view.bottom(), |n| n.bottom());
+        min.y = view.bottom().max(below) + NOTICE_GAP;
+    }
+    let rect = kept_inside(Rect::from_min_size(min, size), canvas);
+    match note.filter(|n| n.intersects(rect)) {
+        // Am unteren Rand des Blatts: über den Text.
+        Some(n) => {
+            let top = (n.top() - NOTICE_GAP - size.y).max(canvas.top());
+            Rect::from_min_size(pos2(rect.left(), top), size)
+        }
+        None => rect,
+    }
+}
+
+/// Die Knöpfe aus [`compute_notices`]: Gilt einer für mehrere Ansichten, wirkt er auf alle.
+fn compute_buttons(
+    ui: &mut egui::Ui,
+    state: &mut AppState,
+    drawing: &Drawing,
+    layout: &DrawingLayout,
+) {
+    let runs = |id: ViewId| {
+        let of = layout.views.iter().find(|v| v.id == id);
+        of.is_some_and(|v| matches!(v.state, DrawnState::Pending(_)))
+    };
+    for v in &layout.views {
+        let Some((rect, ids)) = &v.button else {
+            continue;
+        };
+        let running = ids.iter().any(|id| runs(*id));
+        // Das Blatt ist immer weiß, die Schrift des Knopfs folgt dem Design: eigener Grund.
+        ui.painter()
+            .rect_filled(*rect, 4.0, theme::palette(state.dark).bg_panel);
+        let button = ui
+            .push_id(("drawing-compute", v.id), |ui| {
+                ui.put(*rect, egui::Button::new(compute_button_text(running)))
+            })
+            .inner;
+        if button.clicked() {
+            for spec in ids.iter().filter_map(|id| drawing.view(*id)) {
+                match running {
+                    true if runs(spec.id) => state.drawing_ui.cancel(spec),
+                    true => {}
+                    false => state.drawing_ui.recompute(spec),
+                }
+            }
+            ui.ctx().request_repaint();
+        }
+    }
+}
+
+/// Text des Platzhalters einer Ansicht, die berechnet wird. Ohne bekannten Fortschritt (er zählt
+/// nur fertige Körper, bei einem einzigen steht er bis zum Schluss auf 0) ohne Zahl.
 pub fn pending_text(fraction: f32) -> String {
+    if fraction <= 0.0 {
+        return tr!("drawing-pending-unknown");
+    }
     tr!(
         "drawing-pending",
         percent = (fraction.clamp(0.0, 1.0) * 100.0).round() as i32
@@ -3301,6 +4107,147 @@ fn paint_mark(
     }
 }
 
+/// Alles, was „Verschieben“ bewegt, mit seiner Hüllbox auf dem Blatt (mm).
+fn movable_boxes(
+    drawing: &Drawing,
+    placed: &[Placed],
+    dims: &[DimMarks],
+    balloons: &[BalloonMarks],
+) -> Vec<(Movable, (DVec2, DVec2))> {
+    let views = placed.iter().map(|p| (Movable::View(p.id), (p.min, p.max)));
+    let dims = dims.iter().filter_map(|d| {
+        let ends = d.marks.iter().flat_map(|m| match m {
+            Mark::Line { a, b, .. } => vec![*a, *b],
+            Mark::Arrow { tip, .. } => vec![*tip],
+            Mark::Arc { center, r, .. } => {
+                vec![*center - DVec2::splat(*r), *center + DVec2::splat(*r)]
+            }
+            Mark::Text { pos, height, .. } => vec![*pos, *pos + DVec2::splat(*height)],
+        });
+        let r = ends
+            .map(|p| (p, p))
+            .reduce(|(l, h), (p, _)| (l.min(p), h.max(p)))?;
+        Some((Movable::Dim(d.id), r))
+    });
+    let balloons = balloons.iter().map(|b| {
+        let r = DVec2::splat(b.radius);
+        (Movable::Balloon(b.id), (b.centre - r, b.centre + r))
+    });
+    let texts = drawing
+        .texts
+        .iter()
+        .map(|t| (Movable::Text(t.id), t.bounds()));
+    views.chain(dims).chain(balloons).chain(texts).collect()
+}
+
+/// Die Zeichnung, nachdem alles Gewählte um `by` (Blatt-mm) gewandert ist. Was an einer gewählten
+/// Ansicht hängt, wandert schon mit ihr und zählt nicht noch einmal.
+fn moved_all(
+    state: &AppState,
+    drawing: &Drawing,
+    dims: &ResolvedDims,
+    (dim_marks, balloons): (&[DimMarks], &[BalloonMarks]),
+    chosen: &[Movable],
+    by: DVec2,
+) -> Drawing {
+    let model = state.document.model_edit_count();
+    let mut out = drawing.clone();
+    let has = |v: ViewId| chosen.contains(&Movable::View(v));
+    // Trägt eine gewählte Ansicht `v` schon mit? Ausgerichtete folgen ihrer Ausgangsansicht.
+    let carried = |mut v: ViewId| {
+        while let Some(s) = drawing.view(v) {
+            match (s.placement, s.parent) {
+                (Placement::Aligned { .. }, Some(p)) if has(p) => return true,
+                (Placement::Aligned { .. }, Some(p)) => v = p,
+                _ => return false,
+            }
+        }
+        false
+    };
+    for o in chosen {
+        match *o {
+            Movable::View(v) => {
+                let start = drawing.view(v).map(|s| s.placement);
+                if !carried(v)
+                    && let Some(p) = start.and_then(|s| moved(drawing, v, s, by))
+                    && let Some(s) = out.views.iter_mut().find(|s| s.id == v)
+                {
+                    s.placement = p;
+                }
+            }
+            Movable::Dim(m) => {
+                let Some(spec) = drawing.dimension(m) else {
+                    continue;
+                };
+                if has(spec.view) || carried(spec.view) {
+                    continue;
+                }
+                let part = dim_marks.iter().find(|d| d.id == m).and_then(|dm| {
+                    // Angefasst am Maßtext, wie beim Ziehen der Maßlinie dort.
+                    let from = dm.marks.iter().find_map(|m| match m {
+                        Mark::Text { pos, .. } => Some(*pos),
+                        _ => None,
+                    })?;
+                    dim_part(state, drawing, model, dims, dm, false, from)
+                });
+                for next in part.map_or_else(Vec::new, |p| dragged_group(drawing, spec, p, by)) {
+                    if let Some(x) = out.dimensions.iter_mut().find(|x| x.id == next.id) {
+                        *x = next;
+                    }
+                }
+            }
+            Movable::Balloon(b) => {
+                let at = balloons.iter().find(|x| x.id == b).map(|x| x.centre);
+                if let (Some(x), Some(c)) = (out.balloons.iter_mut().find(|x| x.id == b), at)
+                    && !has(x.view)
+                    && !carried(x.view)
+                {
+                    let anchor = c - DVec2::new(x.offset.0, x.offset.1);
+                    let to = (x.offset.0 + by.x, x.offset.1 + by.y);
+                    x.offset = balloon_tool::clamp_offset(anchor, to, drawing.sheet.size_mm());
+                }
+            }
+            Movable::Text(t) => {
+                if let Some(x) = out.texts.iter_mut().find(|x| x.id == t) {
+                    x.pos += by;
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Liegt `at` (Blatt-mm) über der Ansicht `view`?
+fn over_view(placed: &[Placed], view: ViewId, at: DVec2) -> bool {
+    placed
+        .iter()
+        .any(|p| p.id == view && at.cmpge(p.min).all() && at.cmple(p.max).all())
+}
+
+/// Fangweite (Pixel) eines Griffs um das Ende eines Arms.
+const GRIP_PX: f32 = 10.0;
+/// Länge und halbe Breite des Pfeils am Ende eines Arms (Pixel).
+const GRIP_LEN_PX: f32 = 9.0;
+const GRIP_HALF_PX: f32 = 5.0;
+
+/// Mittelpunktmarke unter `pos`: die nächste Linie im Abstand bis [`PICK_PX`].
+fn mark_hit(
+    marks: &[PlacedMark],
+    to_screen: &dyn Fn(DVec2) -> Pos2,
+    pos: Pos2,
+) -> Option<CenterMarkId> {
+    let dist = |m: &PlacedMark| {
+        let [r, t, l, b] = m.ends().map(to_screen);
+        screen_seg_dist(pos, l, r).min(screen_seg_dist(pos, b, t))
+    };
+    marks
+        .iter()
+        .map(|m| (dist(m), m.id))
+        .filter(|(d, _)| *d <= PICK_PX)
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, id)| id)
+}
+
 /// Abstand (Pixel) des Punkts `p` vom Dreieck/Viereck `poly` (null innen).
 fn polygon_dist(p: Pos2, poly: &[Pos2]) -> f32 {
     let n = poly.len();
@@ -3412,17 +4359,21 @@ fn dim_part(
     from: DVec2,
 ) -> Option<DimPart> {
     let spec = drawing.dimension(dm.id)?;
-    if on_text {
-        return Some(DimPart::Text {
-            shift: spec.text_shift,
-        });
-    }
+    let text = on_text.then_some(DimPart::Text {
+        shift: spec.text_shift,
+    });
     let measured = dims
         .by_view
         .get(&dm.view)
         .and_then(|l| l.iter().find(|(s, _)| s.id == dm.id))
         .and_then(|(_, r)| r.as_ref().ok().map(|m| m.anchor.clone()));
-    let anchor = measured.or_else(|| dims.last_known.get(&dm.id).cloned())?;
+    let Some(anchor) = measured.or_else(|| dims.last_known.get(&dm.id).cloned()) else {
+        return text;
+    };
+    // Durchmesser und Radius: Am Text gezogen, geht die Linie mit (wie Fusion).
+    if text.is_some() && !matches!(anchor, Anchor::Round { .. }) {
+        return text;
+    }
     let arrows: Vec<DVec2> = dm
         .marks
         .iter()
@@ -3675,6 +4626,36 @@ pub(crate) fn screen_seg_dist(p: Pos2, a: Pos2, b: Pos2) -> f32 {
         0.0
     };
     (p - (a + ab * t)).length()
+}
+
+#[cfg(test)]
+mod look_tests {
+    use super::*;
+
+    /// Ein Loch Ø6,6 bei 1:1 (Handtest dev.10) war am Bildschirm ein Achteck.
+    #[test]
+    fn a_small_circle_looks_round() {
+        for (r, k) in [(3.3, 3.0), (3.3, 12.0), (0.5, 3.0), (60.0, 4.0)] {
+            let c = Out2d::Arc {
+                c: DVec2::ZERO,
+                r,
+                start: 0.0,
+                end: 2.0 * PI,
+            };
+            let p = flatten(&c, k);
+            let sag = p
+                .windows(2)
+                .map(|w| (r - ((w[0] + w[1]) * 0.5).length()) * k)
+                .fold(0.0, f64::max);
+            assert!(sag <= 0.1 + 1e-9, "r {r} bei {k}: {sag} px");
+        }
+    }
+
+    #[test]
+    fn pending_text_is_readable_on_paper() {
+        let r = theme::contrast_ratio(theme::SHEET_PENDING, theme::PAPER);
+        assert!(r >= 5.5, "{r}");
+    }
 }
 
 /// Tests der Malregeln für Schnittmarken und des Linienvergleichs (private Hilfen).

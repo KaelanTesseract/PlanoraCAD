@@ -4,7 +4,7 @@
 use std::fmt;
 
 use planora_i18n::tr;
-use planora_math::DVec2;
+use planora_math::{DVec2, DVec3};
 use planora_sketch::PointId;
 
 use crate::clearance::{ClearanceStandard, Fastener, Fit};
@@ -17,6 +17,10 @@ use crate::planes::{PlaneBase, PointRef, edge_dependencies};
 use crate::points::CenterRef;
 use crate::refs::EdgeRef;
 use crate::thread_library::{self, TaperDims, ThreadDims, ThreadLibrary, ThreadStandard};
+
+/// So viele Skizzenpunkte nimmt eine Bohrung höchstens; mehr entstehen nur in kaputten oder
+/// präparierten Dateien und rechneten ohne Ende.
+pub const MAX_HOLE_POINTS: usize = 10_000;
 
 /// Beständige Nummer einer Bohrung in ihren Flächennamen (`Bohrung {Nummer} {Zone}`). Punkt-Ids
 /// beginnen in jeder Skizze von vorn, darum gehört die Id der Skizze dazu. Beide Ids werden nicht
@@ -189,6 +193,17 @@ pub struct HoleFeature {
     /// Richtung umkehren: mit statt gegen die Normale der Platzierungsebene.
     pub flip: bool,
     pub participants: Participants,
+    /// Letzte Lage gewählter Skizzenpunkte, die seither gelöscht wurden: Ihre Bohrungen bleiben mit
+    /// einer Warnung stehen (Fusion-Messung A2). Leer, solange es alle Punkte gibt.
+    pub kept: Vec<KeptPoint>,
+}
+
+/// Ein gelöschter Skizzenpunkt einer Bohrung, in Koordinaten der Skizze.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct KeptPoint {
+    pub sketch: FeatureId,
+    pub point: PointId,
+    pub at: DVec3,
 }
 
 impl HoleFeature {

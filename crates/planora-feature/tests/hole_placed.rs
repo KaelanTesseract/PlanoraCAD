@@ -148,6 +148,7 @@ fn spec(d: &Document, r: BodyRef, point: HolePoint, extent: HoleExtent) -> HoleF
         extent,
         flip: false,
         participants: Participants::Auto,
+        kept: Vec::new(),
     }
 }
 
@@ -348,9 +349,9 @@ fn sketch_points_and_a_target_work_on_changed_bodies() {
 }
 
 /// Ovaler Zylinder (Halbachsen 40 und 20, 40 hoch): Die ebene Oberseite nimmt eine Bohrung in ihrer
-/// Mitte; bis zur ovalen Seite geht es nicht, und die Meldung nennt sie.
+/// Mitte. Ein Loch neben der ovalen Seite trifft sie nicht; bis zu ihr bohrt `hole_any_target`.
 #[test]
-fn oval_bodies_take_a_hole_but_are_no_target() {
+fn oval_bodies_take_a_hole() {
     let mut d = Document::new();
     let kind = FeatureKind::Cylinder {
         radius: 20.0,
@@ -397,9 +398,8 @@ fn oval_bodies_take_a_hole_but_are_no_target() {
     let FeatureStatus::Error(e) = &other.feature(id).unwrap().status else {
         panic!("Fehler erwartet");
     };
-    let want = tr!("hole-error-target-elliptic", face = role_label(&side.role));
+    let want = tr!("hole-error-target-miss");
     assert!(e.contains(&want), "{e}");
-    assert!(!role_label(&side.role).is_empty());
 
     // Von der Mitte durch die ovale Seite nach außen.
     let mut cross = spec(&d, s, HolePoint::Free(DVec2::ZERO), HoleExtent::All);
@@ -612,6 +612,7 @@ fn projections_in_a_sketch_on_a_copy_count_by_body() {
                 sources: vec![CurveSource::Edge(top_edge(d, r, DVec3::X))],
                 faces: vec![FaceTarget::Face(face(d, r, "Deckel"))],
                 kind: ProjectType::ClosestPoint,
+                exact: false,
             })
         }),
         ("Drehprofil", |_, r| {
@@ -620,6 +621,7 @@ fn projections_in_a_sketch_on_a_copy_count_by_body() {
                 axis: SpunAxis::Ref(planes::AxisRef::Standard(planes::StdAxis::X)),
                 tolerance: 0.01,
                 flip: false,
+                project: false,
             })
         }),
     ];

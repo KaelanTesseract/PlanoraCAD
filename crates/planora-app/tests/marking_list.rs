@@ -16,7 +16,7 @@ use planora_app::nav_tool::NavTool;
 use planora_app::sketch_state::Tool;
 use planora_app::state::AppState;
 use planora_app::workspace::Workspace;
-use planora_feature::{FeatureId, SketchPlane, StandardPlane};
+use planora_feature::{FeatureId, FeatureKind, SketchPlane, StandardPlane};
 use planora_math::{DVec2, DVec3};
 use planora_project::config::Config;
 use planora_project::library::Library;
@@ -39,8 +39,9 @@ fn shape(list: &[ListItem]) -> String {
                 CustomKind::RemoveAppearance(_) => "~RemoveAppearance".into(),
                 CustomKind::RemoveFaceAppearance(_) => "~RemoveFaceAppearance".into(),
                 CustomKind::ShowDimensions(_) => "~ShowDimensions".into(),
-                CustomKind::CanvasEdit(_) => "~CanvasEdit".into(),
-                CustomKind::CanvasRename(_) => "~CanvasRename".into(),
+                CustomKind::Edit(_) => "~Edit".into(),
+                CustomKind::Rename(_) => "~Rename".into(),
+                CustomKind::RenameBody(_) => "~RenameBody".into(),
             },
         })
         .collect::<Vec<_>>()
@@ -104,7 +105,8 @@ fn row_nothing_selected_model() {
     let s = model();
     assert_eq!(
         shape(&list_for(&s, false)),
-        "MarkingOk MarkingCancel ViewPanTool ViewZoomTool ViewOrbitConstrained | ShowAll | Unisolate"
+        "MarkingOk MarkingCancel ViewPanTool ViewZoomTool ViewOrbitConstrained ViewSetOrbitCenter \
+         ViewResetOrbitCenter | ShowAll | Unisolate"
     );
 }
 
@@ -117,8 +119,8 @@ fn row_nothing_selected_ends_with_the_pins() {
     ];
     assert_eq!(
         shape(&list_with_pins(&s, false, &pins)),
-        "MarkingOk MarkingCancel ViewPanTool ViewZoomTool ViewOrbitConstrained | ShowAll | \
-         Unisolate | ExtrudeSketch plugin:plugin.x"
+        "MarkingOk MarkingCancel ViewPanTool ViewZoomTool ViewOrbitConstrained ViewSetOrbitCenter \
+         ViewResetOrbitCenter | ShowAll | Unisolate | ExtrudeSketch plugin:plugin.x"
     );
 }
 
@@ -132,8 +134,8 @@ fn row_nothing_selected_sketch_is_like_the_model_with_sketch_pins() {
     let pins = [HitAction::App(Action::SketchLine)];
     assert_eq!(
         shape(&list_with_pins(&s, true, &pins)),
-        "MarkingOk MarkingCancel ViewPanTool ViewZoomTool ViewOrbitConstrained | ShowAll | \
-         Unisolate | SketchLine"
+        "MarkingOk MarkingCancel ViewPanTool ViewZoomTool ViewOrbitConstrained ViewSetOrbitCenter \
+         ViewResetOrbitCenter | ShowAll | Unisolate | SketchLine"
     );
     assert_eq!(
         shape(&list_for(&s, true)),
@@ -148,8 +150,8 @@ fn row_body() {
     pick(&mut s, Pick::Body(0));
     assert_eq!(
         shape(&list_for(&s, false)),
-        "MarkingOk MarkingCancel ~Set | PhysicalMaterial Appearance Properties | \
-         DeleteSelection RemoveBody | \
+        "MarkingOk MarkingCancel ~Set MoveCopy | PhysicalMaterial Appearance Properties | \
+         DeleteSelection RemoveBody ~RenameBody | \
          ToggleVisibility ToggleSelectable Isolate | FindInBrowser FindInWindow FindInTimeline"
     );
 }
@@ -236,34 +238,109 @@ fn row_canvas() {
     pick(&mut s, Pick::Canvas(FeatureId(99)));
     assert_eq!(
         shape(&list_for(&s, false)),
-        "MarkingOk MarkingCancel ~Set | ~CanvasEdit CanvasCalibrate ~CanvasRename DeleteSelection \
+        "MarkingOk MarkingCancel ~Set | ~Edit CanvasCalibrate ~Rename DeleteSelection \
          | ToggleSelectable | FindInBrowser FindInWindow FindInTimeline"
     );
 }
 
+/// Ein Schritt je Konstruktionselement: Ebene, Achse, Punkt.
+fn constructions(s: &mut AppState) -> [FeatureId; 3] {
+    use planora_feature::planes::{AxisRef, PlaneBase, PlaneDef, PlaneFeature, StdAxis};
+    use planora_feature::{AxisDef, AxisFeature, PointDef, PointFeature};
+    let base = PlaneBase::Standard(StandardPlane::XY);
+    let line = |a| AxisRef::Standard(a);
+    [
+        FeatureKind::Plane(PlaneFeature::new(PlaneDef::Offset {
+            base,
+            distance: 30.0,
+            to: None,
+        })),
+        FeatureKind::Axis(AxisFeature {
+            def: AxisDef::TwoPlanes(
+                PlaneBase::Standard(StandardPlane::XY),
+                PlaneBase::Standard(StandardPlane::XZ),
+            ),
+        }),
+        FeatureKind::Point(PointFeature {
+            def: PointDef::TwoEdges(line(StdAxis::X), line(StdAxis::Y)),
+        }),
+    ]
+    .map(|kind| s.document.add_feature("Bau", kind).unwrap())
+}
+
+/// Gemessen in Fusion am 2026-12-29 (G36): Bearbeiten, Löschen und Umbenennen stehen im Menü.
 #[test]
 fn row_construction_plane() {
     let mut s = model();
-    pick(&mut s, Pick::Plane(FeatureId(99)));
+    let [plane, ..] = constructions(&mut s);
+    pick(&mut s, Pick::Plane(plane));
     assert_eq!(
         shape(&list_for(&s, false)),
-        "MarkingOk MarkingCancel ~Set | CreateSketch PlaneOffset | ToggleVisibility \
-         ToggleSelectable | FindInBrowser FindInWindow FindInTimeline"
+        "MarkingOk MarkingCancel ~Set | CreateSketch PlaneOffset | ~Edit DeleteSelection ~Rename | \
+         ToggleVisibility ToggleSelectable | FindInBrowser FindInWindow FindInTimeline"
     );
 }
 
+/// G36: Die Achse hat „Bearbeiten“, der Punkt auch „Umbenennen“; „Auswählbar“ fehlt bei beiden.
 #[test]
 fn row_construction_axis_and_point() {
     let mut s = model();
-    for p in [Pick::Axis(FeatureId(99)), Pick::Point(FeatureId(99))] {
+    let [_, axis, point] = constructions(&mut s);
+    for (p, own, label) in [
+        (Pick::Axis(axis), "~Edit", "Konstruktionsachse bearbeiten"),
+        (
+            Pick::Point(point),
+            "~Edit ~Rename",
+            "Konstruktionspunkt bearbeiten",
+        ),
+    ] {
         pick(&mut s, p);
+        let list = list_for(&s, false);
         assert_eq!(
-            shape(&list_for(&s, false)),
-            "MarkingOk MarkingCancel ~Set | ToggleVisibility ToggleSelectable | FindInBrowser \
-             FindInWindow FindInTimeline",
+            shape(&list),
+            format!(
+                "MarkingOk MarkingCancel ~Set | {own} | ToggleVisibility | FindInBrowser \
+                 FindInWindow FindInTimeline"
+            ),
             "{p:?}"
         );
+        assert!(
+            list.iter()
+                .any(|i| matches!(i, ListItem::Custom(c) if c.label == label))
+        );
     }
+}
+
+/// B13: „Profilskizze bearbeiten“ steht an der Fläche einer Extrusion und öffnet die Skizze.
+#[test]
+fn a_face_of_an_extrusion_offers_its_profile_sketch() {
+    let mut s = model();
+    let Pick::SketchCurve { sketch, .. } = finished_sketch(&mut s) else {
+        panic!()
+    };
+    let kind = FeatureKind::Extrude {
+        sketch,
+        profiles: planora_feature::ProfileSel::Index(0),
+        height: 5.0,
+        taper: 0.0,
+        options: None,
+    };
+    let id = s.document.add_feature("Extrusion", kind).unwrap();
+    s.refresh();
+    let body = s.bodies.iter().position(|b| b.source.feature == id);
+    let body = body.unwrap();
+    let face = s.bodies[body].mesh.face_ranges[0].face;
+    pick(&mut s, Pick::Face(FaceRef { body, face }));
+    let list = list_for(&s, false);
+    assert!(shape(&list).contains("| EditFeature ~Edit |"));
+    let item = list.into_iter().find_map(|i| match i {
+        ListItem::Custom(c) if matches!(c.kind, CustomKind::Edit(_)) => Some(c),
+        _ => None,
+    });
+    let item = item.unwrap();
+    assert_eq!(item.label, "Profilskizze bearbeiten");
+    item.run(&mut s);
+    assert_eq!(s.sketch_session.as_ref().map(|e| e.sketch), Some(sketch));
 }
 
 #[test]
@@ -403,8 +480,8 @@ fn existing_body_menu_entries_kept() {
     s.document.assign_material(&[key], &pla);
     assert_eq!(
         shape(&list_for(&s, false)),
-        "MarkingOk MarkingCancel ~Set | PhysicalMaterial ~RemoveMaterial Appearance Properties | \
-         DeleteSelection RemoveBody | ToggleVisibility ToggleSelectable Isolate | FindInBrowser \
+        "MarkingOk MarkingCancel ~Set MoveCopy | PhysicalMaterial ~RemoveMaterial Appearance \
+         Properties | DeleteSelection RemoveBody ~RenameBody | ToggleVisibility ToggleSelectable Isolate | FindInBrowser \
          FindInWindow FindInTimeline"
     );
     // Auch an der Fläche und an der Kante bleibt der Eintrag, wo er gilt.
@@ -557,7 +634,7 @@ fn canvas_items_run_the_browser_paths() {
     let rename = list_for(&s, false)
         .into_iter()
         .find_map(|i| match i {
-            ListItem::Custom(c) if matches!(c.kind, CustomKind::CanvasRename(_)) => Some(c),
+            ListItem::Custom(c) if matches!(c.kind, CustomKind::Rename(_)) => Some(c),
             _ => None,
         })
         .unwrap();
@@ -605,6 +682,28 @@ fn locked_commands_are_grey_with_reason_and_do_nothing() {
     assert!(st.list_request.is_none());
     assert!(st.info.as_deref().is_some_and(|m| !m.is_empty()), "Grund");
     assert_eq!(w.active_tab().history().undo_len(), steps);
+}
+
+/// „Orbitmittelpunkt zurücksetzen“ ist grau mit Grund, solange keiner gesetzt ist (O-A8), auch in
+/// der Liste der offenen Skizze; „festlegen“ geht immer.
+#[test]
+fn reset_orbit_center_is_grey_without_a_center() {
+    de();
+    let mut w = tab_ws();
+    let (set, reset) = (Action::ViewSetOrbitCenter, Action::ViewResetOrbitCenter);
+    assert_eq!(plain_label(set), "Orbitmittelpunkt festlegen");
+    assert_eq!(plain_label(reset), "Orbitmittelpunkt zurücksetzen");
+    assert_eq!(availability(&w, set), Ok(()));
+    assert_eq!(
+        availability(&w, reset),
+        Err("Es ist kein Orbitmittelpunkt gesetzt".into())
+    );
+    let st = &mut w.active_tab_mut().state;
+    st.panes_mut().active_mut().pivot = Some(DVec3::splat(5.0));
+    assert_eq!(availability(&w, reset), Ok(()));
+    commands::run_action_from(&mut w, reset, Origin::Menu);
+    assert_eq!(w.active_tab().state.panes().active().pivot, None);
+    assert!(availability(&w, reset).is_err());
 }
 
 #[test]

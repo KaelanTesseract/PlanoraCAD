@@ -92,7 +92,7 @@ document-schema = 2
 | `name` | ja | Anzeigename, nicht leer |
 | `version` | ja | genau wie bei SemVer, zum Beispiel `1.2.3` oder `1.3.0-beta.1` |
 | `api` | ja | Schnittstellenversion: `"1.0"` (ältere siehe [Ältere Plug-ins](#ältere-plug-ins)) |
-| `license` | ja | SPDX-Kennung, GPL-3.0-verträglich |
+| `license` | ja | SPDX-Ausdruck, GPL-3.0-verträglich; die alte Schreibweise `MIT/Apache-2.0` zählt wie `MIT OR Apache-2.0` |
 | `author` | nein | Name des Autors; ändert er sich bei einem Update, fragt das Programm Rechte neu ab |
 | `description` | nein | Kurzbeschreibung (nur eine Sprache; steht das Plug-in im Katalog, zeigt die Verwaltung auch im Reiter „Installiert“ die Katalogbeschreibung in der Sprache der Oberfläche) |
 | `rights` | nein | Liste aus `net`, `fs-folder`, `model-read`, `model-write` |

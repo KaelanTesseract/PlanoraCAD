@@ -59,6 +59,7 @@ fn hole_rig() -> (Rig, FeatureId, FeatureId) {
     let options = ExtrudeOptions {
         op: BodyOp::Cut,
         merge_faces: true,
+        merge_whole: false,
         participants: Participants::Auto,
         ..Default::default()
     };

@@ -596,7 +596,7 @@ fn pointer_on_sketch_fields_does_not_reach_the_sketch() {
         settle(&c, &mut app, size);
         let points = |app: &mut PlanoraApp| state(app).session_sketch().unwrap().points().count();
         let n = names(&c);
-        for gone in ["links", "rechts", "unten"] {
+        for gone in ["rechts", "unten"] {
             assert!(
                 !n.contains(&gone),
                 "{size:?}: {gone} im Skizzenmodus: {n:?}"
@@ -1163,4 +1163,149 @@ fn arc_center_hint_names_no_fixed_direction() {
             assert!(!line.contains(bad), "{lang}/{key}: {line}");
         }
     }
+}
+
+// (Browser) Der Feature-Baum bleibt beim Skizzieren links stehen, wie in Fusion. ---------------
+
+const FULL_HD: Vec2 = vec2(1920.0, 1080.0);
+
+fn right_click(c: &egui::Context, app: &mut PlanoraApp, size: Vec2, p: Pos2) -> Shot {
+    let press = |pressed| Event::PointerButton {
+        pos: p,
+        button: PointerButton::Secondary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    frame(c, app, size, vec![moved(p)]);
+    frame(c, app, size, vec![press(true)]);
+    frame(c, app, size, vec![press(false)]);
+    settle(c, app, size)
+}
+
+/// Offene Skizze auf XY; davor eine Skizze auf `line_on` mit einer Linie von (0, 5) nach (30, 5)
+/// und die Konstruktionsachse durch diese Linie. Liefert die Achse.
+fn sketching_with_axis(line_on: StandardPlane) -> (PlanoraApp, planora_feature::FeatureId) {
+    use planora_feature::axes::{AxisDef, AxisEdgeRef};
+    let mut app = PlanoraApp::for_tests(library_ws());
+    let s = state(&mut app);
+    let first = s.add_sketch(SketchPlane::Standard(line_on)).unwrap();
+    s.open_sketch(first).unwrap();
+    let curve = {
+        let (_, sk) = s.session_sketch_mut().unwrap();
+        let a = sk.add_point(0.0, 5.0).unwrap();
+        let b = sk.add_point(30.0, 5.0).unwrap();
+        sk.add_line(a, b).unwrap()
+    };
+    s.try_close_sketch().unwrap();
+    let axis = s
+        .add_axis(AxisDef::Edge(AxisEdgeRef::Sketch {
+            sketch: first,
+            curve,
+        }))
+        .unwrap();
+    let id = s
+        .add_sketch(SketchPlane::Standard(StandardPlane::XY))
+        .unwrap();
+    s.open_sketch(id).unwrap();
+    (app, axis)
+}
+
+#[test]
+fn the_browser_stays_left_of_the_strip_while_sketching() {
+    let c = context();
+    let mut app = sketching(1);
+    let shot = settle(&c, &mut app, FULL_HD);
+    let tree = field(&c, "links");
+    shot.find_in(tree, "Skizze 1 (in Bearbeitung)");
+    let strip = field(&c, "Leiste");
+    assert_eq!(strip.left(), tree.right() + shell::GAP);
+    let layout = shell_panels::last_layout(&c).unwrap();
+    assert_eq!(layout.free.left(), strip.right() + shell::GAP);
+    for other in ["Leiste", "Skizze", "Fuß", "oben"] {
+        let r = field(&c, other);
+        assert!(
+            !tree.intersects(r),
+            "{other} {r:?} über dem Browser {tree:?}"
+        );
+    }
+}
+
+#[test]
+fn an_axis_row_is_projected_into_the_open_sketch() {
+    let c = context();
+    let (mut app, axis) = sketching_with_axis(StandardPlane::XY);
+    {
+        let (se, sk) = state(&mut app).session_sketch_mut().unwrap();
+        se.set_tool(sk, Tool::ProjectEdge);
+    }
+    let name = state(&mut app).document.object_name(axis).to_string();
+    let shot = settle(&c, &mut app, FULL_HD);
+    let row = shot.find_in(field(&c, "links"), &name).rect.center();
+    click(&c, &mut app, FULL_HD, row);
+    let curves = state(&mut app).session_sketch().unwrap().curves().count();
+    assert_eq!(curves, 1, "Achse projiziert");
+}
+
+/// Körperbefehle aus dem Baum stellen die Skizze fertig, das Gezeichnete bleibt; Umbenennen und
+/// Augen lassen sie offen.
+#[test]
+fn browser_actions_are_safe_while_a_sketch_is_open() {
+    let c = context();
+    let mut app = sketching(1);
+    with_selected_line(&mut app);
+    let sketch = state(&mut app).open_sketch_id().unwrap();
+    let shot = settle(&c, &mut app, FULL_HD);
+    let tree = field(&c, "links");
+
+    // Umbenennen der offenen Skizze: Sie bleibt offen, der Name gilt auch nach dem Schließen.
+    state(&mut app).rename_feature(sketch, "Umriss").unwrap();
+    assert!(state(&mut app).sketch_session.is_some());
+    settle(&c, &mut app, FULL_HD).find_in(tree, "Umriss (in Bearbeitung)");
+
+    // „Entfernen“ des Körpers aus seinem Menü.
+    let body = shot.find_in(tree, "Quader 1").rect.center();
+    let menu = right_click(&c, &mut app, FULL_HD, body);
+    let remove = menu
+        .texts
+        .iter()
+        .find(|t| t.text == "Entfernen")
+        .expect("Eintrag „Entfernen“")
+        .rect
+        .center();
+    click(&c, &mut app, FULL_HD, remove);
+    let s = state(&mut app);
+    assert!(s.sketch_session.is_none(), "Skizze fertiggestellt");
+    assert!(s.bodies.is_empty(), "Körper entfernt: {:?}", s.message);
+    let f = s.document.feature(sketch).unwrap();
+    assert_eq!(f.name, "Umriss");
+    let planora_feature::FeatureKind::Sketch(k) = &f.kind else {
+        panic!("Skizze");
+    };
+    assert_eq!(k.sketch.curves().count(), 1, "Linie übernommen");
+}
+
+/// Doppelklick auf eine andere Skizze wechselt zu ihr; das Gezeichnete der ersten bleibt.
+#[test]
+fn double_click_on_another_sketch_row_switches_to_it() {
+    let c = context();
+    let (mut app, _) = sketching_with_axis(StandardPlane::XY);
+    with_selected_line(&mut app);
+    let second = state(&mut app).open_sketch_id().unwrap();
+    let shot = settle(&c, &mut app, FULL_HD);
+    let row = shot.find_in(field(&c, "links"), "Skizze 1").rect.center();
+    double_click(&c, &mut app, FULL_HD, row);
+    let s = state(&mut app);
+    let first = s.document.features()[0].id;
+    assert_eq!(s.open_sketch_id(), Some(first));
+    s.try_close_sketch().unwrap();
+    let f = s.document.feature(second).unwrap();
+    let planora_feature::FeatureKind::Sketch(k) = &f.kind else {
+        panic!("Skizze");
+    };
+    assert_eq!(
+        k.sketch.curves().count(),
+        1,
+        "Linie der zweiten Skizze bleibt"
+    );
+    assert!(s.edit_marker.is_none(), "Marker zurück");
 }
